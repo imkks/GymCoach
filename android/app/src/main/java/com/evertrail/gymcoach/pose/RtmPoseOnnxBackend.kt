@@ -63,8 +63,8 @@ class RtmPoseOnnxBackend(
         return if (accel == AccelMode.GPU) {
             try {
                 env.createSession(modelFile.absolutePath, makeOpts(true)) to "NNAPI (NPU/GPU)"
-            } catch (e: Exception) {
-                env.createSession(modelFile.absolutePath, makeOpts(false)) to "CPU (NNAPI fallback: ${e.javaClass.simpleName})"
+            } catch (t: Throwable) {
+                env.createSession(modelFile.absolutePath, makeOpts(false)) to "CPU (NNAPI fallback: ${t.javaClass.simpleName})"
             }
         } else {
             env.createSession(modelFile.absolutePath, makeOpts(false)) to "CPU (XNNPACK 4T)"
@@ -173,7 +173,7 @@ class RtmPoseOnnxBackend(
     }
 
     override fun close() {
-        session.close()
-        cropBmp.recycle()
+        runCatching { session.close() }
+        runCatching { if (!cropBmp.isRecycled) cropBmp.recycle() }
     }
 }

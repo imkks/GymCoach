@@ -8,16 +8,16 @@ import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import java.io.File
-import java.io.FileInputStream
-import java.nio.MappedByteBuffer
-import java.nio.channels.FileChannel
+import java.nio.ByteBuffer
 
 /**
  * MediaPipe Pose Landmarker (VIDEO mode) mapped to COCO-17, supporting Adreno GPU or CPU delegate.
+ * Holds a strong reference to a direct ByteBuffer, always closes MPImage instances, and
+ * falls back cleanly from GPU to CPU on both initialization and runtime failures.
  */
 class MediaPipePoseBackend(
-    context: Context,
-    modelFile: File,
+    private val context: Context,
+    private val modelFile: File,
     accel: AccelMode
 ) : PoseBackend {
 
@@ -26,35 +26,51 @@ class MediaPipePoseBackend(
         private val MAP = intArrayOf(0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28)
     }
 
-    private val landmarker: PoseLandmarker
-    override val activeAccel: String
+    private var modelBuffer: ByteBuffer? = null
+    private var landmarker: PoseLandmarker
+    private var usingGpu: Boolean = false
+    override var activeAccel: String
+        private set
     private var lastTsMs: Long = -1L
 
     init {
-        val (lm, used) = createLandmarker(context, modelFile, accel)
+        val bytes = modelFile.readBytes()
+        val buf = ByteBuffer.allocateDirect(bytes.size).apply {
+            put(bytes)
+            rewind()
+        }
+        modelBuffer = buf
+
+        val (lm, used, gpuActive) = createLandmarker(accel)
         landmarker = lm
         activeAccel = used
+        usingGpu = gpuActive
     }
 
-    private fun mapFile(file: File): MappedByteBuffer =
-        FileInputStream(file).use { fis ->
-            fis.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length())
-        }
-
-    private fun createLandmarker(context: Context, modelFile: File, accel: AccelMode): Pair<PoseLandmarker, String> {
+    private fun createLandmarker(accel: AccelMode): Triple<PoseLandmarker, String, Boolean> {
         val wantedDelegate = if (accel == AccelMode.GPU) Delegate.GPU else Delegate.CPU
         return try {
-            build(context, modelFile, wantedDelegate) to (if (wantedDelegate == Delegate.GPU) "GPU (OpenGL/Adreno)" else "CPU (XNNPACK)")
-        } catch (e: Exception) {
+            val lm = build(wantedDelegate)
+            val label = if (wantedDelegate == Delegate.GPU) "GPU (OpenGL/Adreno)" else "CPU (XNNPACK)"
+            Triple(lm, label, wantedDelegate == Delegate.GPU)
+        } catch (t: Throwable) {
             if (wantedDelegate == Delegate.GPU) {
-                build(context, modelFile, Delegate.CPU) to "CPU (GPU fallback: ${e.javaClass.simpleName})"
-            } else throw e
+                Triple(
+                    build(Delegate.CPU),
+                    "CPU (GPU fallback: ${t.javaClass.simpleName})",
+                    false
+                )
+            } else {
+                throw t
+            }
         }
     }
 
-    private fun build(context: Context, modelFile: File, delegate: Delegate): PoseLandmarker {
+    private fun build(delegate: Delegate): PoseLandmarker {
+        val buf = modelBuffer ?: error("Model buffer has been released")
+        buf.rewind()
         val base = BaseOptions.builder()
-            .setModelAssetBuffer(mapFile(modelFile))
+            .setModelAssetBuffer(buf)
             .setDelegate(delegate)
             .build()
         val opts = PoseLandmarker.PoseLandmarkerOptions.builder()
@@ -65,14 +81,37 @@ class MediaPipePoseBackend(
             .setMinPosePresenceConfidence(0.5f)
             .setMinTrackingConfidence(0.5f)
             .build()
-        return PoseLandmarker.createFromOptions(context, opts)
+        return PoseLandmarker.createFromOptions(context.applicationContext, opts)
+    }
+
+    private fun detectWithFallback(bitmap: Bitmap, ts: Long) = try {
+        val mpImage = BitmapImageBuilder(bitmap).build()
+        try {
+            landmarker.detectForVideo(mpImage, ts)
+        } finally {
+            mpImage.close()
+        }
+    } catch (t: Throwable) {
+        if (usingGpu) {
+            runCatching { landmarker.close() }
+            landmarker = build(Delegate.CPU)
+            usingGpu = false
+            activeAccel = "CPU (runtime GPU fallback)"
+            val retryImage = BitmapImageBuilder(bitmap).build()
+            try {
+                landmarker.detectForVideo(retryImage, ts)
+            } finally {
+                retryImage.close()
+            }
+        } else {
+            throw t
+        }
     }
 
     override fun extract(bitmap: Bitmap, timestampMs: Long): PoseFrame {
         val ts = if (timestampMs <= lastTsMs) lastTsMs + 1 else timestampMs
         lastTsMs = ts
-        val mpImage = BitmapImageBuilder(bitmap).build()
-        val res = landmarker.detectForVideo(mpImage, ts)
+        val res = detectWithFallback(bitmap, ts)
         val poses = res.landmarks()
         if (poses.isEmpty()) {
             return PoseFrame(
@@ -121,6 +160,7 @@ class MediaPipePoseBackend(
     }
 
     override fun close() {
-        landmarker.close()
+        runCatching { landmarker.close() }
+        modelBuffer = null
     }
 }

@@ -49,6 +49,7 @@ import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.video.VideoBenchmarkRunner
 import com.evertrail.gymcoach.video.WorkoutRunOutput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private enum class AppRoute {
@@ -100,10 +101,10 @@ fun GymCoachApp() {
     var scanRunning by remember { mutableStateOf(false) }
     var scanStatus by remember { mutableStateOf("") }
 
-    // Workout & engine settings state
+    // Workout & engine settings state (CPU XNNPACK is crash-free across all arm64 devices)
     var exercise by remember { mutableStateOf("auto") }
     var backend by remember { mutableStateOf(BackendKind.MEDIAPIPE_FULL) }
-    var accel by remember { mutableStateOf(AccelMode.GPU) }
+    var accel by remember { mutableStateOf(AccelMode.CPU) }
     var overridesText by remember { mutableStateOf("") }
 
     // Video analysis state
@@ -168,8 +169,10 @@ fun GymCoachApp() {
                         }
                     )
                     recordOutput(res, sourceLabel = "Video")
-                } catch (e: Exception) {
-                    analyzeError = "${e.javaClass.simpleName}: ${e.message}"
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    analyzeError = "${t.javaClass.simpleName}: ${t.message ?: "Unexpected error"}"
                 } finally {
                     analyzing = false
                 }
@@ -296,13 +299,25 @@ fun GymCoachApp() {
                             onModeChange = { splitScanMode = it },
                             onStartLiveScan = { showLiveBodyScan = true },
                             onPickFullClip = {
-                                scanFullPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                try {
+                                    scanFullPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                } catch (t: Throwable) {
+                                    scanStatus = "Could not open picker: ${t.message}"
+                                }
                             },
                             onPickUpperClip = {
-                                scanUpperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                try {
+                                    scanUpperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                } catch (t: Throwable) {
+                                    scanStatus = "Could not open picker: ${t.message}"
+                                }
                             },
                             onPickLowerClip = {
-                                scanLowerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                try {
+                                    scanLowerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                } catch (t: Throwable) {
+                                    scanStatus = "Could not open picker: ${t.message}"
+                                }
                             },
                             onRunScanFromClips = {
                                 val h = heightText.toDoubleOrNull() ?: 178.0
@@ -327,8 +342,10 @@ fun GymCoachApp() {
                                         BodyProfileStore.save(context, prof)
                                         bodyProfile = prof
                                         scanStatus = "Body scan saved!"
-                                    } catch (e: Exception) {
-                                        scanStatus = "Scan failed: ${e.message}"
+                                    } catch (ce: CancellationException) {
+                                        throw ce
+                                    } catch (t: Throwable) {
+                                        scanStatus = "Scan failed: ${t.javaClass.simpleName}: ${t.message}"
                                     } finally {
                                         scanRunning = false
                                     }
@@ -435,7 +452,11 @@ fun GymCoachApp() {
                             onSelectExercise = { exercise = it },
                             onStartLiveCoaching = { selectedTab = AppTab.LIVE },
                             onAnalyzeVideo = {
-                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                try {
+                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                } catch (t: Throwable) {
+                                    analyzeError = "Could not open video picker: ${t.message}"
+                                }
                             },
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id }

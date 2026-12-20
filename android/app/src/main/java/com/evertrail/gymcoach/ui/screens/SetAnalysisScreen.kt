@@ -553,7 +553,7 @@ fun SetAnalysisScreen(
                                     val itemScore = item.score
                                     val itemColor = when {
                                         item.passed == true -> GymColors.Success
-                                        item.passed == false && (itemScore ?: 0.0) < 55.0 -> GymColors.Error
+                                        item.passed == false && (itemScore ?: 0.0) < 0.55 -> GymColors.Error
                                         item.passed == false -> GymColors.Warning
                                         else -> GymColors.Outline
                                     }
@@ -589,7 +589,7 @@ fun SetAnalysisScreen(
                                                 color = itemColor
                                             )
                                         }
-                                        val frac = ((itemScore ?: 0.0) / 100.0).toFloat().coerceIn(0.04f, 1f)
+                                        val frac = (itemScore ?: 0.0).toFloat().coerceIn(0.04f, 1f)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()

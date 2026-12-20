@@ -46,6 +46,7 @@ import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
 import com.evertrail.gymcoach.video.CustomWorkoutOutput
 import com.evertrail.gymcoach.video.VideoBenchmarkRunner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -110,8 +111,10 @@ fun CustomExerciseScreen(
                     onProgress = { msg, p -> cmpStatus = msg; cmpProgress = p }
                 )
                 cmpOutput = out
-            } catch (e: Exception) {
-                cmpStatus = "Error: ${e.message}"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                cmpStatus = "Error: ${t.javaClass.simpleName}: ${t.message}"
             } finally {
                 cmpBusy = false
             }
@@ -237,7 +240,13 @@ fun CustomExerciseScreen(
                 ) {
                     GymSecondaryButton(
                         text = if (refVideoUri == null) "Pick Demo Clip" else "Demo Clip ✓",
-                        onClick = { refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        onClick = {
+                            try {
+                                refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            } catch (t: Throwable) {
+                                refStatus = "Could not open picker: ${t.message}"
+                            }
+                        },
                         enabled = !refBusy && !cmpBusy,
                         modifier = Modifier.weight(1f)
                     )
@@ -265,8 +274,10 @@ fun CustomExerciseScreen(
                                     selectedTemplate = tpl
                                     showCreator = false
                                     refStatus = "Saved '${tpl.name}' (${tpl.refRepCount} ref reps, primary joint: ${tpl.primaryJoint})."
-                                } catch (e: Exception) {
-                                    refStatus = "Error: ${e.message}"
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    refStatus = "Error: ${t.javaClass.simpleName}: ${t.message}"
                                 } finally {
                                     refBusy = false
                                 }
@@ -408,7 +419,13 @@ fun CustomExerciseScreen(
                 ) {
                     GymSecondaryButton(
                         text = if (userVideoUri == null) "Pick Your Video" else "Your Video ✓",
-                        onClick = { userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        onClick = {
+                            try {
+                                userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            } catch (t: Throwable) {
+                                cmpStatus = "Could not open picker: ${t.message}"
+                            }
+                        },
                         enabled = !cmpBusy && !refBusy,
                         modifier = Modifier.weight(1f)
                     )
@@ -714,7 +731,11 @@ fun CustomExerciseScreen(
                         text = if (cmpBusy) "Comparing..." else "Compare New Set",
                         icon = GymIcons.Videocam,
                         onClick = {
-                            userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            try {
+                                userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            } catch (t: Throwable) {
+                                cmpStatus = "Could not open picker: ${t.message}"
+                            }
                         },
                         enabled = !cmpBusy && !refBusy,
                         modifier = Modifier.weight(1f)
