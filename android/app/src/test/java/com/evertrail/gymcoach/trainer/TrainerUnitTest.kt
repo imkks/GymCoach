@@ -1,0 +1,529 @@
+package com.evertrail.gymcoach.trainer
+
+import com.evertrail.gymcoach.capture.LiveRepTracker
+import com.evertrail.gymcoach.capture.PreflightEvaluator
+import com.evertrail.gymcoach.llm.CoachEvidence
+import com.evertrail.gymcoach.llm.CoachFix
+import com.evertrail.gymcoach.llm.CoachReport
+import com.evertrail.gymcoach.llm.CoachValidator
+import com.evertrail.gymcoach.pose.PoseFrame
+import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodyScanProcessor
+import com.evertrail.gymcoach.reference.DtwAligner
+import com.evertrail.gymcoach.reference.ReferenceTemplate
+import com.evertrail.gymcoach.reference.TemplateExtractor
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class TrainerUnitTest {
+
+    @Test
+    fun angle90Degrees() {
+        val deg = CleaningAndAngles.angle(
+            doubleArrayOf(0.0), doubleArrayOf(1.0),
+            doubleArrayOf(0.0), doubleArrayOf(0.0),
+            doubleArrayOf(1.0), doubleArrayOf(0.0)
+        )
+        assertEquals(90.0, deg[0], 1e-6)
+    }
+
+    @Test
+    fun angle3dRotated90Degrees() {
+        // Two orthonormal 3D vectors rotated in space: u = (1, 1, 0)/sqrt(2), v = (0, 0, 1)
+        val s = 1.0 / sqrt(2.0)
+        val deg = CleaningAndAngles.angle3d(
+            doubleArrayOf(s + 2.0), doubleArrayOf(s + 3.0), doubleArrayOf(-1.0),
+            doubleArrayOf(2.0), doubleArrayOf(3.0), doubleArrayOf(-1.0),
+            doubleArrayOf(2.0), doubleArrayOf(3.0), doubleArrayOf(0.0)
+        )
+        assertEquals(90.0, deg[0], 1e-6)
+    }
+
+    @Test
+    fun findRepsBothOrders() {
+        val fps = 30.0
+        val n = (12 * fps).toInt()
+        val hTop = DoubleArray(n) { i -> 100.0 + 20.0 * cos(2.0 * PI * (i / fps) / 3.0) }
+        val topReps = Motion.findReps(hTop, fps, "top", 10.0, 1.5)
+        assertEquals(4, topReps.size)
+        assertTrue(topReps.all { it.t0 < it.tMid && it.tMid < it.t1 })
+
+        val hBot = DoubleArray(n) { i -> -hTop[i] + 200.0 }
+        val botReps = Motion.findReps(hBot, fps, "bottom", 10.0, 1.5)
+        assertEquals(4, botReps.size)
+        assertTrue(botReps.all { it.t0 < it.tMid && it.tMid < it.t1 })
+    }
+
+    @Test
+    fun findRepsAutoStartAndSpeedRefine() {
+        val fps = 30.0
+        val n = (12 * fps).toInt()
+        // Starts at top (peak at t=0)
+        val hTop = DoubleArray(n) { i -> 100.0 + 20.0 * cos(2.0 * PI * (i / fps) / 3.0) }
+        val autoTop = Motion.findReps(hTop, fps, "auto", 10.0, 1.5)
+        assertEquals(4, autoTop.size)
+        assertTrue(autoTop.all { it.start == "top" && it.t0 < it.tMid && it.tMid < it.t1 })
+
+        // Starts at bottom (valley at t=0)
+        val hBot = DoubleArray(n) { i -> -hTop[i] + 200.0 }
+        val autoBot = Motion.findReps(hBot, fps, "auto", 10.0, 1.5)
+        assertEquals(4, autoBot.size)
+        assertTrue(autoBot.all { it.start == "bottom" && it.t0 < it.tMid && it.tMid < it.t1 })
+    }
+
+    @Test
+    fun itemScoresAndTopFix() {
+        val metrics = mapOf(
+            "elbow_max_deg" to 175.0,
+            "elbow_min_deg" to 45.0,
+            "elbow_travel_cm" to 3.0,
+            "lean_change_max_deg" to 14.0,
+            "shoulder_rise_cm" to 0.5,
+            "lift_s" to 1.5,
+            "top_hold_s" to 0.8,
+            "lower_s" to 2.5
+        )
+        val dummyRep = Rep(0, 30, 60, "bottom", 28, 32, 0, 60)
+        val scored = WorkoutAnalyzer.scoreRep(dummyRep, metrics, Exercises.CURL)
+        assertEquals("no_swing", scored.topItem)
+        assertTrue(scored.topFix?.lowercase()?.contains("swing") == true)
+        assertTrue((scored.score ?: 100) < 100)
+    }
+
+    @Test
+    fun allTenPresetsAndOverrides() {
+        val expected = setOf(
+            "curl", "squat", "squat_front", "pushup", "press",
+            "deadlift", "row", "pullup", "lunge", "lateral_raise"
+        )
+        assertEquals(expected, Exercises.PRESETS.keys)
+
+        val ovJson = """{"curl": {"min_range_cm": 12, "items": {"no_swing": {"good": 3, "bad": 10, "weight": 2.5}}}}"""
+        val patched = Exercises.withOverrides(ovJson)
+        val curl = patched["curl"]!!
+        assertEquals(12.0, curl.minRangeCm, 1e-9)
+        val noSwing = curl.items.first { it.id == "no_swing" }
+        assertEquals(3.0, noSwing.good, 1e-9)
+        assertEquals(10.0, noSwing.bad, 1e-9)
+        assertEquals(2.5, noSwing.weight, 1e-9)
+        // Original PRESETS remains unchanged
+        assertEquals(15.0, Exercises.PRESETS["curl"]!!.minRangeCm, 1e-9)
+    }
+
+    @Test
+    fun pressSkipsHiddenLegsAsNotMeasured() {
+        // Synthetic side-view overhead press where knees & ankles are hidden (conf = 0.0)
+        val fps = 30.0
+        val tCount = 240 // 8 seconds, 3 press reps
+        val x = Array(tCount) { DoubleArray(17) { 300.0 } }
+        val y = Array(tCount) { DoubleArray(17) { 400.0 } }
+        val conf = Array(tCount) { DoubleArray(17) { 0.95 } }
+        val valid = BooleanArray(tCount) { true }
+
+        for (t in 0 until tCount) {
+            val sec = t / fps
+            val phase = 0.5 - 0.5 * cos(2.0 * PI * sec / 2.5) // 0 at rack, 1 overhead
+            // Upper body in view (side view: l/r shoulders overlapped)
+            x[t][KP.NOSE] = 300.0; y[t][KP.NOSE] = 180.0
+            x[t][KP.L_SHO] = 300.0; y[t][KP.L_SHO] = 260.0
+            x[t][KP.R_SHO] = 305.0; y[t][KP.R_SHO] = 260.0
+            x[t][KP.L_HIP] = 300.0; y[t][KP.L_HIP] = 460.0
+            x[t][KP.R_HIP] = 305.0; y[t][KP.R_HIP] = 460.0
+            // Arm moves from rack (shoulder height) to overhead
+            val elbAngle = phase * (PI * 0.9)
+            x[t][KP.L_ELB] = 330.0; y[t][KP.L_ELB] = 340.0 - 160.0 * phase
+            x[t][KP.R_ELB] = 335.0; y[t][KP.R_ELB] = y[t][KP.L_ELB]
+            x[t][KP.L_WRI] = 320.0 + 15.0 * sin(elbAngle); y[t][KP.L_WRI] = 240.0 - 200.0 * phase
+            x[t][KP.R_WRI] = x[t][KP.L_WRI] + 5.0; y[t][KP.R_WRI] = y[t][KP.L_WRI]
+            // Knees & ankles completely hidden
+            for (j in intArrayOf(KP.L_KNEE, KP.R_KNEE, KP.L_ANK, KP.R_ANK)) {
+                conf[t][j] = 0.0
+                x[t][j] = Double.NaN
+                y[t][j] = Double.NaN
+            }
+        }
+        val track = PoseTrack(VideoMeta("synth_press", fps, 720, 1280, tCount), x, y, conf, valid)
+        val res = WorkoutAnalyzer.analyze(track, heightCm = 175.0, exerciseOverride = "press")
+        assertEquals("torso_fallback", res.calibration.method)
+        assertTrue("Expected >= 2 reps, got ${res.reps.size}", res.reps.size >= 2)
+        assertNotNull(res.summary.score)
+        val nmIds = res.notMeasured.map { it.id }
+        assertTrue("Expected no_leg_drive in notMeasured, got $nmIds", "no_leg_drive" in nmIds)
+        val json = res.toJson()
+        assertEquals("2D", json.getString("angle_mode"))
+        assertTrue(json.getJSONArray("not_measured").length() >= 1)
+    }
+
+    @Test
+    fun coachValidatorAcceptsMeasuredAndFlagsHallucinated() {
+        val workoutJson = JSONObject(
+            """
+            {
+              "exercise": "curl",
+              "set": {"score": 78, "n_reps": 3},
+              "reps": [
+                {
+                  "rep": 1,
+                  "score": 82,
+                  "metrics": {"lean_change_max_deg": 11.5, "lower_s": 1.2},
+                  "checklist": [{"label": "No torso swing", "value": 11.5, "passed": false}]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val good = CoachReport(
+            summary = "Solid set, watch your torso swing.",
+            fixes = listOf(
+                CoachFix(
+                    title = "Stop swinging",
+                    why = "Your torso leaned 11.5 deg.",
+                    cue = "Brace your abs",
+                    drill = "Wall curls",
+                    evidence = listOf(CoachEvidence("lean_change_max_deg", 11.5))
+                )
+            ),
+            goodNews = "Good effort!",
+            notMeasuredNote = "",
+            safetyNote = "Stop if anything hurts and consult a professional."
+        )
+        assertTrue(CoachValidator.validate(good, workoutJson).isEmpty())
+
+        val bad = good.copy(
+            fixes = listOf(
+                CoachFix(
+                    title = "Fake stat",
+                    why = "Made up number.",
+                    cue = "Keep steady",
+                    drill = "Tempo curls",
+                    evidence = listOf(CoachEvidence("lean_change_max_deg", 42.0))
+                )
+            ),
+            safetyNote = ""
+        )
+        val problems = CoachValidator.validate(bad, workoutJson)
+        assertFalse(problems.isEmpty())
+        assertTrue(problems.any { it.contains("42.0") })
+        assertTrue(problems.any { it.contains("safety_note") })
+    }
+
+    private fun makeStandingTrack(
+        frames: Int,
+        pxPerCm: Double,
+        heightCm: Double = 180.0,
+        shoHalfWidthCm: Double = 20.0,
+        torsoCm: Double = 52.0,
+        thighCm: Double = 44.0,
+        shinCm: Double = 44.0,
+        neckCm: Double = 20.0,
+        upperArmCm: Double = 33.0,
+        forearmCm: Double = 26.0,
+        hideLegs: Boolean = false
+    ): PoseTrack {
+        val x = Array(frames) { DoubleArray(17) }
+        val y = Array(frames) { DoubleArray(17) }
+        val conf = Array(frames) { DoubleArray(17) { 0.95 } }
+        val valid = BooleanArray(frames) { true }
+        val cx = 360.0
+        val shoY = 200.0
+        val hipY = shoY + torsoCm * pxPerCm
+        val kneeY = hipY + thighCm * pxPerCm
+        val ankY = kneeY + shinCm * pxPerCm
+        val hw = shoHalfWidthCm * pxPerCm
+        for (t in 0 until frames) {
+            x[t][KP.NOSE] = cx; y[t][KP.NOSE] = shoY - neckCm * pxPerCm
+            x[t][KP.L_SHO] = cx - hw; y[t][KP.L_SHO] = shoY
+            x[t][KP.R_SHO] = cx + hw; y[t][KP.R_SHO] = shoY
+            x[t][KP.L_ELB] = cx - hw; y[t][KP.L_ELB] = shoY + upperArmCm * pxPerCm
+            x[t][KP.R_ELB] = cx + hw; y[t][KP.R_ELB] = shoY + upperArmCm * pxPerCm
+            x[t][KP.L_WRI] = cx - hw; y[t][KP.L_WRI] = y[t][KP.L_ELB] + forearmCm * pxPerCm
+            x[t][KP.R_WRI] = cx + hw; y[t][KP.R_WRI] = y[t][KP.R_ELB] + forearmCm * pxPerCm
+            x[t][KP.L_HIP] = cx - hw * 0.6; y[t][KP.L_HIP] = hipY
+            x[t][KP.R_HIP] = cx + hw * 0.6; y[t][KP.R_HIP] = hipY
+            x[t][KP.L_KNEE] = cx - hw * 0.6; y[t][KP.L_KNEE] = kneeY
+            x[t][KP.R_KNEE] = cx + hw * 0.6; y[t][KP.R_KNEE] = kneeY
+            x[t][KP.L_ANK] = cx - hw * 0.6; y[t][KP.L_ANK] = ankY
+            x[t][KP.R_ANK] = cx + hw * 0.6; y[t][KP.R_ANK] = ankY
+            if (hideLegs) {
+                for (j in intArrayOf(KP.L_KNEE, KP.R_KNEE, KP.L_ANK, KP.R_ANK)) {
+                    conf[t][j] = 0.0
+                    x[t][j] = Double.NaN
+                    y[t][j] = Double.NaN
+                }
+            }
+        }
+        return PoseTrack(VideoMeta("synth_scan_$heightCm", 30.0, 720, 1280, frames), x, y, conf, valid)
+    }
+
+    @Test
+    fun bodyScanFullClipExtractsAccurateSegments() {
+        val track = makeStandingTrack(frames = 25, pxPerCm = 3.0, heightCm = 180.0, shoHalfWidthCm = 0.0)
+        val profile = BodyScanProcessor.scanFromFullClip(track, heightCm = 180.0)
+        assertEquals("full", profile.scanMethod)
+        assertEquals(52.0, profile.torsoCm, 2.0)
+        assertEquals(33.0, profile.upperArmCm, 1.5)
+        assertEquals(26.0, profile.forearmCm, 1.5)
+        assertEquals(44.0, profile.thighCm, 2.0)
+        assertEquals(44.0, profile.shinCm, 2.0)
+        // JSON round-trip check
+        val roundTrip = BodyProfile.fromJson(profile.toJson())
+        assertEquals(profile.torsoCm, roundTrip.torsoCm, 1e-6)
+        assertEquals(profile.thighToTorso, roundTrip.thighToTorso, 1e-6)
+        assertEquals(profile.scanMethod, roundTrip.scanMethod)
+    }
+
+    @Test
+    fun bodyScanSplitClipsLinksViaSharedTorso() {
+        // Upper clip at 2.0 px/cm (farther), lower clip at 3.0 px/cm (closer)
+        val upper = makeStandingTrack(frames = 20, pxPerCm = 2.0, shoHalfWidthCm = 0.0, hideLegs = true)
+        val lower = makeStandingTrack(frames = 20, pxPerCm = 3.0, shoHalfWidthCm = 0.0, hideLegs = false)
+        val profile = BodyScanProcessor.scanFromSplitClips(upper, lower, heightCm = 180.0)
+        assertEquals("split", profile.scanMethod)
+        // Shared torso link must recover exact proportions regardless of clip scale difference
+        assertEquals(44.0 / 52.0, profile.thighToTorso, 0.03)
+        assertEquals(52.0, profile.torsoCm, 1.5)
+        assertEquals(33.0, profile.upperArmCm, 1.5)
+        assertEquals(44.0, profile.thighCm, 1.5)
+        assertEquals(44.0, profile.shinCm, 1.5)
+    }
+
+    @Test
+    fun profileCalibrationWorksWaistUp() {
+        val profile = BodyProfile(
+            heightCm = 180.0, neckCm = 20.0, torsoCm = 52.0,
+            upperArmCm = 33.0, forearmCm = 26.0,
+            thighCm = 44.0, shinCm = 44.0,
+            shoulderWidthCm = 40.0, scanMethod = "full"
+        )
+        val waistUp = makeStandingTrack(frames = 20, pxPerCm = 3.5, shoHalfWidthCm = 0.0, hideLegs = true)
+        val calib = CalibrateAndIdentify.calibrate(waistUp, heightCm = 180.0, profile = profile)
+        assertEquals("profile_upper_body", calib.method)
+        assertEquals(1.0 / 3.5, calib.cmPerPx, 0.01)
+    }
+
+    @Test
+    fun boneLengthSanityFilterRejectsStretchedOutlier() {
+        val profile = BodyProfile(
+            heightCm = 180.0, neckCm = 20.0, torsoCm = 52.0,
+            upperArmCm = 33.0, forearmCm = 26.0,
+            thighCm = 44.0, shinCm = 44.0,
+            shoulderWidthCm = 40.0, scanMethod = "full"
+        )
+        val track = makeStandingTrack(frames = 30, pxPerCm = 3.0, shoHalfWidthCm = 0.0)
+        val trueWristY = track.y[15][KP.L_WRI]
+        // Inject a 2.5x stretched wrist glitch on frame 15
+        track.y[15][KP.L_WRI] = track.y[15][KP.L_ELB] + 2.5 * 26.0 * 3.0
+        val (sanitized, outliers) = CleaningAndAngles.sanitizeWithProfile(track, profile, cmPerPx = 1.0 / 3.0)
+        assertTrue("Expected >= 1 outlier detected, got $outliers", outliers >= 1)
+        assertEquals(trueWristY, sanitized.y[15][KP.L_WRI], 0.05 * trueWristY)
+    }
+
+    @Test
+    fun cameraYawAndAnatomyAdjustedSquatThreshold() {
+        // 1. Pure side view -> yaw ~0 deg
+        val sideTrack = makeStandingTrack(frames = 20, pxPerCm = 3.0, shoHalfWidthCm = 0.0)
+        val sideYaw = CalibrateAndIdentify.estimateCameraYawDeg(sideTrack, "side")
+        assertEquals(0.0, sideYaw, 1.0)
+
+        // 2. Diagonal view on expected "side" exercise -> yaw > 25 deg
+        val diagTrack = makeStandingTrack(frames = 20, pxPerCm = 3.0, shoHalfWidthCm = 15.0)
+        val diagYaw = CalibrateAndIdentify.estimateCameraYawDeg(diagTrack, "side")
+        assertTrue("Expected diagonal yaw > 25 deg, got $diagYaw", diagYaw > 25.0)
+
+        // 3. Long-femur BodyProfile shifts squat torso lean threshold upward
+        val longFemur = BodyProfile(
+            heightCm = 180.0, neckCm = 20.0, torsoCm = 50.0,
+            upperArmCm = 33.0, forearmCm = 26.0,
+            thighCm = 52.0, shinCm = 44.0, // thigh/torso = 1.04
+            shoulderWidthCm = 40.0, scanMethod = "full"
+        )
+        val baseTorso = Exercises.PRESETS["squat"]!!.items.first { it.id == "torso" }
+        val (adjusted, notes) = Exercises.adjustForProfile(Exercises.PRESETS, longFemur)
+        val adjTorso = adjusted["squat"]!!.items.first { it.id == "torso" }
+        assertTrue("Expected adjusted squat torso good > base, got ${adjTorso.good}", adjTorso.good > baseTorso.good)
+        assertTrue("Expected adjustment notes", notes.any { it.contains("Squat") })
+    }
+
+    @Test
+    fun preflightFlagsMissingAnklesForSquatButPassesCurl() {
+        val waistUp = makeStandingTrack(frames = 1, pxPerCm = 3.0, shoHalfWidthCm = 0.0, hideLegs = true)
+        val pf = PoseFrame(waistUp.x[0], waistUp.y[0], waistUp.conf[0], valid = true)
+
+        val squatState = PreflightEvaluator.evaluate(pf, 720, 1280, Exercises.PRESETS["squat"]!!)
+        assertFalse(squatState.ready)
+        assertTrue("Expected 'ank' in missingRequired, got ${squatState.missingRequired}", "ank" in squatState.missingRequired)
+        assertTrue("Expected 'Step back' prompt, got '${squatState.prompt}'", squatState.prompt.contains("Step back"))
+
+        val curlState = PreflightEvaluator.evaluate(pf, 720, 1280, Exercises.PRESETS["curl"]!!)
+        assertTrue("Expected curl preflight ready without legs, got '${curlState.prompt}'", curlState.ready)
+    }
+
+    @Test
+    fun preflightFlagsOffAxisYawOver25Deg() {
+        val diag = makeStandingTrack(frames = 1, pxPerCm = 3.0, shoHalfWidthCm = 15.0)
+        val pf = PoseFrame(diag.x[0], diag.y[0], diag.conf[0], valid = true)
+        val state = PreflightEvaluator.evaluate(pf, 720, 1280, Exercises.PRESETS["squat"]!!)
+        assertFalse(state.ready)
+        assertNotNull(state.yawErrorDeg)
+        assertTrue("Expected yaw > 25, got ${state.yawErrorDeg}", state.yawErrorDeg!! > 25.0)
+        assertTrue("Expected 'sideways' prompt, got '${state.prompt}'", state.prompt.contains("sideways"))
+    }
+
+    @Test
+    fun liveRepTrackerCountsAndScoresSet() {
+        val tracker = LiveRepTracker()
+        val preset = Exercises.PRESETS["squat"]!!
+        val fps = 30.0
+        val frames = 240 // 8s -> 3 squat reps (~2.5s each)
+        var lastCount = 0
+        for (t in 0 until frames) {
+            val sec = t / fps
+            val phase = 0.5 - 0.5 * cos(2.0 * PI * sec / 2.5) // 0 standing, 1 bottom
+            val x = DoubleArray(17) { 360.0 }
+            val y = DoubleArray(17)
+            val conf = DoubleArray(17) { 0.95 }
+            val drop = 140.0 * phase
+            y[KP.NOSE] = 160.0 + drop
+            y[KP.L_SHO] = 240.0 + drop; y[KP.R_SHO] = y[KP.L_SHO]
+            y[KP.L_ELB] = 330.0 + drop; y[KP.R_ELB] = y[KP.L_ELB]
+            y[KP.L_WRI] = 400.0 + drop; y[KP.R_WRI] = y[KP.L_WRI]
+            y[KP.L_HIP] = 400.0 + drop; y[KP.R_HIP] = y[KP.L_HIP]
+            x[KP.L_HIP] = 360.0 - 40.0 * phase; x[KP.R_HIP] = x[KP.L_HIP]
+            x[KP.L_KNEE] = 360.0 + 50.0 * phase; x[KP.R_KNEE] = x[KP.L_KNEE]
+            y[KP.L_KNEE] = 530.0; y[KP.R_KNEE] = 530.0
+            y[KP.L_ANK] = 660.0; y[KP.R_ANK] = 660.0
+            val pf = PoseFrame(x, y, conf, valid = true)
+            lastCount = tracker.addFrame(pf, (t * 1000.0 / fps).toLong(), 15_000_000L, 720, 1280, preset, 175.0, null)
+        }
+        assertTrue("Expected live rep count >= 2, got $lastCount", lastCount >= 2)
+        val out = tracker.finish(175.0, "squat", "MediaPipe Full", "GPU", null, null)
+        assertTrue("Expected scored reps >= 2, got ${out.result.reps.size}", out.result.reps.size >= 2)
+        assertNotNull(out.result.summary.score)
+    }
+
+    private fun makeCurlTrack(
+        durationS: Double,
+        periodS: Double,
+        topElbowDeg: Double,
+        fps: Double = 30.0
+    ): PoseTrack {
+        val frames = (durationS * fps).toInt()
+        val pxPerCm = 3.0
+        val track = makeStandingTrack(frames = frames, pxPerCm = pxPerCm, shoHalfWidthCm = 0.0)
+        val foreLen = 26.0 * pxPerCm
+        for (t in 0 until frames) {
+            val sec = t / fps
+            val phase = 0.5 - 0.5 * cos(2.0 * PI * sec / periodS) // 0 bottom, 1 top
+            val elbowDeg = 175.0 + (topElbowDeg - 175.0) * phase
+            val rad = Math.toRadians(elbowDeg)
+            val wx = track.x[t][KP.L_ELB] + foreLen * sin(rad)
+            val wy = track.y[t][KP.L_ELB] - foreLen * cos(rad)
+            track.x[t][KP.L_WRI] = wx; track.y[t][KP.L_WRI] = wy
+            track.x[t][KP.R_WRI] = wx; track.y[t][KP.R_WRI] = wy
+        }
+        return track
+    }
+
+    @Test
+    fun templateExtractorBuildsCanonicalCurveAndWeights() {
+        val refClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 45.0)
+        val tpl = TemplateExtractor.extract(refClip, name = "Demo Curl", heightCm = 180.0)
+        assertEquals("demo_curl", tpl.id)
+        assertEquals("wri", tpl.primaryJoint)
+        assertEquals(TemplateExtractor.CURVE_LEN, tpl.canonicalCurve.size)
+        assertTrue("Expected >= 2 ref reps, got ${tpl.refRepCount}", tpl.refRepCount >= 2)
+        val elbowIdx = tpl.featureNames.indexOf("elbow_deg")
+        assertTrue(
+            "Expected elbow_deg to have highest weight, weights=${tpl.featureWeights.toList()}",
+            tpl.featureWeights[elbowIdx] >= tpl.featureWeights.maxOrNull()!! - 1e-9
+        )
+        // JSON round-trip check
+        val rt = ReferenceTemplate.fromJson(tpl.toJson())
+        assertEquals(tpl.id, rt.id)
+        assertEquals(tpl.primaryJoint, rt.primaryJoint)
+        assertEquals(tpl.canonicalCurve.size, rt.canonicalCurve.size)
+        assertEquals(tpl.featureWeights[elbowIdx], rt.featureWeights[elbowIdx], 1e-6)
+    }
+
+    @Test
+    fun dtwAlignerScoresGoodRepHighRegardlessOfTempo() {
+        val refClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 45.0)
+        val tpl = TemplateExtractor.extract(refClip, name = "Demo Curl", heightCm = 180.0)
+        // Same clean form, 1.5x slower tempo (period 3.75s)
+        val slowGoodClip = makeCurlTrack(durationS = 12.0, periodS = 3.75, topElbowDeg = 45.0)
+        val res = DtwAligner.analyzeAgainstTemplate(slowGoodClip, tpl, heightCm = 180.0)
+        assertTrue("Expected >= 2 reps, got ${res.reps.size}", res.reps.size >= 2)
+        assertNotNull(res.setScore)
+        assertTrue("Expected clean slower curl score >= 85, got ${res.setScore}", res.setScore!! >= 85)
+        assertTrue(
+            "Expected tempoLiftRatio > 1.2 for slower set, got ${res.reps[0].tempoLiftRatio}",
+            res.reps[0].tempoLiftRatio > 1.2
+        )
+    }
+
+    @Test
+    fun dtwAlignerFlagsFormErrorOutsideToleranceBand() {
+        val refClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 45.0)
+        val tpl = TemplateExtractor.extract(refClip, name = "Demo Curl", heightCm = 180.0, toleranceDeg = 14.0)
+        // Half curl: stops at 95 deg instead of 45 deg (+50 deg error at turning point)
+        val halfCurlClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 95.0)
+        val res = DtwAligner.analyzeAgainstTemplate(halfCurlClip, tpl, heightCm = 180.0)
+        assertTrue("Expected >= 2 reps, got ${res.reps.size}", res.reps.size >= 2)
+        assertTrue("Expected reduced score < 85 for half curl, got ${res.setScore}", (res.setScore ?: 100) < 85)
+        val badElbow = res.reps[0].keyDiffs.any { it.joint == "elbow_deg" && it.outsideTolerance }
+        assertTrue("Expected elbow_deg flagged outsideTolerance", badElbow)
+        assertTrue(
+            "Expected topFix mentioning elbow_deg, got '${res.reps[0].topFix}'",
+            res.reps[0].topFix?.contains("elbow_deg") == true
+        )
+    }
+
+    @Test
+    fun dtwJsonValidatesWithCoachValidator() {
+        val refClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 45.0)
+        val tpl = TemplateExtractor.extract(refClip, name = "Demo Curl", heightCm = 180.0)
+        val userClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 90.0)
+        val res = DtwAligner.analyzeAgainstTemplate(userClip, tpl, heightCm = 180.0)
+        val json = res.toJson()
+        assertEquals("reference_dtw", json.getString("mode"))
+
+        val measuredScore = res.setScore!!.toDouble()
+        val good = CoachReport(
+            summary = "Good effort on Demo Curl.",
+            fixes = listOf(
+                CoachFix(
+                    title = "Curl higher",
+                    why = "Set score was ${res.setScore}.",
+                    cue = "Squeeze to top",
+                    drill = "Pause at top",
+                    evidence = listOf(CoachEvidence("score", measuredScore))
+                )
+            ),
+            goodNews = "Solid tempo",
+            notMeasuredNote = "",
+            safetyNote = "Stop if anything hurts."
+        )
+        assertTrue(CoachValidator.validate(good, json).isEmpty())
+
+        val hallucinated = good.copy(
+            fixes = listOf(
+                CoachFix(
+                    title = "Made up",
+                    why = "Fake number",
+                    cue = "Test",
+                    drill = "Test",
+                    evidence = listOf(CoachEvidence("elbow_deg", 1234.0))
+                )
+            )
+        )
+        assertFalse(CoachValidator.validate(hallucinated, json).isEmpty())
+    }
+}

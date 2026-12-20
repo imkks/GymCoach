@@ -1,0 +1,30 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.idsig
+
+# Generated files & caches
+build/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+captures/
+*.hprof
+
+# Local configuration & secrets
+local.properties
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.swp

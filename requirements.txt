@@ -1,0 +1,7 @@
+numpy
+scipy
+opencv-python-headless
+mediapipe          # CPU/local pose backend (legacy mp.solutions.pose API)
+# rtmlib           # optional, GPU pose backend (RTMW). Needs: onnxruntime-gpu
+# onnxruntime-gpu
+pytest

@@ -1,0 +1,8 @@
+numpy
+scipy
+opencv-python-headless
+mediapipe==0.10.21   # CPU pose backend. Newer releases drop mp.solutions; the code then falls back to the Tasks API (needs internet once)
+gradio               # upload page (app.py)
+anthropic            # optional: Claude coaching report
+pytest
+# GPU pose backend (optional): pip install rtmlib onnxruntime-gpu

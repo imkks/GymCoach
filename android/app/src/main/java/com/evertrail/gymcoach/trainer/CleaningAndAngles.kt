@@ -1,0 +1,460 @@
+package com.evertrail.gymcoach.trainer
+
+import com.evertrail.gymcoach.profile.BodyProfile
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.sign
+import kotlin.math.sqrt
+
+object CleaningAndAngles {
+
+    /**
+     * Exact Savitzky-Golay smoothing (polynomial order 2, odd window w).
+     * For w=9, weights are [-21, 14, 39, 54, 59, 54, 39, 14, -21] / 231.
+     */
+    fun savgolSmooth(y: DoubleArray, window: Int = 9): DoubleArray {
+        val n = y.size
+        val w = if (window % 2 == 1) window else window + 1
+        if (n < w || w < 5) return y.copyOf()
+        val half = w / 2
+        val weights = savgolPoly2Weights(half)
+        val out = DoubleArray(n)
+        for (i in 0 until n) {
+            var sum = 0.0
+            for (k in -half..half) {
+                val idx = (i + k).coerceIn(0, n - 1)
+                sum += weights[k + half] * y[idx]
+            }
+            out[i] = sum
+        }
+        return out
+    }
+
+    /** Exact Savitzky-Golay 1st derivative (poly order 2) with spacing dt = 1/fps. */
+    fun savgolDeriv1(y: DoubleArray, window: Int, dt: Double): DoubleArray {
+        val n = y.size
+        val w = maxOf(5, if (window % 2 == 1) window else window + 1)
+        if (n <= w) {
+            val out = DoubleArray(n)
+            for (i in 0 until n) {
+                out[i] = when (i) {
+                    0 -> if (n > 1) (y[1] - y[0]) / dt else 0.0
+                    n - 1 -> (y[n - 1] - y[n - 2]) / dt
+                    else -> (y[i + 1] - y[i - 1]) / (2.0 * dt)
+                }
+            }
+            return out
+        }
+        val half = w / 2
+        var denom = 0.0
+        for (j in -half..half) denom += (j * j).toDouble()
+        val out = DoubleArray(n)
+        for (i in 0 until n) {
+            var sum = 0.0
+            for (k in -half..half) {
+                val idx = (i + k).coerceIn(0, n - 1)
+                sum += k * y[idx]
+            }
+            out[i] = (sum / denom) / dt
+        }
+        return out
+    }
+
+    private fun savgolPoly2Weights(m: Int): DoubleArray {
+        val w = 2 * m + 1
+        val num = DoubleArray(w)
+        var sum = 0.0
+        val c1 = (3 * m * m + 3 * m - 1).toDouble()
+        for (k in -m..m) {
+            val v = c1 - 5.0 * k * k
+            num[k + m] = v
+            sum += v
+        }
+        for (i in num.indices) num[i] /= sum
+        return num
+    }
+
+    /** Clean track: drop low-conf keypoints, linear-interpolate gaps, SavGol smooth (2D + optional 3D). */
+    fun clean(tr: PoseTrack, minConf: Double = 0.3, smoothWindow: Int = 9): PoseTrack {
+        val tCount = tr.size
+        val cx = Array(tCount) { t -> tr.x[t].copyOf() }
+        val cy = Array(tCount) { t -> tr.y[t].copyOf() }
+        val has3d = tr.has3d
+        val cwx = if (has3d) Array(tCount) { t -> tr.wx!![t].copyOf() } else null
+        val cwy = if (has3d) Array(tCount) { t -> tr.wy!![t].copyOf() } else null
+        val cwz = if (has3d) Array(tCount) { t -> tr.wz!![t].copyOf() } else null
+
+        for (t in 0 until tCount) {
+            for (j in 0 until 17) {
+                if (tr.conf[t][j] < minConf) {
+                    cx[t][j] = Double.NaN
+                    cy[t][j] = Double.NaN
+                    if (has3d) {
+                        cwx!![t][j] = Double.NaN
+                        cwy!![t][j] = Double.NaN
+                        cwz!![t][j] = Double.NaN
+                    }
+                }
+            }
+        }
+        for (j in 0 until 17) {
+            val ix = interpAndSmooth(DoubleArray(tCount) { cx[it][j] }, smoothWindow)
+            val iy = interpAndSmooth(DoubleArray(tCount) { cy[it][j] }, smoothWindow)
+            for (t in 0 until tCount) {
+                cx[t][j] = ix[t]
+                cy[t][j] = iy[t]
+            }
+            if (has3d) {
+                val iwx = interpAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, smoothWindow)
+                val iwy = interpAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, smoothWindow)
+                val iwz = interpAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, smoothWindow)
+                for (t in 0 until tCount) {
+                    cwx!![t][j] = iwx[t]
+                    cwy!![t][j] = iwy[t]
+                    cwz!![t][j] = iwz[t]
+                }
+            }
+        }
+        return PoseTrack(tr.meta, cx, cy, tr.conf, tr.valid, cwx, cwy, cwz)
+    }
+
+    private fun interpAndSmooth(arr: DoubleArray, smoothWindow: Int): DoubleArray {
+        val n = arr.size
+        val okIdx = ArrayList<Int>()
+        for (i in 0 until n) if (arr[i].isFinite()) okIdx.add(i)
+        if (okIdx.size < 5) return arr
+        val out = DoubleArray(n)
+        var ptr = 0
+        for (i in 0 until n) {
+            if (i <= okIdx.first()) {
+                out[i] = arr[okIdx.first()]
+            } else if (i >= okIdx.last()) {
+                out[i] = arr[okIdx.last()]
+            } else {
+                while (ptr + 1 < okIdx.size && okIdx[ptr + 1] < i) ptr++
+                val i0 = okIdx[ptr]
+                val i1 = okIdx[ptr + 1]
+                val frac = (i - i0).toDouble() / (i1 - i0).toDouble()
+                out[i] = arr[i0] + frac * (arr[i1] - arr[i0])
+            }
+        }
+        return if (n > smoothWindow) savgolSmooth(out, smoothWindow) else out
+    }
+
+    /**
+     * Fill only short NaN runs (<= maxGap frames) via linear interpolation and optionally smooth.
+     * Long occlusion gaps remain NaN so the engine never invents missing motion.
+     */
+    private fun interpShortGapsAndSmooth(arr: DoubleArray, maxGap: Int, smoothWindow: Int): DoubleArray {
+        val n = arr.size
+        val out = arr.copyOf()
+        var i = 0
+        while (i < n) {
+            if (out[i].isFinite()) {
+                i++
+                continue
+            }
+            val start = i
+            while (i < n && !out[i].isFinite()) i++
+            val end = i - 1
+            val gapLen = end - start + 1
+            if (gapLen <= maxGap && start > 0 && end + 1 < n) {
+                val v0 = out[start - 1]
+                val v1 = out[end + 1]
+                val span = (end + 1) - (start - 1)
+                for (k in start..end) {
+                    val frac = (k - (start - 1)).toDouble() / span.toDouble()
+                    out[k] = v0 + frac * (v1 - v0)
+                }
+            }
+        }
+        // Smooth contiguous finite runs longer than smoothWindow
+        var runStart = 0
+        while (runStart < n) {
+            if (!out[runStart].isFinite()) {
+                runStart++
+                continue
+            }
+            var runEnd = runStart
+            while (runEnd < n && out[runEnd].isFinite()) runEnd++
+            if (runEnd - runStart > smoothWindow) {
+                val sm = savgolSmooth(out.copyOfRange(runStart, runEnd), smoothWindow)
+                for (k in sm.indices) out[runStart + k] = sm[k]
+            }
+            runStart = runEnd
+        }
+        return out
+    }
+
+    /**
+     * Bone-length sanity filter against the user's saved BodyProfile:
+     * frames where a bone stretches > (1+maxStretchError) or collapses < minCollapseFrac
+     * relative to expected cm length are masked as pose glitches and short gaps are filled.
+     */
+    fun sanitizeWithProfile(
+        tr: PoseTrack,
+        profile: BodyProfile,
+        cmPerPx: Double,
+        maxStretchError: Double = 0.35,
+        minCollapseFrac: Double = 0.30,
+        minConf: Double = 0.3,
+        smoothWindow: Int = 9
+    ): Pair<PoseTrack, Int> {
+        if (!cmPerPx.isFinite() || cmPerPx <= 0.0 || tr.size == 0) return tr to 0
+        val tCount = tr.size
+        val cx = Array(tCount) { t -> tr.x[t].copyOf() }
+        val cy = Array(tCount) { t -> tr.y[t].copyOf() }
+        val cc = Array(tCount) { t -> tr.conf[t].copyOf() }
+        val has3d = tr.has3d
+        val cwx = if (has3d) Array(tCount) { t -> tr.wx!![t].copyOf() } else null
+        val cwy = if (has3d) Array(tCount) { t -> tr.wy!![t].copyOf() } else null
+        val cwz = if (has3d) Array(tCount) { t -> tr.wz!![t].copyOf() } else null
+
+        val checks = arrayOf(
+            Triple("sho", "elb", profile.upperArmCm),
+            Triple("elb", "wri", profile.forearmCm),
+            Triple("hip", "knee", profile.thighCm),
+            Triple("knee", "ank", profile.shinCm)
+        )
+        var outliers = 0
+        for (t in 0 until tCount) {
+            for (s in arrayOf("l", "r")) {
+                for ((parentName, childName, expectedCm) in checks) {
+                    if (!expectedCm.isFinite() || expectedCm <= 1.0) continue
+                    val p = KP.sideJoint(s, parentName)
+                    val c = KP.sideJoint(s, childName)
+                    if (cc[t][p] < minConf || cc[t][c] < minConf) continue
+                    val px = cx[t][p]; val py = cy[t][p]
+                    val dx = cx[t][c] - px; val dy = cy[t][c] - py
+                    if (!dx.isFinite() || !dy.isFinite()) continue
+                    val obsCm = hypot(dx, dy) * cmPerPx
+                    if (obsCm > (1.0 + maxStretchError) * expectedCm || obsCm < minCollapseFrac * expectedCm) {
+                        cx[t][c] = Double.NaN
+                        cy[t][c] = Double.NaN
+                        cc[t][c] = 0.0
+                        if (has3d) {
+                            cwx!![t][c] = Double.NaN
+                            cwy!![t][c] = Double.NaN
+                            cwz!![t][c] = Double.NaN
+                        }
+                        outliers++
+                    }
+                }
+            }
+        }
+
+        if (outliers > 0) {
+            val maxGap = maxOf(3, (0.35 * tr.meta.fps).toInt())
+            for (j in 0 until 17) {
+                val ix = interpShortGapsAndSmooth(DoubleArray(tCount) { cx[it][j] }, maxGap, smoothWindow)
+                val iy = interpShortGapsAndSmooth(DoubleArray(tCount) { cy[it][j] }, maxGap, smoothWindow)
+                for (t in 0 until tCount) {
+                    cx[t][j] = ix[t]
+                    cy[t][j] = iy[t]
+                }
+                if (has3d) {
+                    val iwx = interpShortGapsAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, maxGap, smoothWindow)
+                    val iwy = interpShortGapsAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, maxGap, smoothWindow)
+                    val iwz = interpShortGapsAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, maxGap, smoothWindow)
+                    for (t in 0 until tCount) {
+                        cwx!![t][j] = iwx[t]
+                        cwy!![t][j] = iwy[t]
+                        cwz!![t][j] = iwz[t]
+                    }
+                }
+            }
+        }
+        return PoseTrack(tr.meta, cx, cy, cc, tr.valid, cwx, cwy, cwz) to outliers
+    }
+
+    fun angle(
+        ax: DoubleArray, ay: DoubleArray,
+        bx: DoubleArray, by: DoubleArray,
+        cx: DoubleArray, cy: DoubleArray
+    ): DoubleArray {
+        return DoubleArray(ax.size) { t ->
+            val bax = ax[t] - bx[t]; val bay = ay[t] - by[t]
+            val bcx = cx[t] - bx[t]; val bcy = cy[t] - by[t]
+            val na = hypot(bax, bay)
+            val nc = hypot(bcx, bcy)
+            if (!na.isFinite() || !nc.isFinite() || na < 1e-9 || nc < 1e-9) Double.NaN
+            else {
+                val cos = ((bax * bcx + bay * bcy) / (na * nc + 1e-9)).coerceIn(-1.0, 1.0)
+                Math.toDegrees(acos(cos))
+            }
+        }
+    }
+
+    fun angle3d(
+        ax: DoubleArray, ay: DoubleArray, az: DoubleArray,
+        bx: DoubleArray, by: DoubleArray, bz: DoubleArray,
+        cx: DoubleArray, cy: DoubleArray, cz: DoubleArray
+    ): DoubleArray {
+        return DoubleArray(ax.size) { t ->
+            val bax = ax[t] - bx[t]; val bay = ay[t] - by[t]; val baz = az[t] - bz[t]
+            val bcx = cx[t] - bx[t]; val bcy = cy[t] - by[t]; val bcz = cz[t] - bz[t]
+            val na = sqrt(bax * bax + bay * bay + baz * baz)
+            val nc = sqrt(bcx * bcx + bcy * bcy + bcz * bcz)
+            if (!na.isFinite() || !nc.isFinite() || na < 1e-9 || nc < 1e-9) Double.NaN
+            else {
+                val cos = ((bax * bcx + bay * bcy + baz * bcz) / (na * nc + 1e-9)).coerceIn(-1.0, 1.0)
+                Math.toDegrees(acos(cos))
+            }
+        }
+    }
+
+    /** Compute angle at b between b->a and b->c, preferring 3D world landmarks when available. */
+    fun jointAngleIdx(tr: PoseTrack, a: Int, b: Int, c: Int): DoubleArray {
+        return if (tr.has3d) {
+            val wx = tr.wx!!; val wy = tr.wy!!; val wz = tr.wz!!
+            angle3d(
+                DoubleArray(tr.size) { wx[it][a] }, DoubleArray(tr.size) { wy[it][a] }, DoubleArray(tr.size) { wz[it][a] },
+                DoubleArray(tr.size) { wx[it][b] }, DoubleArray(tr.size) { wy[it][b] }, DoubleArray(tr.size) { wz[it][b] },
+                DoubleArray(tr.size) { wx[it][c] }, DoubleArray(tr.size) { wy[it][c] }, DoubleArray(tr.size) { wz[it][c] }
+            )
+        } else {
+            angle(
+                DoubleArray(tr.size) { tr.x[it][a] }, DoubleArray(tr.size) { tr.y[it][a] },
+                DoubleArray(tr.size) { tr.x[it][b] }, DoubleArray(tr.size) { tr.y[it][b] },
+                DoubleArray(tr.size) { tr.x[it][c] }, DoubleArray(tr.size) { tr.y[it][c] }
+            )
+        }
+    }
+
+    fun jointAngle(tr: PoseTrack, side: String, a: String, b: String, c: String): DoubleArray =
+        jointAngleIdx(tr, KP.sideJoint(side, a), KP.sideJoint(side, b), KP.sideJoint(side, c))
+
+    /** Deviation from horizontal of the line between two points, 0..90 degrees. */
+    fun tiltDeg(tr: PoseTrack, leftIdx: Int, rightIdx: Int): DoubleArray {
+        return DoubleArray(tr.size) { t ->
+            val dx = tr.x[t][rightIdx] - tr.x[t][leftIdx]
+            val dy = tr.y[t][rightIdx] - tr.y[t][leftIdx]
+            if (!dx.isFinite() || !dy.isFinite()) Double.NaN
+            else {
+                val a = Math.toDegrees(atan2(dy, dx))
+                val mod = (((a + 90.0) % 180.0) + 180.0) % 180.0
+                abs(mod - 90.0)
+            }
+        }
+    }
+
+    /** Front view: positive = knee moved toward body midline vs straight hip-to-ankle line (in cm). */
+    fun valgusCm(tr: PoseTrack, side: String, cmPerPx: Double): DoubleArray {
+        val hIdx = KP.sideJoint(side, "hip")
+        val kIdx = KP.sideJoint(side, "knee")
+        val aIdx = KP.sideJoint(side, "ank")
+        return DoubleArray(tr.size) { t ->
+            val hx = tr.x[t][hIdx]; val hy = tr.y[t][hIdx]
+            val kx = tr.x[t][kIdx]; val ky = tr.y[t][kIdx]
+            val ax = tr.x[t][aIdx]; val ay = tr.y[t][aIdx]
+            val midX = 0.5 * (tr.x[t][KP.L_HIP] + tr.x[t][KP.R_HIP])
+            if (!hx.isFinite() || !hy.isFinite() || !kx.isFinite() || !ky.isFinite() ||
+                !ax.isFinite() || !ay.isFinite() || !midX.isFinite()
+            ) {
+                Double.NaN
+            } else {
+                val frac = (ky - hy) / (ay - hy + 1e-9)
+                val lineX = hx + frac * (ax - hx)
+                val inward = sign(midX - ax)
+                (kx - lineX) * inward * cmPerPx
+            }
+        }
+    }
+
+    fun trunkLean(tr: PoseTrack): DoubleArray {
+        return DoubleArray(tr.size) { t ->
+            val sx = 0.5 * (tr.x[t][KP.L_SHO] + tr.x[t][KP.R_SHO])
+            val sy = 0.5 * (tr.y[t][KP.L_SHO] + tr.y[t][KP.R_SHO])
+            val hx = 0.5 * (tr.x[t][KP.L_HIP] + tr.x[t][KP.R_HIP])
+            val hy = 0.5 * (tr.y[t][KP.L_HIP] + tr.y[t][KP.R_HIP])
+            val dx = sx - hx
+            val dy = sy - hy
+            if (!dx.isFinite() || !dy.isFinite()) Double.NaN
+            else Math.toDegrees(atan2(abs(dx), -dy))
+        }
+    }
+
+    fun pickSide(tr: PoseTrack): String {
+        val lIdx = intArrayOf(KP.L_SHO, KP.L_HIP, KP.L_KNEE, KP.L_ANK)
+        val rIdx = intArrayOf(KP.R_SHO, KP.R_HIP, KP.R_KNEE, KP.R_ANK)
+        var lSum = 0.0; var rSum = 0.0
+        for (t in 0 until tr.size) {
+            for (j in lIdx) lSum += tr.conf[t][j]
+            for (j in rIdx) rSum += tr.conf[t][j]
+        }
+        return if (lSum >= rSum) "l" else "r"
+    }
+
+    fun torsoLengthPx(tr: PoseTrack): Double {
+        val lens = DoubleArray(tr.size) { t ->
+            val sx = 0.5 * (tr.x[t][KP.L_SHO] + tr.x[t][KP.R_SHO])
+            val sy = 0.5 * (tr.y[t][KP.L_SHO] + tr.y[t][KP.R_SHO])
+            val hx = 0.5 * (tr.x[t][KP.L_HIP] + tr.x[t][KP.R_HIP])
+            val hy = 0.5 * (tr.y[t][KP.L_HIP] + tr.y[t][KP.R_HIP])
+            hypot(sx - hx, sy - hy)
+        }
+        return nanMedian(lens)
+    }
+
+    fun viewCheck(tr: PoseTrack, sideMax: Double = 0.45, frontMin: Double = 0.7): Pair<String, Double> {
+        val l = torsoLengthPx(tr).takeIf { it.isFinite() && it > 1e-3 } ?: 100.0
+        val shoW = DoubleArray(tr.size) { t ->
+            hypot(tr.x[t][KP.L_SHO] - tr.x[t][KP.R_SHO], tr.y[t][KP.L_SHO] - tr.y[t][KP.R_SHO])
+        }
+        val ratio = nanMedian(shoW) / l
+        val view = when {
+            ratio < sideMax -> "side"
+            ratio > frontMin -> "front"
+            else -> "diagonal"
+        }
+        return view to ratio
+    }
+
+    fun bodyInFrame(tr: PoseTrack, margin: Double = 0.03, minFrac: Double = 0.95): Boolean {
+        val m = tr.meta
+        val joints = intArrayOf(KP.NOSE, KP.L_ANK, KP.R_ANK)
+        var ok = 0
+        for (t in 0 until tr.size) {
+            var allIn = true
+            for (j in joints) {
+                val px = tr.x[t][j]; val py = tr.y[t][j]
+                if (!px.isFinite() || !py.isFinite() ||
+                    px <= margin * m.width || px >= (1.0 - margin) * m.width ||
+                    py <= margin * m.height || py >= (1.0 - margin) * m.height
+                ) {
+                    allIn = false; break
+                }
+            }
+            if (allIn) ok++
+        }
+        return if (tr.size == 0) false else (ok.toDouble() / tr.size) >= minFrac
+    }
+
+    fun nanMedian(arr: DoubleArray): Double {
+        val vals = arr.filter { it.isFinite() }.sorted()
+        if (vals.isEmpty()) return Double.NaN
+        val mid = vals.size / 2
+        return if (vals.size % 2 == 1) vals[mid] else 0.5 * (vals[mid - 1] + vals[mid])
+    }
+
+    fun nanPercentile(arr: DoubleArray, p: Double): Double {
+        val vals = arr.filter { it.isFinite() }.sorted()
+        if (vals.isEmpty()) return Double.NaN
+        val pos = (p / 100.0) * (vals.size - 1)
+        val lo = pos.toInt().coerceIn(0, vals.size - 1)
+        val hi = (lo + 1).coerceIn(0, vals.size - 1)
+        return vals[lo] + (pos - lo) * (vals[hi] - vals[lo])
+    }
+
+    fun jointX(tr: PoseTrack, side: String, name: String): DoubleArray {
+        val j = KP.sideJoint(side, name)
+        return DoubleArray(tr.size) { tr.x[it][j] }
+    }
+
+    fun jointY(tr: PoseTrack, side: String, name: String): DoubleArray {
+        val j = KP.sideJoint(side, name)
+        return DoubleArray(tr.size) { tr.y[it][j] }
+    }
+}
