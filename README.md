@@ -1,5 +1,5 @@
 # Engine: shared pose core + workout trainer
-
+ 
 A Python package that turns a phone video into per-rep form scores and a coached 9:16 video.
 It follows the workflow of the Claude workout-trainer prompt (track, calibrate, identify, find reps,
 score, coach, render) but as reusable code you can call from software.
