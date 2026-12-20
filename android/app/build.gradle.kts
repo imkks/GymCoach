@@ -102,8 +102,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Backend 1: MediaPipe Pose Landmarker (GPU + CPU delegates, 2D + 3D world landmarks)
-    implementation("com.google.mediapipe:tasks-vision:0.10.20")
+    // Backend 1: MediaPipe Pose Landmarker (GPU + CPU delegates, 2D + 3D world landmarks, 16KB page aligned)
+    implementation("com.google.mediapipe:tasks-vision:0.10.29")
 
     // Backend 2: ONNX Runtime Mobile (NNAPI + XNNPACK CPU for RTMPose-s COCO-17)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")

@@ -3,6 +3,8 @@ package com.evertrail.gymcoach.video
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -89,34 +91,35 @@ object VideoBenchmarkRunner {
         }
     }
 
+    private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
     /**
-     * Converts any decoded Bitmap (including HARDWARE / HDR RGBA_1010102) into a
-     * software ARGB_8888 Bitmap scaled to at most (targetW, targetH).
+     * Draws any decoded Bitmap (including HARDWARE / HDR RGBA_1010102) cleanly into
+     * a reusable constant-size ARGB_8888 target buffer without mutating frame dimensions.
      */
-    private fun toSoftwareArgb8888(rawBmp: Bitmap, targetW: Int, targetH: Int): Bitmap {
+    private fun drawIntoFixedBuffer(
+        rawBmp: Bitmap,
+        target: Bitmap,
+        canvas: Canvas,
+        fixedW: Int,
+        fixedH: Int
+    ) {
         val srcW = rawBmp.width.coerceAtLeast(1)
         val srcH = rawBmp.height.coerceAtLeast(1)
-        val scale = min(1.0, min(targetW.toDouble() / srcW, targetH.toDouble() / srcH))
-        val dstW = (srcW * scale).roundToInt().coerceAtLeast(16)
-        val dstH = (srcH * scale).roundToInt().coerceAtLeast(16)
-
-        val needsScale = srcW > dstW + 4 || srcH > dstH + 4
-        if (rawBmp.config == Bitmap.Config.ARGB_8888 && !needsScale) {
-            return rawBmp
-        }
-
-        // Drawing via Canvas handles HARDWARE / RGBA_1010102 / RGB_565 cleanly without copy() nulls
-        return try {
-            val out = createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            canvas.drawBitmap(rawBmp, Rect(0, 0, srcW, srcH), Rect(0, 0, dstW, dstH), null)
-            rawBmp.recycle()
-            out
+        canvas.drawColor(Color.BLACK)
+        try {
+            canvas.drawBitmap(rawBmp, Rect(0, 0, srcW, srcH), Rect(0, 0, fixedW, fixedH), scalePaint)
         } catch (_: Throwable) {
-            // Fallback via copy(ARGB_8888, false)
             val copied = rawBmp.copy(Bitmap.Config.ARGB_8888, false)
+            if (copied != null) {
+                try {
+                    canvas.drawBitmap(copied, Rect(0, 0, copied.width, copied.height), Rect(0, 0, fixedW, fixedH), scalePaint)
+                } finally {
+                    copied.recycle()
+                }
+            }
+        } finally {
             rawBmp.recycle()
-            copied ?: error("Failed to convert decoded video frame to ARGB_8888")
         }
     }
 
@@ -180,6 +183,7 @@ object VideoBenchmarkRunner {
                 var backend: PoseBackend? = null
                 val retriever = MediaMetadataRetriever()
                 var pfd: ParcelFileDescriptor? = null
+                var workBmp: Bitmap? = null
 
                 val xs = ArrayList<DoubleArray>()
                 val ys = ArrayList<DoubleArray>()
@@ -191,8 +195,8 @@ object VideoBenchmarkRunner {
                 var any3d = false
                 var decodeNs = 0L
                 var poseNs = 0L
-                var outW = 0
-                var outH = 0
+                var fixedW = 0
+                var fixedH = 0
                 val cachedBitmaps = HashMap<Int, Bitmap>()
 
                 try {
@@ -223,8 +227,13 @@ object VideoBenchmarkRunner {
                     val dispW = if (rot == 90 || rot == 270) rawH else rawW
                     val dispH = if (rot == 90 || rot == 270) rawW else rawH
                     val scale = min(1.0, maxDimension.toDouble() / max(dispW, dispH).toDouble())
-                    outW = (dispW * scale).roundToInt().coerceAtLeast(16)
-                    outH = (dispH * scale).roundToInt().coerceAtLeast(16)
+                    // Lock constant 4px-aligned dimensions once for optimal OpenGL ES texture alignment
+                    fixedW = ((dispW * scale).roundToInt() and 3.inv()).coerceAtLeast(16)
+                    fixedH = ((dispH * scale).roundToInt() and 3.inv()).coerceAtLeast(16)
+
+                    val reusableBmp = createBitmap(fixedW, fixedH, Bitmap.Config.ARGB_8888)
+                    val reusableCanvas = Canvas(reusableBmp)
+                    workBmp = reusableBmp
 
                     val durationSec = if (durationMs > 0L) durationMs / 1000.0 else 0.0
                     val sourceFps = if (durationSec > 0.05 && totalFramesMeta != null && totalFramesMeta > 0) {
@@ -249,16 +258,14 @@ object VideoBenchmarkRunner {
                     for (i in 0 until totalToProcess) {
                         val tUs = ((i * 1_000_000.0) / effectiveFps).toLong().coerceAtMost(maxTimeUs)
                         val td0 = System.nanoTime()
-                        val rawBmp = decodeSingleScaledFrame(retriever, tUs, outW, outH)
+                        val rawBmp = decodeSingleScaledFrame(retriever, tUs, fixedW, fixedH)
                         decodeNs += (System.nanoTime() - td0)
                         if (rawBmp == null) continue
 
-                        val bmp = toSoftwareArgb8888(rawBmp, outW, outH)
-                        outW = bmp.width
-                        outH = bmp.height
+                        drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
 
                         val tp0 = System.nanoTime()
-                        val pf = backend.extract(bmp, (processed * 1000.0 / effectiveFps).toLong())
+                        val pf = backend.extract(reusableBmp, (processed * 1000.0 / effectiveFps).toLong())
                         poseNs += (System.nanoTime() - tp0)
 
                         xs.add(pf.x)
@@ -277,9 +284,9 @@ object VideoBenchmarkRunner {
                         }
 
                         if (keepSnapshots && processed % snapStride == 0 && cachedBitmaps.size < 8) {
-                            cachedBitmaps[processed] = bmp
-                        } else {
-                            bmp.recycle()
+                            reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { snapBmp ->
+                                cachedBitmaps[processed] = snapBmp
+                            }
                         }
                         processed++
 
@@ -299,7 +306,7 @@ object VideoBenchmarkRunner {
                         throw IllegalStateException("Could not decode any video frames. Try a standard MP4 clip.")
                     }
 
-                    val meta = VideoMeta(videoUri.toString(), effectiveFps, outW, outH, xs.size)
+                    val meta = VideoMeta(videoUri.toString(), effectiveFps, fixedW, fixedH, xs.size)
                     val rawTrack = PoseTrack(
                         meta = meta,
                         x = xs.toTypedArray(),
@@ -319,7 +326,9 @@ object VideoBenchmarkRunner {
                     }
                     ExtractResult(rawTrack, backend.activeAccel, decodeNs / 1_000_000, poseNs / 1_000_000, snaps)
                 } finally {
+                    // Close backend FIRST before recycling workBmp
                     runCatching { backend?.close() }
+                    runCatching { workBmp?.recycle() }
                     runCatching { retriever.release() }
                     runCatching { pfd?.close() }
                 }

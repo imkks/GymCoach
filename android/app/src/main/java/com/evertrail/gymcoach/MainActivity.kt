@@ -31,6 +31,7 @@ import com.evertrail.gymcoach.capture.LiveCaptureScreen
 import com.evertrail.gymcoach.llm.LlmCoachClient
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
+import com.evertrail.gymcoach.pose.MediaPipePoseBackend
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodyProfileStore
 import com.evertrail.gymcoach.profile.BodyScanProcessor
@@ -432,7 +433,12 @@ fun GymCoachApp() {
                             lastJsonBytes = recentSets.firstOrNull()?.output?.jsonString?.toByteArray()?.size,
                             onOpenBodyScan = { showBodyScan = true },
                             onBackendChange = { backend = it },
-                            onAccelChange = { accel = it },
+                            onAccelChange = { mode ->
+                                if (mode == AccelMode.GPU) {
+                                    MediaPipePoseBackend.resetGpuGuard(context)
+                                }
+                                accel = mode
+                            },
                             onClearBenchmarks = { benchmarkHistory.clear() },
                             onDeepSeekKeyChange = { deepseekKey = it },
                             onOverridesChange = { overridesText = it }
