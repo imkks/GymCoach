@@ -4,24 +4,29 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Minimalist geometric barbell / posture bar emblem -->
+    <!-- Subtle tonal container disc matching GymCoach header mark -->
     <path
-        android:fillColor="#00E5FF"
-        android:pathData="M24,50h60v8h-60z" />
-    <path
-        android:fillColor="#00E5FF"
-        android:pathData="M26,38h8v32h-8z" />
-    <path
-        android:fillColor="#00E5FF"
-        android:pathData="M74,38h8v32h-8z" />
-    <path
-        android:fillColor="#69F0AE"
-        android:pathData="M18,44h6v20h-6z" />
-    <path
-        android:fillColor="#69F0AE"
-        android:pathData="M84,44h6v20h-6z" />
-    <!-- Subtle head/check dot above center -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,30a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z" />
+        android:fillColor="#2A3E00"
+        android:pathData="M54,22c17.67,0 32,14.33 32,32s-14.33,32 -32,32 -32,-14.33 -32,-32 14.33,-32 32,-32z" />
+    <!-- Diagonal Kinetic Volt athletic dumbbell emblem -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-45">
+        <path
+            android:fillColor="#B1F722"
+            android:pathData="M36,51.2h36v5.6h-36z" />
+        <path
+            android:fillColor="#B1F722"
+            android:pathData="M38,40h6v28h-6z" />
+        <path
+            android:fillColor="#B1F722"
+            android:pathData="M64,40h6v28h-6z" />
+        <path
+            android:fillColor="#B1F722"
+            android:pathData="M30,45h5v18h-5z" />
+        <path
+            android:fillColor="#B1F722"
+            android:pathData="M73,45h5v18h-5z" />
+    </group>
 </vector>

@@ -1,0 +1,674 @@
+package com.evertrail.gymcoach.capture
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.util.Size
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.evertrail.gymcoach.pose.AccelMode
+import com.evertrail.gymcoach.pose.BackendKind
+import com.evertrail.gymcoach.pose.MediaPipePoseBackend
+import com.evertrail.gymcoach.pose.ModelDownloader
+import com.evertrail.gymcoach.pose.PoseBackend
+import com.evertrail.gymcoach.pose.PoseFrame
+import com.evertrail.gymcoach.pose.RtmPoseOnnxBackend
+import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodyScanProcessor
+import com.evertrail.gymcoach.trainer.PoseTrack
+import com.evertrail.gymcoach.trainer.VideoMeta
+import com.evertrail.gymcoach.ui.components.*
+import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymMono
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.min
+
+private const val FULL_COUNTDOWN_MS = 2000L
+private const val FULL_FRONT_MS = 2500L
+private const val FULL_SIDE_MS = 2500L
+private const val SPLIT_CAPTURE_MS = 3500L
+
+private enum class ScanPhase {
+    IDLE,
+    COUNTDOWN,
+    FULL_FRONT,
+    FULL_SIDE,
+    SPLIT_UPPER,
+    SPLIT_WAIT_LOWER,
+    SPLIT_LOWER,
+    PROCESSING
+}
+
+private class FrameBuffer {
+    val xs = ArrayList<DoubleArray>()
+    val ys = ArrayList<DoubleArray>()
+    val cs = ArrayList<DoubleArray>()
+    val valids = ArrayList<Boolean>()
+    var width = 480
+    var height = 640
+    var firstMs = 0L
+    var lastMs = 0L
+
+    fun clear() {
+        xs.clear()
+        ys.clear()
+        cs.clear()
+        valids.clear()
+        firstMs = 0L
+        lastMs = 0L
+    }
+
+    fun add(pf: PoseFrame, nowMs: Long, w: Int, h: Int) {
+        if (firstMs == 0L) firstMs = nowMs
+        lastMs = nowMs
+        width = w
+        height = h
+        xs.add(pf.x.copyOf())
+        ys.add(pf.y.copyOf())
+        cs.add(pf.conf.copyOf())
+        valids.add(pf.valid)
+    }
+
+    fun toTrack(tag: String): PoseTrack {
+        val elapsedS = ((lastMs - firstMs).coerceAtLeast(100L)) / 1000.0
+        val fps = (xs.size / elapsedS).coerceIn(5.0, 60.0)
+        return PoseTrack(
+            meta = VideoMeta(tag, fps, width, height, xs.size),
+            x = xs.toTypedArray(),
+            y = ys.toTypedArray(),
+            conf = cs.toTypedArray(),
+            valid = valids.toBooleanArray()
+        )
+    }
+}
+
+@Composable
+fun LiveBodyScanScreen(
+    heightCm: Double,
+    splitMode: Boolean,
+    backendKind: BackendKind,
+    accelMode: AccelMode,
+    onScanComplete: (BodyProfile) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    var hasCamPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCamPerm = granted
+    }
+
+    if (!hasCamPerm) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(GymColors.Background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(GymColors.SurfaceContainerHigh)
+                    .border(1.dp, GymColors.OutlineVariant, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = GymIcons.BodyScan,
+                    contentDescription = null,
+                    tint = GymColors.Primary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Camera Permission Needed",
+                style = MaterialTheme.typography.headlineMedium,
+                color = GymColors.OnSurface,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "The live body scan measures bone-length ratios locally on your phone. No photos or videos are saved.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(24.dp))
+            GymPrimaryButton(
+                text = "Grant Camera Permission",
+                icon = GymIcons.Videocam,
+                onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            GymSecondaryButton(
+                text = "Back to Body Scan",
+                icon = GymIcons.ArrowBack,
+                onClick = onBack,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        return
+    }
+
+    var useFrontCamera by remember { mutableStateOf(true) }
+    var voiceEnabled by remember { mutableStateOf(true) }
+    var activeBackend by remember { mutableStateOf<PoseBackend?>(null) }
+    var modelStatus by remember { mutableStateOf("Preparing pose engine...") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    var phase by remember { mutableStateOf(ScanPhase.IDLE) }
+    var phaseStartMs by remember { mutableLongStateOf(0L) }
+    var phaseProgress by remember { mutableFloatStateOf(0f) }
+    var capturedFrames by remember { mutableIntStateOf(0) }
+    var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
+    var frameW by remember { mutableIntStateOf(0) }
+    var frameH by remember { mutableIntStateOf(0) }
+
+    val primaryBuf = remember { FrameBuffer() }
+    val lowerBuf = remember { FrameBuffer() }
+
+    val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.language = Locale.US
+            }
+        }
+        ttsRef.value = engine
+        onDispose {
+            engine?.stop()
+            engine?.shutdown()
+            ttsRef.value = null
+        }
+    }
+
+    fun speak(text: String) {
+        if (!voiceEnabled) return
+        val now = SystemClock.elapsedRealtime()
+        ttsRef.value?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "scan_tts_$now")
+    }
+
+    LaunchedEffect(backendKind, accelMode) {
+        activeBackend?.close()
+        activeBackend = null
+        errorMsg = null
+        try {
+            modelStatus = "Preparing pose engine..."
+            val file = ModelDownloader.ensureModel(context, backendKind) { msg -> modelStatus = msg }
+            val be = withContext(Dispatchers.Default) {
+                when (backendKind) {
+                    BackendKind.MEDIAPIPE_FULL, BackendKind.MEDIAPIPE_HEAVY ->
+                        MediaPipePoseBackend(context, file, accelMode)
+                    BackendKind.RTMPOSE_S ->
+                        RtmPoseOnnxBackend(file, accelMode)
+                }
+            }
+            activeBackend = be
+            modelStatus = "Ready to scan"
+        } catch (e: Exception) {
+            errorMsg = "Model load failed: ${e.message}"
+            modelStatus = "Error"
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { activeBackend?.close() }
+    }
+
+    fun finishFullScan() {
+        phase = ScanPhase.PROCESSING
+        speak("Processing scan")
+        scope.launch {
+            try {
+                val track = withContext(Dispatchers.Default) { primaryBuf.toTrack("live_body_scan_full") }
+                val prof = withContext(Dispatchers.Default) { BodyScanProcessor.scanFromFullClip(track, heightCm) }
+                speak("Body scan saved")
+                onScanComplete(prof)
+            } catch (e: Exception) {
+                errorMsg = e.message ?: "Full body scan failed. Step back so head to feet are visible."
+                phase = ScanPhase.IDLE
+                phaseProgress = 0f
+            }
+        }
+    }
+
+    fun finishSplitScan() {
+        phase = ScanPhase.PROCESSING
+        speak("Processing split scan")
+        scope.launch {
+            try {
+                val uTrack = withContext(Dispatchers.Default) { primaryBuf.toTrack("live_body_scan_upper") }
+                val lTrack = withContext(Dispatchers.Default) { lowerBuf.toTrack("live_body_scan_lower") }
+                val prof = withContext(Dispatchers.Default) { BodyScanProcessor.scanFromSplitClips(uTrack, lTrack, heightCm) }
+                speak("Body scan saved")
+                onScanComplete(prof)
+            } catch (e: Exception) {
+                errorMsg = e.message ?: "Split scan failed. Keep shoulders and hips visible in both clips."
+                phase = ScanPhase.IDLE
+                phaseProgress = 0f
+            }
+        }
+    }
+
+    fun startScan() {
+        errorMsg = null
+        primaryBuf.clear()
+        lowerBuf.clear()
+        capturedFrames = 0
+        phaseProgress = 0f
+        phaseStartMs = SystemClock.elapsedRealtime()
+        phase = ScanPhase.COUNTDOWN
+        speak(if (splitMode) "Get ready for upper body scan" else "Step into full view")
+    }
+
+    fun startLowerSplit() {
+        errorMsg = null
+        lowerBuf.clear()
+        phaseProgress = 0f
+        phaseStartMs = SystemClock.elapsedRealtime()
+        phase = ScanPhase.SPLIT_LOWER
+        speak("Capturing lower body")
+    }
+
+    val curBackend by rememberUpdatedState(activeBackend)
+    val curPhase by rememberUpdatedState(phase)
+    val curPhaseStart by rememberUpdatedState(phaseStartMs)
+    val curFront by rememberUpdatedState(useFrontCamera)
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) {
+        onDispose { analysisExecutor.shutdown() }
+    }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+
+    LaunchedEffect(useFrontCamera, lifecycleOwner) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener({
+            val cameraProvider = providerFuture.get()
+            val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
+            val resSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(ResolutionStrategy(Size(480, 640), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                .build()
+            val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(resSelector)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .build()
+
+            analysis.setAnalyzer(analysisExecutor) { proxy ->
+                try {
+                    val be = curBackend ?: return@setAnalyzer
+                    val bmp = imageProxyRgbaToBitmap(proxy, mirrorX = curFront)
+                    val nowMs = SystemClock.elapsedRealtime()
+                    val pf = be.extract(bmp, nowMs)
+                    val w = bmp.width
+                    val h = bmp.height
+                    bmp.recycle()
+
+                    ContextCompat.getMainExecutor(context).execute {
+                        latestFrame = pf
+                        frameW = w
+                        frameH = h
+                        val p = curPhase
+                        val elapsed = (nowMs - curPhaseStart).coerceAtLeast(0L)
+                        when (p) {
+                            ScanPhase.COUNTDOWN -> {
+                                phaseProgress = (elapsed.toFloat() / FULL_COUNTDOWN_MS).coerceIn(0f, 1f)
+                                if (elapsed >= FULL_COUNTDOWN_MS) {
+                                    phaseStartMs = nowMs
+                                    phaseProgress = 0f
+                                    if (splitMode) {
+                                        phase = ScanPhase.SPLIT_UPPER
+                                        speak("Hold still for upper body")
+                                    } else {
+                                        phase = ScanPhase.FULL_FRONT
+                                        speak("Face front")
+                                    }
+                                }
+                            }
+                            ScanPhase.FULL_FRONT -> {
+                                primaryBuf.add(pf, nowMs, w, h)
+                                capturedFrames = primaryBuf.xs.size
+                                phaseProgress = (elapsed.toFloat() / FULL_FRONT_MS).coerceIn(0f, 1f)
+                                if (elapsed >= FULL_FRONT_MS) {
+                                    phaseStartMs = nowMs
+                                    phaseProgress = 0f
+                                    phase = ScanPhase.FULL_SIDE
+                                    speak("Now turn sideways")
+                                }
+                            }
+                            ScanPhase.FULL_SIDE -> {
+                                primaryBuf.add(pf, nowMs, w, h)
+                                capturedFrames = primaryBuf.xs.size
+                                phaseProgress = (elapsed.toFloat() / FULL_SIDE_MS).coerceIn(0f, 1f)
+                                if (elapsed >= FULL_SIDE_MS) {
+                                    finishFullScan()
+                                }
+                            }
+                            ScanPhase.SPLIT_UPPER -> {
+                                primaryBuf.add(pf, nowMs, w, h)
+                                capturedFrames = primaryBuf.xs.size
+                                phaseProgress = (elapsed.toFloat() / SPLIT_CAPTURE_MS).coerceIn(0f, 1f)
+                                if (elapsed >= SPLIT_CAPTURE_MS) {
+                                    phase = ScanPhase.SPLIT_WAIT_LOWER
+                                    phaseProgress = 1f
+                                    speak("Upper captured. Now frame shoulders to ankles and tap continue.")
+                                }
+                            }
+                            ScanPhase.SPLIT_LOWER -> {
+                                lowerBuf.add(pf, nowMs, w, h)
+                                capturedFrames = primaryBuf.xs.size + lowerBuf.xs.size
+                                phaseProgress = (elapsed.toFloat() / SPLIT_CAPTURE_MS).coerceIn(0f, 1f)
+                                if (elapsed >= SPLIT_CAPTURE_MS) {
+                                    finishSplitScan()
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Keep stream alive
+                } finally {
+                    proxy.close()
+                }
+            }
+
+            try {
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+            } catch (e: Exception) {
+                errorMsg = "Camera bind failed: ${e.message}"
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(GymColors.SurfaceContainerLowest)) {
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        // Vertical alignment axis + live skeleton overlay
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+            val cx = size.width / 2f
+            drawLine(
+                color = GymColors.Primary.copy(alpha = 0.28f),
+                start = Offset(cx, size.height * 0.16f),
+                end = Offset(cx, size.height * 0.80f),
+                strokeWidth = 2.5f,
+                pathEffect = dash
+            )
+
+            val pf = latestFrame ?: return@Canvas
+            if (!pf.valid || frameW <= 0 || frameH <= 0) return@Canvas
+            val scale = min(size.width / frameW.toFloat(), size.height / frameH.toFloat())
+            val drawW = frameW * scale
+            val drawH = frameH * scale
+            val ox = (size.width - drawW) * 0.5f
+            val oy = (size.height - drawH) * 0.5f
+
+            for ((a, b) in SKELETON_BONES) {
+                if (pf.conf[a] >= 0.3 && pf.conf[b] >= 0.3 &&
+                    pf.x[a].isFinite() && pf.y[a].isFinite() &&
+                    pf.x[b].isFinite() && pf.y[b].isFinite()
+                ) {
+                    drawLine(
+                        color = GymColors.Primary,
+                        start = Offset(ox + pf.x[a].toFloat() * scale, oy + pf.y[a].toFloat() * scale),
+                        end = Offset(ox + pf.x[b].toFloat() * scale, oy + pf.y[b].toFloat() * scale),
+                        strokeWidth = 6f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            for (j in 0 until 17) {
+                if (pf.conf[j] >= 0.3 && pf.x[j].isFinite() && pf.y[j].isFinite()) {
+                    val center = Offset(ox + pf.x[j].toFloat() * scale, oy + pf.y[j].toFloat() * scale)
+                    drawCircle(color = GymColors.Success, radius = 8f, center = center)
+                    drawCircle(color = Color.White, radius = 8f, center = center, style = Stroke(width = 2.5f))
+                }
+            }
+        }
+
+        // Top & bottom scrims
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(170.dp)
+                .background(Brush.verticalGradient(listOf(GymColors.Scrim.copy(0.85f), Color.Transparent)))
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(200.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, GymColors.Scrim.copy(0.9f))))
+        )
+
+        // Top HUD
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GymIconCircleButton(
+                        icon = GymIcons.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = onBack,
+                        size = 34.dp,
+                        containerColor = GymColors.Scrim.copy(alpha = 0.72f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(GymColors.Scrim.copy(alpha = 0.72f))
+                            .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = if (splitMode) "SPLIT BODY SCAN" else "FULL BODY SCAN (5s)",
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.4.sp),
+                            color = GymColors.OnSurface
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(GymColors.Scrim.copy(alpha = 0.72f))
+                        .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.0f cm", heightCm),
+                        style = GymMono.XSmall,
+                        color = GymColors.Primary
+                    )
+                }
+            }
+
+            val instructionText = when (phase) {
+                ScanPhase.IDLE -> if (activeBackend == null) modelStatus
+                else if (splitMode) "Frame head to hips to start upper scan"
+                else "Step back so head to feet fit in frame"
+                ScanPhase.COUNTDOWN -> "Get ready — hold centered on the line"
+                ScanPhase.FULL_FRONT -> "STEP 1 • Face front (~2.5s)"
+                ScanPhase.FULL_SIDE -> "STEP 2 • Turn sideways (~2.5s)"
+                ScanPhase.SPLIT_UPPER -> "UPPER • Keep shoulders & hips visible"
+                ScanPhase.SPLIT_WAIT_LOWER -> "Upper saved! Now frame hips to ankles"
+                ScanPhase.SPLIT_LOWER -> "LOWER • Keep shoulders, hips & ankles visible"
+                ScanPhase.PROCESSING -> "Computing bone-length ratios locally..."
+            }
+
+            StatusBanner(
+                text = errorMsg ?: instructionText,
+                tone = when {
+                    errorMsg != null -> BannerTone.ERROR
+                    phase == ScanPhase.SPLIT_WAIT_LOWER -> BannerTone.SUCCESS
+                    phase == ScanPhase.IDLE && activeBackend == null -> BannerTone.WARNING
+                    phase == ScanPhase.IDLE -> BannerTone.NEUTRAL
+                    else -> BannerTone.SUCCESS
+                },
+                icon = when {
+                    errorMsg != null -> GymIcons.Warning
+                    phase == ScanPhase.IDLE -> GymIcons.BodyScan
+                    else -> GymIcons.CheckCircle
+                }
+            )
+
+            if (phase != ScanPhase.IDLE && phase != ScanPhase.SPLIT_WAIT_LOWER) {
+                LinearProgressIndicator(
+                    progress = { phaseProgress },
+                    color = GymColors.Primary,
+                    trackColor = GymColors.Scrim.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                )
+                Text(
+                    text = "$capturedFrames frames captured • Ratios only, zero video saved",
+                    style = GymMono.XSmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
+        }
+
+        // Bottom Controls
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GymPillChip(
+                    label = if (voiceEnabled) "Voice ON" else "Voice OFF",
+                    selected = voiceEnabled,
+                    leadingIcon = if (voiceEnabled) GymIcons.VolumeOn else GymIcons.VolumeOff,
+                    onClick = { voiceEnabled = !voiceEnabled },
+                    modifier = Modifier.weight(1f)
+                )
+                GymPillChip(
+                    label = if (useFrontCamera) "Front Cam" else "Back Cam",
+                    selected = false,
+                    leadingIcon = GymIcons.FlipCamera,
+                    enabled = phase == ScanPhase.IDLE || phase == ScanPhase.SPLIT_WAIT_LOWER,
+                    onClick = { useFrontCamera = !useFrontCamera },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            when (phase) {
+                ScanPhase.IDLE -> {
+                    GymPrimaryButton(
+                        text = if (activeBackend == null) "Loading Engine..." else "Start Body Scan",
+                        icon = GymIcons.BodyScan,
+                        onClick = { startScan() },
+                        enabled = activeBackend != null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ScanPhase.SPLIT_WAIT_LOWER -> {
+                    GymPrimaryButton(
+                        text = "Capture Lower Body",
+                        icon = GymIcons.PlayCircle,
+                        onClick = { startLowerSplit() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ScanPhase.PROCESSING -> {
+                    GymPrimaryButton(
+                        text = "Calculating Ratios...",
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                else -> {
+                    GymSecondaryButton(
+                        text = "Cancel Scan",
+                        onClick = {
+                            phase = ScanPhase.IDLE
+                            phaseProgress = 0f
+                            primaryBuf.clear()
+                            lowerBuf.clear()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}

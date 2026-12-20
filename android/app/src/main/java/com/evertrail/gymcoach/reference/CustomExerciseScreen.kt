@@ -8,21 +8,30 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.llm.LlmCoachClient
@@ -30,11 +39,16 @@ import com.evertrail.gymcoach.llm.LlmCoachResponse
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.ui.components.*
+import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymMotion
+import com.evertrail.gymcoach.ui.theme.tabular
 import com.evertrail.gymcoach.video.CustomWorkoutOutput
 import com.evertrail.gymcoach.video.VideoBenchmarkRunner
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -50,19 +64,21 @@ fun CustomExerciseScreen(
 
     var templates by remember { mutableStateOf<List<ReferenceTemplate>>(emptyList()) }
     var selectedTemplate by remember { mutableStateOf<ReferenceTemplate?>(null) }
+    var showCreator by remember { mutableStateOf(false) }
 
     var exName by remember { mutableStateOf("") }
     var viewMode by remember { mutableStateOf("auto") }
-    var toleranceDeg by remember { mutableStateOf(14f) }
+    var toleranceDeg by remember { mutableFloatStateOf(14f) }
     var refVideoUri by remember { mutableStateOf<Uri?>(null) }
     var refBusy by remember { mutableStateOf(false) }
     var refStatus by remember { mutableStateOf("Pick a clean 2–5 rep demo clip to create a custom exercise.") }
 
     var userVideoUri by remember { mutableStateOf<Uri?>(null) }
     var cmpBusy by remember { mutableStateOf(false) }
-    var cmpProgress by remember { mutableStateOf(0f) }
+    var cmpProgress by remember { mutableFloatStateOf(0f) }
     var cmpStatus by remember { mutableStateOf("") }
     var cmpOutput by remember { mutableStateOf<CustomWorkoutOutput?>(null) }
+    var dtwSnapIndex by remember { mutableIntStateOf(0) }
 
     var llmBusy by remember { mutableStateOf(false) }
     var llmResp by remember { mutableStateOf<LlmCoachResponse?>(null) }
@@ -72,68 +88,163 @@ fun CustomExerciseScreen(
         val loaded = ReferenceTemplateStore.listAll(context)
         templates = loaded
         selectedTemplate = loaded.firstOrNull()
+        showCreator = loaded.isEmpty()
+    }
+
+    fun runComparison(uri: Uri, tpl: ReferenceTemplate) {
+        if (cmpBusy || refBusy) return
+        cmpBusy = true
+        cmpProgress = 0.02f
+        llmResp = null
+        dtwSnapIndex = 0
+        scope.launch {
+            try {
+                val out = VideoBenchmarkRunner.runCustomTemplate(
+                    context = context,
+                    videoUri = uri,
+                    heightCm = heightCm,
+                    template = tpl,
+                    backendKind = backendKind,
+                    accelMode = accelMode,
+                    profile = profile,
+                    onProgress = { msg, p -> cmpStatus = msg; cmpProgress = p }
+                )
+                cmpOutput = out
+            } catch (e: Exception) {
+                cmpStatus = "Error: ${e.message}"
+            } finally {
+                cmpBusy = false
+            }
+        }
     }
 
     val refPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { refVideoUri = uri; refStatus = "Reference clip selected." }
     }
     val userPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) { userVideoUri = uri; cmpStatus = "User set clip selected." }
+        if (uri != null) {
+            userVideoUri = uri
+            cmpStatus = "User set clip selected."
+            selectedTemplate?.let { runComparison(uri, it) }
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(GymColors.Background)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp)
+            .padding(top = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text("Custom Exercises (DTW)", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "Add any exercise from 1 clean demo video — compared via Sakoe-Chiba DTW with ±tolerance band.",
-            fontSize = 12.sp, color = Color.LightGray
-        )
+        // Header with + New Template pill button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Custom Exercises",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = GymColors.OnSurface
+                )
+                Text(
+                    text = "Add any lift from 1 clean demo clip via Sakoe-Chiba DTW",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
+            GymPillChip(
+                label = if (showCreator) "Close" else "+ New Template",
+                selected = true,
+                onClick = { showCreator = !showCreator }
+            )
+        }
 
-        // 1. Create Reference Template
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("1. Create Reference Template", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        // Collapsible New Template Creator
+        AnimatedVisibility(
+            visible = showCreator,
+            enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
+            exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+        ) {
+            GymCard {
+                Text(
+                    text = "Create Reference Template",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface
+                )
                 OutlinedTextField(
                     value = exName,
                     onValueChange = { exName = it },
                     label = { Text("Exercise name (e.g. Face Pull)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("View:", fontSize = 12.sp, color = Color.LightGray)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "View:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GymColors.OnSurfaceVariant
+                    )
                     listOf("auto", "side", "front").forEach { v ->
-                        FilterChip(
+                        GymPillChip(
+                            label = v.replaceFirstChar { it.uppercaseChar() },
                             selected = viewMode == v,
-                            onClick = { viewMode = v },
-                            label = { Text(v, fontSize = 12.sp) }
+                            onClick = { viewMode = v }
                         )
                     }
                 }
-                Text(
-                    String.format(Locale.US, "Body-proportion tolerance: ±%.0f°", toleranceDeg),
-                    fontSize = 12.sp, color = Color.LightGray
-                )
-                Slider(
-                    value = toleranceDeg,
-                    onValueChange = { toleranceDeg = it },
-                    valueRange = 10f..20f
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                        enabled = !refBusy && !cmpBusy
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(if (refVideoUri == null) "Pick Reference Video" else "Ref Video ✓")
+                        Text(
+                            text = "Body-proportion tolerance",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                        Text(
+                            text = String.format(Locale.US, "±%.0f°", toleranceDeg),
+                            style = GymMono.Small,
+                            color = GymColors.Primary
+                        )
                     }
-                    Button(
+                    Slider(
+                        value = toleranceDeg,
+                        onValueChange = { toleranceDeg = it },
+                        valueRange = 10f..20f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = GymColors.Primary,
+                            activeTrackColor = GymColors.Primary,
+                            inactiveTrackColor = GymColors.SurfaceContainerHighest
+                        )
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GymSecondaryButton(
+                        text = if (refVideoUri == null) "Pick Demo Clip" else "Demo Clip ✓",
+                        onClick = { refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        enabled = !refBusy && !cmpBusy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GymPrimaryButton(
+                        text = if (refBusy) "Extracting..." else "Extract & Save",
                         onClick = {
-                            val uri = refVideoUri ?: return@Button
+                            val uri = refVideoUri ?: return@GymPrimaryButton
                             refBusy = true
                             refStatus = "Extracting reference template..."
                             scope.launch {
@@ -152,6 +263,7 @@ fun CustomExerciseScreen(
                                     ReferenceTemplateStore.save(context, tpl)
                                     templates = ReferenceTemplateStore.listAll(context)
                                     selectedTemplate = tpl
+                                    showCreator = false
                                     refStatus = "Saved '${tpl.name}' (${tpl.refRepCount} ref reps, primary joint: ${tpl.primaryJoint})."
                                 } catch (e: Exception) {
                                     refStatus = "Error: ${e.message}"
@@ -160,226 +272,508 @@ fun CustomExerciseScreen(
                                 }
                             }
                         },
-                        enabled = refVideoUri != null && exName.isNotBlank() && !refBusy && !cmpBusy
-                    ) {
-                        Text(if (refBusy) "Extracting..." else "Extract & Save")
-                    }
+                        enabled = refVideoUri != null && exName.isNotBlank() && !refBusy && !cmpBusy,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                Text(refStatus, fontSize = 11.sp, color = Color.LightGray)
+                Text(
+                    text = refStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
             }
         }
 
-        // 2. Saved Templates
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("2. Saved Custom Templates (${templates.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                if (templates.isEmpty()) {
-                    Text("No custom templates saved yet.", fontSize = 12.sp, color = Color.LightGray)
-                } else {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        templates.forEach { tpl ->
-                            FilterChip(
-                                selected = selectedTemplate?.id == tpl.id,
-                                onClick = { selectedTemplate = tpl; cmpOutput = null; llmResp = null },
-                                label = { Text(tpl.name, fontSize = 12.sp) }
-                            )
-                        }
-                    }
-                    selectedTemplate?.let { tpl ->
-                        Text(
-                            String.format(
-                                Locale.US,
-                                "View: %s | Joint: %s | Start: %s | Ref: %d reps (%.1fs up / %.1fs down) | ±%.0f°",
-                                tpl.cameraView, tpl.primaryJoint, tpl.start,
-                                tpl.refRepCount, tpl.avgLiftS, tpl.avgLowerS, tpl.toleranceDeg
-                            ),
-                            fontSize = 11.sp, color = Color.LightGray
-                        )
-                        Text(
-                            "Top weights: ${tpl.topWeightedSummary()}",
-                            fontSize = 11.sp, color = Color(0xFF90CAF9)
-                        )
-                        TextButton(
+        // Saved Templates Section
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "SAVED TEMPLATES",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                ),
+                color = GymColors.OnSurfaceVariant
+            )
+
+            if (templates.isEmpty()) {
+                GymCard(containerColor = GymColors.SurfaceContainerLow) {
+                    Text(
+                        text = "No custom templates saved yet. Use the form above to extract your first lift from a clean 2–5 rep demo video.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    templates.forEach { tpl ->
+                        GymPillChip(
+                            label = tpl.name,
+                            selected = selectedTemplate?.id == tpl.id,
                             onClick = {
-                                ReferenceTemplateStore.delete(context, tpl.id)
-                                val updated = ReferenceTemplateStore.listAll(context)
-                                templates = updated
-                                selectedTemplate = updated.firstOrNull()
+                                selectedTemplate = tpl
                                 cmpOutput = null
+                                llmResp = null
                             }
-                        ) {
-                            Text("Delete '${tpl.name}'", color = Color(0xFFFF6B6B), fontSize = 12.sp)
-                        }
+                        )
                     }
                 }
-            }
-        }
 
-        // 3. Compare Your Set Against Selected Template
-        selectedTemplate?.let { tpl ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("3. Compare Your Set vs '${tpl.name}'", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                            enabled = !cmpBusy && !refBusy
-                        ) {
-                            Text(if (userVideoUri == null) "Pick Your Video" else "Your Video ✓")
+                // 2x2 Template Spec Card
+                selectedTemplate?.let { tpl ->
+                    GymCard(containerColor = GymColors.SurfaceContainerLow) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SpecCell(
+                                label = "Camera View",
+                                value = tpl.cameraView.replaceFirstChar { it.uppercaseChar() } + " View",
+                                modifier = Modifier.weight(1f)
+                            )
+                            SpecCell(
+                                label = "Primary Joint",
+                                value = tpl.primaryJoint.replaceFirstChar { it.uppercaseChar() },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        Button(
-                            onClick = {
-                                val uri = userVideoUri ?: return@Button
-                                cmpBusy = true; cmpProgress = 0.02f; llmResp = null
-                                scope.launch {
-                                    try {
-                                        val out = VideoBenchmarkRunner.runCustomTemplate(
-                                            context = context,
-                                            videoUri = uri,
-                                            heightCm = heightCm,
-                                            template = tpl,
-                                            backendKind = backendKind,
-                                            accelMode = accelMode,
-                                            profile = profile,
-                                            onProgress = { msg, p -> cmpStatus = msg; cmpProgress = p }
-                                        )
-                                        cmpOutput = out
-                                    } catch (e: Exception) {
-                                        cmpStatus = "Error: ${e.message}"
-                                    } finally {
-                                        cmpBusy = false
-                                    }
-                                }
-                            },
-                            enabled = userVideoUri != null && !cmpBusy && !refBusy
-                        ) {
-                            Text(if (cmpBusy) "Comparing..." else "Run DTW Compare")
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SpecCell(
+                                label = "Reference Tempo",
+                                value = String.format(Locale.US, "%.1fs up / %.1fs down", tpl.avgLiftS, tpl.avgLowerS),
+                                isMono = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SpecCell(
+                                label = "Tolerance",
+                                value = String.format(Locale.US, "±%.0f°", tpl.toleranceDeg),
+                                isMono = true,
+                                valueColor = GymColors.Primary,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    }
-                    if (cmpBusy) LinearProgressIndicator(progress = { cmpProgress }, modifier = Modifier.fillMaxWidth())
-                    if (cmpStatus.isNotBlank()) Text(cmpStatus, fontSize = 11.sp, color = Color.LightGray)
-                }
-            }
-        }
-
-        // 4. DTW Results + DeepSeek Coach
-        cmpOutput?.let { out ->
-            val dtw = out.dtw
-            val b = out.benchmark
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "${dtw.template.name.uppercase(Locale.US)} — ${dtw.reps.size} reps | Score: ${dtw.setScore ?: "--"}/100",
-                        fontWeight = FontWeight.Bold, fontSize = 16.sp
-                    )
-                    Text(
-                        String.format(
-                            Locale.US,
-                            "Pose: %.1f ms/f | DTW Math: %d ms | Angles: %s | Tol: ±%.0f°",
-                            b.avgPoseMsPerFrame, b.mathMs, dtw.angleMode, dtw.template.toleranceDeg
-                        ),
-                        fontSize = 11.sp, color = Color.LightGray
-                    )
-                    dtw.topRepeatedFix?.let {
-                        Text("Fix first: $it", color = Color(0xFFFFD166), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    dtw.notMeasured.forEach { nm ->
-                        Text("• Not measured: ${nm.label} (${nm.reason})", fontSize = 11.sp, color = Color(0xFF90CAF9))
-                    }
-                    dtw.warnings.forEach { w ->
-                        Text("⚠ $w", fontSize = 12.sp, color = Color(0xFFFF9F1C))
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    dtw.reps.forEach { r ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0x18FFFFFF), RoundedCornerShape(8.dp))
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                String.format(
-                                    Locale.US,
-                                    "Rep %d: %d/100 | Tempo %.2fx up / %.2fx down | Mean diff %.1f°",
-                                    r.repIndex, r.score, r.tempoLiftRatio, r.tempoLowerRatio, r.dtwMeanErrorDeg
-                                ),
-                                fontWeight = FontWeight.SemiBold, fontSize = 12.sp
+                                text = "Weights: ${tpl.topWeightedSummary()}",
+                                style = GymMono.XSmall,
+                                color = GymColors.OnSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                r.topFix ?: "Within tolerance of reference!",
-                                fontSize = 11.sp,
-                                color = if (r.topFix != null) Color(0xFFFFD166) else Color(0xFF69F0AE)
-                            )
-                            val badDiffs = r.keyDiffs.filter { it.outsideTolerance }.take(3)
-                            badDiffs.forEach { kd ->
-                                val s = if (kd.diffDeg >= 0) "+" else ""
+                            TextButton(
+                                onClick = {
+                                    ReferenceTemplateStore.delete(context, tpl.id)
+                                    val updated = ReferenceTemplateStore.listAll(context)
+                                    templates = updated
+                                    selectedTemplate = updated.firstOrNull()
+                                    cmpOutput = null
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = GymIcons.Delete,
+                                    contentDescription = null,
+                                    tint = GymColors.OnErrorContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    String.format(
-                                        Locale.US,
-                                        "   %s @ %s: %.0f° vs ref %.0f° (%s%.0f°)",
-                                        kd.joint, kd.phase.replace('_', ' '), kd.userDeg, kd.refDeg, s, kd.diffDeg
-                                    ),
-                                    fontSize = 10.sp,
-                                    color = Color(0xFFFFAB40),
-                                    fontFamily = FontFamily.Monospace
+                                    text = "Delete",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GymColors.OnErrorContainer
                                 )
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    if (deepseekKey.isBlank()) {
-                        OutlinedTextField(
-                            value = localKey,
-                            onValueChange = { localKey = it },
-                            label = { Text("DeepSeek API Key") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        Button(
-                            onClick = {
-                                llmBusy = true
-                                scope.launch {
-                                    try {
-                                        llmResp = LlmCoachClient.askDeepSeek(localKey, out.jsonString)
-                                    } finally {
-                                        llmBusy = false
-                                    }
-                                }
-                            },
-                            enabled = localKey.isNotBlank() && !llmBusy
-                        ) {
-                            Text(if (llmBusy) "Asking..." else "Ask DeepSeek Coach")
-                        }
-                        OutlinedButton(onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("dtw_json", out.jsonString))
-                            Toast.makeText(context, "Copied DTW JSON (${out.jsonString.length} chars)", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Text("Copy JSON")
-                        }
-                    }
-                    llmResp?.let { resp ->
-                        val ok = resp.validationProblems.isEmpty() && !resp.usedFallback
+        // Compare Your Set Card
+        selectedTemplate?.let { tpl ->
+            GymCard {
+                Text(
+                    text = "Compare Set vs '${tpl.name}'",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GymSecondaryButton(
+                        text = if (userVideoUri == null) "Pick Your Video" else "Your Video ✓",
+                        onClick = { userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        enabled = !cmpBusy && !refBusy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GymPrimaryButton(
+                        text = if (cmpBusy) "Comparing..." else "Compare New Set",
+                        icon = GymIcons.Videocam,
+                        onClick = {
+                            val uri = userVideoUri ?: return@GymPrimaryButton
+                            runComparison(uri, tpl)
+                        },
+                        enabled = userVideoUri != null && !cmpBusy && !refBusy,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (cmpBusy) {
+                    LinearProgressIndicator(
+                        progress = { cmpProgress.coerceIn(0.02f, 1f) },
+                        color = GymColors.Primary,
+                        trackColor = GymColors.SurfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                    )
+                }
+                if (cmpStatus.isNotBlank()) {
+                    Text(
+                        text = cmpStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Active DTW Result Card
+        cmpOutput?.let { out ->
+            val dtw = out.dtw
+            val meanDiffAvg = if (dtw.reps.isNotEmpty()) dtw.reps.map { it.dtwMeanErrorDeg }.average() else 0.0
+            val liftRatioAvg = if (dtw.reps.isNotEmpty()) dtw.reps.map { it.tempoLiftRatio }.average() else 1.0
+            val lowerRatioAvg = if (dtw.reps.isNotEmpty()) dtw.reps.map { it.tempoLowerRatio }.average() else 1.0
+
+            GymCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            if (ok) "✓ All numbers verified (${resp.latencyMs} ms)"
-                            else "⚠ ${resp.validationProblems.joinToString("; ")}",
-                            fontSize = 11.sp,
-                            color = if (ok) Color(0xFF69F0AE) else Color(0xFFFFD166)
+                            text = "ACTIVE DTW RESULT",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            ),
+                            color = GymColors.Primary
                         )
-                        Text(resp.report.summary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        resp.report.fixes.forEachIndexed { idx, fx ->
-                            Text("${idx + 1}. ${fx.title} — Cue: ${fx.cue}", fontSize = 12.sp)
+                        Text(
+                            text = dtw.template.name,
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = GymColors.OnSurface
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GymColors.SurfaceContainerHigh)
+                                .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("dtw_json", out.jsonString))
+                                    Toast.makeText(context, "Copied DTW JSON (${out.jsonString.length} chars)", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = GymIcons.Copy,
+                                    contentDescription = "Copy JSON",
+                                    tint = GymColors.OnSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "JSON",
+                                    style = GymMono.XSmall,
+                                    color = GymColors.OnSurfaceVariant
+                                )
+                            }
                         }
-                        if (resp.report.safetyNote.isNotBlank()) {
-                            Text(resp.report.safetyNote, fontSize = 11.sp, fontStyle = FontStyle.Italic, color = Color.LightGray)
+                        ScoreRing(score = dtw.setScore, size = 60.dp, strokeWidth = 5.dp)
+                    }
+                }
+
+                // Mono Summary Banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GymColors.SurfaceContainerLow)
+                        .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "%d reps • %s/100 • Mean diff %.1f° • Tempo %.2fx up / %.2fx down",
+                            dtw.reps.size,
+                            dtw.setScore?.toString() ?: "--",
+                            meanDiffAvg,
+                            liftRatioAvg,
+                            lowerRatioAvg
+                        ),
+                        style = GymMono.Small,
+                        color = GymColors.OnSurface
+                    )
+                }
+
+                // Phase-by-Phase Angle Diff Bars
+                val representativeDiffs = remember(dtw) {
+                    dtw.reps.flatMap { it.keyDiffs }
+                        .groupBy { "${it.joint}_${it.phase}" }
+                        .values
+                        .map { group -> group.maxBy { abs(it.diffDeg) } }
+                        .sortedByDescending { abs(it.diffDeg) }
+                        .take(4)
+                }
+                if (representativeDiffs.isNotEmpty()) {
+                    Text(
+                        text = "Phase-by-Phase Angle Diff",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val maxBarDeg = (dtw.template.toleranceDeg * 1.4).coerceAtLeast(18.0)
+                        representativeDiffs.forEach { kd ->
+                            val frac = (abs(kd.diffDeg) / maxBarDeg).toFloat().coerceIn(0.06f, 1f)
+                            val barColor = if (kd.outsideTolerance) GymColors.Warning else GymColors.Success
+                            val sign = if (kd.diffDeg >= 0) "+" else ""
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GymColors.SurfaceContainerLow)
+                                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%s @ %s: %.0f° vs ref %.0f°",
+                                            kd.joint.replaceFirstChar { it.uppercaseChar() },
+                                            kd.phase.replace('_', ' '),
+                                            kd.userDeg,
+                                            kd.refDeg
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = GymColors.OnSurface
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "(%s%.0f°)", sign, kd.diffDeg),
+                                        style = GymMono.Small,
+                                        color = barColor
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(GymColors.SurfaceContainerHighest)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(barColor)
+                                    )
+                                }
+                            }
                         }
+                    }
+                }
+
+                // Fix First Banner
+                dtw.topRepeatedFix?.let {
+                    StatusBanner(
+                        text = it,
+                        title = "Fix First",
+                        tone = BannerTone.WARNING,
+                        icon = GymIcons.Warning
+                    )
+                }
+
+                dtw.notMeasured.forEach { nm ->
+                    Text(
+                        text = "• Not measured: ${nm.label} (${nm.reason})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
+                dtw.warnings.forEach { w ->
+                    StatusBanner(text = w, tone = BannerTone.WARNING, icon = GymIcons.Warning)
+                }
+
+                // Compact Per-Rep DTW Breakdown
+                HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                dtw.reps.forEach { r ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GymColors.SurfaceContainerLow)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "Rep %d • %.2fx up / %.2fx down • %.1f° diff",
+                                    r.repIndex, r.tempoLiftRatio, r.tempoLowerRatio, r.dtwMeanErrorDeg
+                                ),
+                                style = GymMono.XSmall,
+                                color = GymColors.OnSurface
+                            )
+                            Text(
+                                text = r.topFix ?: "Within tolerance of reference!",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (r.topFix != null) GymColors.OnWarningContainer else GymColors.OnSuccessContainer
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${r.score}",
+                            style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
+                            color = scoreAccentColor(r.score)
+                        )
+                    }
+                }
+
+                // Skeleton alignment scrubber for DTW comparison clips
+                if (out.snapshots.isNotEmpty()) {
+                    SkeletonAlignmentCard(
+                        snapshots = out.snapshots,
+                        track = dtw.track,
+                        fps = dtw.track.meta.fps,
+                        snapIndex = dtwSnapIndex,
+                        onSnapIndexChange = { dtwSnapIndex = it }
+                    )
+                }
+
+                // DeepSeek AI Coach Integration + Stitch dual action row
+                if (deepseekKey.isBlank()) {
+                    OutlinedTextField(
+                        value = localKey,
+                        onValueChange = { localKey = it },
+                        label = { Text("DeepSeek API Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GymSecondaryButton(
+                        text = if (llmBusy) "Asking..." else "Ask AI Coach",
+                        icon = GymIcons.AiSparkle,
+                        onClick = {
+                            llmBusy = true
+                            scope.launch {
+                                try {
+                                    llmResp = LlmCoachClient.askDeepSeek(localKey, out.jsonString)
+                                } finally {
+                                    llmBusy = false
+                                }
+                            }
+                        },
+                        enabled = localKey.isNotBlank() && !llmBusy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GymPrimaryButton(
+                        text = if (cmpBusy) "Comparing..." else "Compare New Set",
+                        icon = GymIcons.Videocam,
+                        onClick = {
+                            userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        },
+                        enabled = !cmpBusy && !refBusy,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                llmResp?.let { resp ->
+                    val ok = resp.validationProblems.isEmpty() && !resp.usedFallback
+                    StatusBanner(
+                        text = if (ok) "✓ All numbers verified (${resp.latencyMs} ms)"
+                        else resp.validationProblems.joinToString("; "),
+                        tone = if (ok) BannerTone.SUCCESS else BannerTone.WARNING,
+                        icon = if (ok) GymIcons.CheckCircle else GymIcons.Warning
+                    )
+                    Text(
+                        text = resp.report.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurface
+                    )
+                    resp.report.fixes.forEachIndexed { idx, fx ->
+                        Text(
+                            text = "${idx + 1}. ${fx.title} — Cue: ${fx.cue}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                    if (resp.report.safetyNote.isNotBlank()) {
+                        Text(
+                            text = resp.report.safetyNote,
+                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                            color = GymColors.OnSurfaceVariant
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SpecCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    isMono: Boolean = false,
+    valueColor: androidx.compose.ui.graphics.Color = GymColors.OnSurface
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = GymColors.OnSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = if (isMono) GymMono.Small else MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

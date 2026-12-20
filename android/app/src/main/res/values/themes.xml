@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.GymCoach" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#121216</item>
+        <item name="android:windowBackground">#111316</item>
     </style>
 </resources>

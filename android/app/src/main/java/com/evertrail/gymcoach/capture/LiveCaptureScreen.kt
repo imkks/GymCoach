@@ -2,8 +2,6 @@ package com.evertrail.gymcoach.capture
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.util.Size
@@ -11,27 +9,48 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -46,24 +65,56 @@ import com.evertrail.gymcoach.pose.PoseFrame
 import com.evertrail.gymcoach.pose.RtmPoseOnnxBackend
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.trainer.Exercises
+import com.evertrail.gymcoach.trainer.KP
+import com.evertrail.gymcoach.ui.components.*
+import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymMotion
+import com.evertrail.gymcoach.ui.theme.tabular
 import com.evertrail.gymcoach.video.WorkoutRunOutput
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.acos
+import kotlin.math.hypot
 import kotlin.math.min
-
-private val LIVE_BONES = listOf(
-    5 to 6, 5 to 7, 7 to 9, 6 to 8, 8 to 10,
-    5 to 11, 6 to 12, 11 to 12,
-    11 to 13, 13 to 15, 12 to 14, 14 to 16,
-    0 to 5, 0 to 6
-)
+import kotlin.math.roundToInt
 
 private const val AUTO_START_HOLD_MS = 1500L
 private const val PROMPT_COOLDOWN_MS = 3500L
+
+private data class LiveAngleBadge(
+    val deg: Int,
+    val jointX: Float,
+    val jointY: Float
+)
+
+private fun computeJointAngleDeg(pf: PoseFrame, a: Int, b: Int, c: Int): Double? {
+    if (pf.conf[a] < 0.3 || pf.conf[b] < 0.3 || pf.conf[c] < 0.3) return null
+    val ax = pf.x[a] - pf.x[b]
+    val ay = pf.y[a] - pf.y[b]
+    val cx = pf.x[c] - pf.x[b]
+    val cy = pf.y[c] - pf.y[b]
+    val la = hypot(ax, ay)
+    val lc = hypot(cx, cy)
+    if (!la.isFinite() || !lc.isFinite() || la < 4.0 || lc < 4.0) return null
+    val cos = ((ax * cx + ay * cy) / (la * lc)).coerceIn(-1.0, 1.0)
+    return Math.toDegrees(acos(cos))
+}
+
+private fun computePrimaryAngleBadge(pf: PoseFrame, exerciseKey: String, side: String): LiveAngleBadge? {
+    val (a, b, c) = when (exerciseKey) {
+        "squat", "squat_front", "lunge" -> Triple(KP.sideJoint(side, "hip"), KP.sideJoint(side, "knee"), KP.sideJoint(side, "ank"))
+        "deadlift" -> Triple(KP.sideJoint(side, "sho"), KP.sideJoint(side, "hip"), KP.sideJoint(side, "knee"))
+        "lateral_raise" -> Triple(KP.sideJoint(side, "hip"), KP.sideJoint(side, "sho"), KP.sideJoint(side, "elb"))
+        else -> Triple(KP.sideJoint(side, "sho"), KP.sideJoint(side, "elb"), KP.sideJoint(side, "wri"))
+    }
+    val deg = computeJointAngleDeg(pf, a, b, c) ?: return null
+    return LiveAngleBadge(deg = deg.roundToInt(), jointX = pf.x[b].toFloat(), jointY = pf.y[b].toFloat())
+}
 
 @Composable
 fun LiveCaptureScreen(
@@ -80,6 +131,7 @@ fun LiveCaptureScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     var hasCamPerm by remember {
         mutableStateOf(
@@ -94,27 +146,60 @@ fun LiveCaptureScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(GymColors.Background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Camera Permission Needed", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(GymColors.SurfaceContainerHigh)
+                    .border(1.dp, GymColors.OutlineVariant, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = GymIcons.Videocam,
+                    contentDescription = null,
+                    tint = GymColors.Primary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Camera Permission Needed",
+                style = MaterialTheme.typography.headlineMedium,
+                color = GymColors.OnSurface,
+                textAlign = TextAlign.Center
+            )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Live Guided Capture shows a real-time green/red skeleton overlay and counts reps locally on your phone.",
-                fontSize = 13.sp, color = Color.LightGray
+                text = "Live Guided Capture tracks a 17-keypoint skeleton locally on your phone with green/red lock markers and real-time rep counting.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) {
-                Text("Grant Camera Permission")
-            }
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onBack) { Text("Back to Gallery") }
+            Spacer(Modifier.height(24.dp))
+            GymPrimaryButton(
+                text = "Grant Camera Permission",
+                icon = GymIcons.Videocam,
+                onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            GymSecondaryButton(
+                text = "Back to Home",
+                icon = GymIcons.ArrowBack,
+                onClick = onBack,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         return
     }
 
-    // Active preset (if "auto", use squat as default preflight template while allowing user override)
     val effectiveExercise = remember(exerciseKey) {
         if (exerciseKey == "auto" || exerciseKey !in Exercises.PRESETS) "squat" else exerciseKey
     }
@@ -123,6 +208,7 @@ fun LiveCaptureScreen(
     var useFrontCamera by remember { mutableStateOf(true) }
     var voiceEnabled by remember { mutableStateOf(true) }
     var autoStartEnabled by remember { mutableStateOf(true) }
+    var showExercisePicker by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var scoring by remember { mutableStateOf(false) }
 
@@ -132,23 +218,37 @@ fun LiveCaptureScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
-    var frameW by remember { mutableStateOf(0) }
-    var frameH by remember { mutableStateOf(0) }
+    var frameW by remember { mutableIntStateOf(0) }
+    var frameH by remember { mutableIntStateOf(0) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var preflight by remember { mutableStateOf<PreflightState?>(null) }
-    var readyHoldProgress by remember { mutableStateOf(0f) }
-    var liveReps by remember { mutableStateOf(0) }
-    var liveFps by remember { mutableStateOf(0.0) }
-    var liveMsPerFrame by remember { mutableStateOf(0.0) }
-    var recElapsedSec by remember { mutableStateOf(0) }
+    var readyHoldProgress by remember { mutableFloatStateOf(0f) }
+    var liveReps by remember { mutableIntStateOf(0) }
+    var repPulse by remember { mutableStateOf(false) }
+    var liveFps by remember { mutableDoubleStateOf(0.0) }
+    var recElapsedSec by remember { mutableIntStateOf(0) }
 
     val tracker = remember { LiveRepTracker() }
     val readySinceRef = remember { mutableStateOf<Long?>(null) }
-    val recStartMsRef = remember { mutableStateOf(0L) }
-    val lastSpokenMsRef = remember { mutableStateOf(0L) }
+    val recStartMsRef = remember { mutableLongStateOf(0L) }
+    val lastSpokenMsRef = remember { mutableLongStateOf(0L) }
     val lastSpokenTextRef = remember { mutableStateOf("") }
-    val lastRepAnnouncedRef = remember { mutableStateOf(0) }
+    val lastRepAnnouncedRef = remember { mutableIntStateOf(0) }
 
-    // Text-to-Speech setup
+    // Brief mechanical pop on rep increment (DESIGN.md motion feel)
+    LaunchedEffect(liveReps) {
+        if (liveReps > 0) {
+            repPulse = true
+            delay(130)
+            repPulse = false
+        }
+    }
+    val repScale by animateFloatAsState(
+        targetValue = if (repPulse) 1.14f else 1f,
+        animationSpec = tween(durationMillis = GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange),
+        label = "repPop"
+    )
+
     val ttsRef = remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(context) {
         var engine: TextToSpeech? = null
@@ -168,20 +268,19 @@ fun LiveCaptureScreen(
     fun speak(text: String, force: Boolean = false) {
         if (!voiceEnabled) return
         val now = SystemClock.elapsedRealtime()
-        if (!force && text == lastSpokenTextRef.value && now - lastSpokenMsRef.value < PROMPT_COOLDOWN_MS * 2) return
-        if (!force && now - lastSpokenMsRef.value < PROMPT_COOLDOWN_MS) return
-        lastSpokenMsRef.value = now
+        if (!force && text == lastSpokenTextRef.value && now - lastSpokenMsRef.longValue < PROMPT_COOLDOWN_MS * 2) return
+        if (!force && now - lastSpokenMsRef.longValue < PROMPT_COOLDOWN_MS) return
+        lastSpokenMsRef.longValue = now
         lastSpokenTextRef.value = text
         ttsRef.value?.speak(text, if (force) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "gym_tts_$now")
     }
 
-    // Load pose backend asynchronously
     LaunchedEffect(backendKind, accelMode) {
         activeBackend?.close()
         activeBackend = null
         errorMsg = null
         try {
-            modelStatus = "Preparing ${backendKind.label}..."
+            modelStatus = "Preparing pose engine..."
             val file = ModelDownloader.ensureModel(context, backendKind) { msg -> modelStatus = msg }
             val be = withContext(Dispatchers.Default) {
                 when (backendKind) {
@@ -200,9 +299,7 @@ fun LiveCaptureScreen(
         }
     }
     DisposableEffect(Unit) {
-        onDispose {
-            activeBackend?.close()
-        }
+        onDispose { activeBackend?.close() }
     }
 
     val curBackend by rememberUpdatedState(activeBackend)
@@ -220,10 +317,11 @@ fun LiveCaptureScreen(
     }
 
     fun startRecording() {
+        showExercisePicker = false
         tracker.reset()
         liveReps = 0
-        lastRepAnnouncedRef.value = 0
-        recStartMsRef.value = SystemClock.elapsedRealtime()
+        lastRepAnnouncedRef.intValue = 0
+        recStartMsRef.longValue = SystemClock.elapsedRealtime()
         recElapsedSec = 0
         readySinceRef.value = null
         readyHoldProgress = 0f
@@ -310,13 +408,12 @@ fun LiveCaptureScreen(
                         latestFrame = pf
                         frameW = w
                         frameH = h
-                        liveMsPerFrame = smoothMs
                         liveFps = if (smoothMs > 0.1) 1000.0 / smoothMs else 0.0
                         if (curRecording) {
-                            recElapsedSec = ((nowMs - recStartMsRef.value) / 1000L).toInt()
+                            recElapsedSec = ((nowMs - recStartMsRef.longValue) / 1000L).toInt()
                             liveReps = repsAfter
-                            if (repsAfter > lastRepAnnouncedRef.value) {
-                                lastRepAnnouncedRef.value = repsAfter
+                            if (repsAfter > lastRepAnnouncedRef.intValue) {
+                                lastRepAnnouncedRef.intValue = repsAfter
                                 speak("$repsAfter", force = true)
                             }
                         } else if (eval != null) {
@@ -351,11 +448,16 @@ fun LiveCaptureScreen(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Live camera feed
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(GymColors.SurfaceContainerLowest)
+            .onSizeChanged { viewSize = it }
+    ) {
+        // Full-bleed live CameraX feed
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
-        // Skeleton + Green/Red Required-Joint Overlay
+        // Kinetic Volt 17-keypoint skeleton overlay + Emerald/Crimson joint lock markers
         Canvas(modifier = Modifier.fillMaxSize()) {
             val pf = latestFrame ?: return@Canvas
             if (!pf.valid || frameW <= 0 || frameH <= 0) return@Canvas
@@ -365,16 +467,17 @@ fun LiveCaptureScreen(
             val ox = (size.width - drawW) * 0.5f
             val oy = (size.height - drawH) * 0.5f
 
-            for ((a, b) in LIVE_BONES) {
+            for ((a, b) in SKELETON_BONES) {
                 if (pf.conf[a] >= 0.3 && pf.conf[b] >= 0.3 &&
                     pf.x[a].isFinite() && pf.y[a].isFinite() &&
                     pf.x[b].isFinite() && pf.y[b].isFinite()
                 ) {
                     drawLine(
-                        color = Color.Cyan,
+                        color = GymColors.Primary,
                         start = Offset(ox + pf.x[a].toFloat() * scale, oy + pf.y[a].toFloat() * scale),
                         end = Offset(ox + pf.x[b].toFloat() * scale, oy + pf.y[b].toFloat() * scale),
-                        strokeWidth = 5f
+                        strokeWidth = 6f,
+                        cap = StrokeCap.Round
                     )
                 }
             }
@@ -387,14 +490,14 @@ fun LiveCaptureScreen(
                     val center = Offset(ox + x.toFloat() * scale, oy + y.toFloat() * scale)
                     if (js.required) {
                         drawCircle(
-                            color = if (js.ok) Color(0xFF00E676) else Color(0xFFFF5252),
+                            color = if (js.ok) GymColors.Success else GymColors.Error,
                             radius = 12f,
                             center = center
                         )
                         drawCircle(color = Color.White, radius = 12f, center = center, style = Stroke(width = 3f))
                     } else {
                         drawCircle(
-                            color = if (js.ok) Color(0xCCFFE082) else Color(0x889E9E9E),
+                            color = if (js.ok) GymColors.Primary.copy(alpha = 0.8f) else GymColors.Outline.copy(alpha = 0.6f),
                             radius = 6f,
                             center = center
                         )
@@ -403,180 +506,396 @@ fun LiveCaptureScreen(
             } else {
                 for (j in 0 until 17) {
                     if (pf.conf[j] >= 0.3 && pf.x[j].isFinite() && pf.y[j].isFinite()) {
-                        drawCircle(
-                            color = Color.Yellow,
-                            radius = 7f,
-                            center = Offset(ox + pf.x[j].toFloat() * scale, oy + pf.y[j].toFloat() * scale)
-                        )
+                        val center = Offset(ox + pf.x[j].toFloat() * scale, oy + pf.y[j].toFloat() * scale)
+                        drawCircle(color = GymColors.Success, radius = 8f, center = center)
+                        drawCircle(color = Color.White, radius = 8f, center = center, style = Stroke(width = 2.5f))
                     }
                 }
             }
         }
 
-        // Top HUD bar
+        // Live Primary Joint Angle Pill near the active joint (matches Stitch "92°" HUD callout)
+        val pfAngle = latestFrame
+        if (pfAngle != null && pfAngle.valid && frameW > 0 && frameH > 0 && viewSize.width > 0 && viewSize.height > 0) {
+            val activeSide = preflight?.side ?: "l"
+            val badge = computePrimaryAngleBadge(pfAngle, effectiveExercise, activeSide)
+            if (badge != null) {
+                val scale = min(viewSize.width / frameW.toFloat(), viewSize.height / frameH.toFloat())
+                val ox = (viewSize.width - frameW * scale) * 0.5f
+                val oy = (viewSize.height - frameH * scale) * 0.5f
+                val marginPx = with(density) { 12.dp.roundToPx() }
+                val offsetX = with(density) { 18.dp.roundToPx() }
+                val offsetY = with(density) { 14.dp.roundToPx() }
+                val px = (ox + badge.jointX * scale - offsetX - 36f)
+                    .roundToInt()
+                    .coerceIn(marginPx, (viewSize.width - 160).coerceAtLeast(marginPx))
+                val py = (oy + badge.jointY * scale - offsetY)
+                    .roundToInt()
+                    .coerceIn(220, (viewSize.height - 260).coerceAtLeast(220))
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(px, py) }
+                        .clip(CircleShape)
+                        .background(GymColors.Scrim.copy(alpha = 0.78f))
+                        .border(1.dp, GymColors.Primary.copy(alpha = 0.85f), CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${badge.deg}°",
+                        style = GymMono.Small.copy(fontWeight = FontWeight.SemiBold),
+                        color = GymColors.Primary
+                    )
+                }
+            }
+        }
+
+        // Top & Bottom gradient scrims (keeps center lifter completely unobstructed)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(180.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(GymColors.Scrim.copy(alpha = 0.85f), GymColors.Scrim.copy(alpha = 0.38f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(200.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, GymColors.Scrim.copy(alpha = 0.55f), GymColors.Scrim.copy(alpha = 0.90f))
+                    )
+                )
+        )
+
+        // Top HUD
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .background(Color(0xAA000000))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    if (recording) "● REC  ${recElapsedSec}s  |  REP $liveReps"
-                    else "${preset.label} (${preset.view.uppercase(Locale.US)})",
-                    color = if (recording) Color(0xFFFF5252) else Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (recording) 18.sp else 14.sp
-                )
-                Text(
-                    String.format(Locale.US, "%.1f fps (%.0f ms)", liveFps, liveMsPerFrame),
-                    color = Color(0xFF69F0AE),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            if (!recording) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Exercises.PRESETS.keys.forEach { ex ->
-                        FilterChip(
-                            selected = effectiveExercise == ex,
-                            onClick = { onExerciseChange(ex) },
-                            label = { Text(ex, fontSize = 11.sp) }
+                    GymIconCircleButton(
+                        icon = GymIcons.ArrowBack,
+                        contentDescription = "Back to Home",
+                        onClick = onBack,
+                        size = 34.dp,
+                        containerColor = GymColors.Scrim.copy(alpha = 0.7f),
+                        iconTint = GymColors.OnSurface,
+                        borderColor = GymColors.OutlineVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(GymColors.Scrim.copy(alpha = 0.7f))
+                            .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                            .clickable(enabled = !recording) { showExercisePicker = !showExercisePicker }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${preset.label} • ${preset.view.uppercase(Locale.US)} VIEW",
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.4.sp),
+                            color = GymColors.OnSurface,
+                            maxLines = 1
                         )
                     }
                 }
-                val pf = preflight
-                val bannerColor = when {
-                    errorMsg != null -> Color(0xFFFF5252)
-                    activeBackend == null -> Color(0xFFFFD166)
-                    pf?.ready == true -> Color(0xFF00E676)
-                    else -> Color(0xFFFF9F1C)
-                }
-                Text(
-                    errorMsg ?: if (activeBackend == null) modelStatus else (pf?.prompt ?: "Looking for body..."),
-                    color = bannerColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (autoStartEnabled && readyHoldProgress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { readyHoldProgress },
-                        color = Color(0xFF00E676),
-                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(GymColors.Scrim.copy(alpha = 0.7f))
+                        .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    val accelShort = activeAccelName.ifBlank { accelMode.label }.substringBefore(" ")
+                    Text(
+                        text = String.format(Locale.US, "%.1f fps • %s", liveFps, accelShort),
+                        style = GymMono.XSmall,
+                        color = GymColors.OnSurface
                     )
                 }
-            } else {
-                Text(
-                    "Frames captured: ${tracker.frameCount} | ${activeAccelName.ifBlank { accelMode.label }}",
-                    color = Color.LightGray,
-                    fontSize = 11.sp
+            }
+
+            // Animated inline exercise selector strip
+            AnimatedVisibility(
+                visible = !recording && showExercisePicker,
+                enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
+                exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Exercises.PRESETS.keys.forEach { ex ->
+                        GymPillChip(
+                            label = ExerciseDisplayNames.labelFor(ex),
+                            selected = effectiveExercise == ex,
+                            onClick = {
+                                onExerciseChange(ex)
+                                showExercisePicker = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Row 2: Status/REC + Yaw Check | Prominent REP Counter
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (recording) {
+                        val mm = recElapsedSec / 60
+                        val ss = recElapsedSec % 60
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GymColors.ErrorContainer)
+                                .border(1.dp, GymColors.Error, CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(GymColors.Error)
+                            )
+                            Text(
+                                text = String.format(Locale.US, "REC %02d:%02d", mm, ss),
+                                style = GymMono.Small,
+                                color = GymColors.OnErrorContainer
+                            )
+                        }
+                    } else {
+                        val pf = preflight
+                        val (bg, border, fg, msg) = when {
+                            errorMsg != null -> HudStyle(GymColors.ErrorContainer, GymColors.Error, GymColors.OnErrorContainer, errorMsg!!)
+                            activeBackend == null -> HudStyle(GymColors.WarningContainer, GymColors.Warning, GymColors.OnWarningContainer, modelStatus)
+                            pf?.ready == true -> HudStyle(GymColors.SuccessContainer, GymColors.Success, GymColors.OnSuccessContainer, "Ready — hold position")
+                            else -> HudStyle(GymColors.WarningContainer, GymColors.Warning, GymColors.OnWarningContainer, pf?.prompt ?: "Looking for body...")
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(bg.copy(alpha = 0.92f))
+                                .border(1.dp, border, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = fg,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val yaw = preflight?.yawErrorDeg
+                    if (yaw != null) {
+                        val yawOk = yaw <= 25.0
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (yawOk) GymColors.SuccessContainer else GymColors.WarningContainer)
+                                .border(1.dp, if (yawOk) GymColors.Success else GymColors.Warning, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (yawOk) GymIcons.Verified else GymIcons.Warning,
+                                contentDescription = null,
+                                tint = if (yawOk) GymColors.OnSuccessContainer else GymColors.OnWarningContainer,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = String.format(Locale.US, "Yaw %.0f° %s", yaw, if (yawOk) "OK" else "Adjust"),
+                                style = GymMono.XSmall,
+                                color = if (yawOk) GymColors.OnSuccessContainer else GymColors.OnWarningContainer
+                            )
+                        }
+                    }
+                }
+
+                // Prominent Live Rep Counter Card with subtle pop animation
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GymColors.Scrim.copy(alpha = 0.78f))
+                        .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "REP",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = GymColors.OnSurfaceVariant
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%02d", liveReps),
+                        style = MaterialTheme.typography.displayLarge.tabular().copy(lineHeight = 36.sp),
+                        color = GymColors.Primary,
+                        modifier = Modifier.scale(repScale)
+                    )
+                }
+            }
+
+            if (!recording && autoStartEnabled && readyHoldProgress > 0f) {
+                LinearProgressIndicator(
+                    progress = { readyHoldProgress },
+                    color = GymColors.Primary,
+                    trackColor = GymColors.Scrim.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
                 )
             }
         }
 
-        // Bottom Controls
+        // Bottom Uncluttered Dock
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color(0xBB000000), RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
-                    selected = autoStartEnabled,
+                HudTogglePill(
+                    label = if (autoStartEnabled) "Auto-Start ON" else "Auto-Start OFF",
+                    icon = GymIcons.Bolt,
+                    active = autoStartEnabled,
                     onClick = { autoStartEnabled = !autoStartEnabled },
-                    label = { Text(if (autoStartEnabled) "Auto-Start ON" else "Auto-Start OFF", fontSize = 11.sp) }
+                    modifier = Modifier.weight(1.15f)
                 )
-                FilterChip(
-                    selected = voiceEnabled,
+                HudTogglePill(
+                    label = if (voiceEnabled) "Voice ON" else "Voice OFF",
+                    icon = if (voiceEnabled) GymIcons.VolumeOn else GymIcons.VolumeOff,
+                    active = voiceEnabled,
                     onClick = { voiceEnabled = !voiceEnabled },
-                    label = { Text(if (voiceEnabled) "Voice ON" else "Voice OFF", fontSize = 11.sp) }
+                    modifier = Modifier.weight(0.95f)
                 )
-                OutlinedButton(
-                    onClick = { useFrontCamera = !useFrontCamera },
+                HudTogglePill(
+                    label = if (useFrontCamera) "Flip Cam" else "Back Cam",
+                    icon = GymIcons.FlipCamera,
+                    active = false,
                     enabled = !recording,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(if (useFrontCamera) "Front Cam" else "Back Cam", fontSize = 11.sp)
-                }
+                    onClick = { useFrontCamera = !useFrontCamera },
+                    modifier = Modifier.weight(0.95f)
+                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (recording) {
-                    Button(
-                        onClick = { stopAndScore() },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5252)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Stop & Score Set", fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    Button(
-                        onClick = { startRecording() },
-                        enabled = activeBackend != null && !scoring,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (scoring) "Scoring..." else "Start Set Now", fontWeight = FontWeight.Bold)
-                    }
-                }
+
+            if (recording) {
+                GymPrimaryButton(
+                    text = "Stop & Score Set",
+                    icon = GymIcons.StopCircle,
+                    onClick = { stopAndScore() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                GymPrimaryButton(
+                    text = if (scoring) "Scoring..." else "Start Set Now",
+                    icon = GymIcons.PlayCircle,
+                    onClick = { startRecording() },
+                    enabled = activeBackend != null && !scoring,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
 }
 
-private fun imageProxyRgbaToBitmap(proxy: ImageProxy, mirrorX: Boolean): Bitmap {
-    val plane = proxy.planes[0]
-    val width = proxy.width
-    val height = proxy.height
-    val pixelStride = plane.pixelStride
-    val rowStride = plane.rowStride
-    val rowPadding = rowStride - pixelStride * width
-    val buf: ByteBuffer = plane.buffer
-    buf.rewind()
+private data class HudStyle(val bg: Color, val border: Color, val fg: Color, val msg: String)
 
-    val rawBmp = if (rowPadding == 0) {
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-            it.copyPixelsFromBuffer(buf)
-        }
-    } else {
-        // Handle Snapdragon/Adreno row padding cleanly
-        val tight = ByteBuffer.allocateDirect(width * height * 4)
-        val rowBytes = ByteArray(width * 4)
-        for (y in 0 until height) {
-            buf.position(y * rowStride)
-            buf.get(rowBytes, 0, width * 4)
-            tight.put(rowBytes)
-        }
-        tight.rewind()
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-            it.copyPixelsFromBuffer(tight)
-        }
+@Composable
+private fun HudTogglePill(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val bg = GymColors.Scrim.copy(alpha = 0.72f)
+    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+    val border by animateColorAsState(
+        targetValue = if (active) GymColors.Primary else GymColors.OutlineVariant,
+        animationSpec = animSpec,
+        label = "hudBorder"
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            !enabled -> GymColors.OnSurfaceVariant.copy(alpha = 0.4f)
+            active -> GymColors.Primary
+            else -> GymColors.OnSurface
+        },
+        animationSpec = animSpec,
+        label = "hudFg"
+    )
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
-
-    val rot = proxy.imageInfo.rotationDegrees
-    if (rot == 0 && !mirrorX) return rawBmp
-    val matrix = Matrix().apply {
-        if (rot != 0) postRotate(rot.toFloat())
-        if (mirrorX) postScale(-1f, 1f)
-    }
-    val out = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, matrix, true)
-    rawBmp.recycle()
-    return out
 }
