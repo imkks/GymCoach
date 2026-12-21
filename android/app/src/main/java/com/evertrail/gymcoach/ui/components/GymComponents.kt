@@ -53,6 +53,7 @@ val SKELETON_BONES: List<Pair<Int, Int>> = listOf(
 enum class AppTab(val label: String, val icon: ImageVector) {
     HOME("Home", GymIcons.Home),
     LIBRARY("Exercises", GymIcons.Dumbbell),
+    TRAIN("Train", GymIcons.Bolt),
     LIVE("Live", GymIcons.Videocam),
     CUSTOM("Custom", GymIcons.CustomTune),
     PROFILE("Profile", GymIcons.Profile)

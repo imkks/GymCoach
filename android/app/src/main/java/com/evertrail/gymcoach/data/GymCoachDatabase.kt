@@ -14,9 +14,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorkoutExerciseEntity::class,
         SetEntryEntity::class,
         FormAnalysisEntity::class,
-        BodyMetricEntity::class
+        BodyMetricEntity::class,
+        RoutineEntity::class,
+        RoutineExerciseEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class GymCoachDatabase : RoomDatabase() {
@@ -26,6 +28,8 @@ abstract class GymCoachDatabase : RoomDatabase() {
     abstract fun setEntryDao(): SetEntryDao
     abstract fun formAnalysisDao(): FormAnalysisDao
     abstract fun bodyMetricDao(): BodyMetricDao
+    abstract fun routineDao(): RoutineDao
+    abstract fun routineExerciseDao(): RoutineExerciseDao
 
     companion object {
         /** v2: catalog fields on exercises (Batch 1). */
@@ -43,6 +47,41 @@ abstract class GymCoachDatabase : RoomDatabase() {
             }
         }
 
+        /** v3: routines + superset grouping (Batch 2 logging core). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workout_exercises ADD COLUMN supersetGroupId TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS routines (" +
+                        "id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, " +
+                        "notes TEXT NOT NULL, isTemplate INTEGER NOT NULL, " +
+                        "orderIndex INTEGER NOT NULL, createdAt INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, deletedAt INTEGER)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS routine_exercises (" +
+                        "id TEXT NOT NULL PRIMARY KEY, routineId TEXT NOT NULL, " +
+                        "exerciseId TEXT NOT NULL, orderIndex INTEGER NOT NULL, " +
+                        "targetSets INTEGER NOT NULL, targetRepsMin INTEGER, " +
+                        "targetRepsMax INTEGER, restSec INTEGER, supersetGroupId TEXT, " +
+                        "notes TEXT NOT NULL, createdAt INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, deletedAt INTEGER, " +
+                        "FOREIGN KEY(routineId) REFERENCES routines(id) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                        "FOREIGN KEY(exerciseId) REFERENCES exercises(id) " +
+                        "ON UPDATE NO ACTION ON DELETE RESTRICT)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_routine_exercises_routineId " +
+                        "ON routine_exercises (routineId)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_routine_exercises_exerciseId " +
+                        "ON routine_exercises (exerciseId)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: GymCoachDatabase? = null
 
@@ -52,7 +91,7 @@ abstract class GymCoachDatabase : RoomDatabase() {
                     context.applicationContext,
                     GymCoachDatabase::class.java,
                     "gymcoach.db"
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
     }
 }
