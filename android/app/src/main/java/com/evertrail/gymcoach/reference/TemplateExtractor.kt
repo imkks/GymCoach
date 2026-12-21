@@ -14,12 +14,12 @@ object TemplateExtractor {
     private val CANDIDATE_PRIMARY_JOINTS = listOf("wri", "sho", "hip", "knee")
     private val ALL_CHECK_JOINTS = listOf("sho", "elb", "wri", "hip", "knee", "ank")
 
-    /** Extract 5 body-invariant angle trajectories per frame [T][5] (prefers 3D when available). */
-    fun extractFeatures(tr: PoseTrack, side: String): Array<DoubleArray> {
-        val elbow = CleaningAndAngles.jointAngle(tr, side, "sho", "elb", "wri")
-        val shoulder = CleaningAndAngles.jointAngle(tr, side, "hip", "sho", "elb")
-        val hip = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "knee")
-        val knee = CleaningAndAngles.jointAngle(tr, side, "hip", "knee", "ank")
+    /** Extract 5 body-invariant angle trajectories per frame [T][5], using 3D only when requested. */
+    fun extractFeatures(tr: PoseTrack, side: String, use3d: Boolean = false): Array<DoubleArray> {
+        val elbow = CleaningAndAngles.jointAngle(tr, side, "sho", "elb", "wri", use3d)
+        val shoulder = CleaningAndAngles.jointAngle(tr, side, "hip", "sho", "elb", use3d)
+        val hip = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "knee", use3d)
+        val knee = CleaningAndAngles.jointAngle(tr, side, "hip", "knee", "ank", use3d)
         val lean = CleaningAndAngles.trunkLean(tr)
         return Array(tr.size) { t ->
             doubleArrayOf(elbow[t], shoulder[t], hip[t], knee[t], lean[t])
@@ -133,7 +133,9 @@ object TemplateExtractor {
         val minGapS = (0.5 * avgRepS).coerceIn(0.8, 2.5)
         val start = reps[0].start
 
-        val features = extractFeatures(tr, side)
+        val yawErr = CalibrateAndIdentify.estimateCameraYawDeg(tr, view, profile)
+        val use3dAngles = tr.has3d && yawErr.isFinite() && yawErr > 20.0
+        val features = extractFeatures(tr, side, use3d = use3dAngles)
         val resampledReps = reps.map { r -> resampleCurve(features, r.t0, r.t1, CURVE_LEN) }
         val canonical = Array(CURVE_LEN) { k ->
             DoubleArray(FEATURE_NAMES.size) { f ->

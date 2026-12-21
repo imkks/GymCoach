@@ -73,17 +73,20 @@ import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
 import com.evertrail.gymcoach.video.WorkoutRunOutput
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.acos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val AUTO_START_HOLD_MS = 1500L
+private const val AUTO_START_GRACE_MS = 350L
 private const val PROMPT_COOLDOWN_MS = 3500L
 
 private data class LiveAngleBadge(
@@ -213,9 +216,14 @@ fun LiveCaptureScreen(
     var scoring by remember { mutableStateOf(false) }
 
     var modelStatus by remember { mutableStateOf("Loading ${backendKind.label}...") }
-    var activeBackend by remember { mutableStateOf<PoseBackend?>(null) }
+    var backendReady by remember { mutableStateOf(false) }
     var activeAccelName by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val analysisDispatcher = remember(analysisExecutor) { analysisExecutor.asCoroutineDispatcher() }
+    val backendRef = remember { AtomicReference<PoseBackend?>(null) }
+    val cameraProviderRef = remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var frameW by remember { mutableIntStateOf(0) }
@@ -230,10 +238,19 @@ fun LiveCaptureScreen(
 
     val tracker = remember { LiveRepTracker() }
     val readySinceRef = remember { mutableStateOf<Long?>(null) }
+    val notReadySinceRef = remember { mutableStateOf<Long?>(null) }
+    val smoothedYawRef = remember { mutableStateOf<Double?>(null) }
     val recStartMsRef = remember { mutableLongStateOf(0L) }
     val lastSpokenMsRef = remember { mutableLongStateOf(0L) }
     val lastSpokenTextRef = remember { mutableStateOf("") }
     val lastRepAnnouncedRef = remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(effectiveExercise) {
+        smoothedYawRef.value = null
+        readySinceRef.value = null
+        notReadySinceRef.value = null
+        readyHoldProgress = 0f
+    }
 
     // Brief mechanical pop on rep increment (DESIGN.md motion feel)
     LaunchedEffect(liveReps) {
@@ -276,33 +293,33 @@ fun LiveCaptureScreen(
     }
 
     LaunchedEffect(backendKind, accelMode) {
-        activeBackend?.close()
-        activeBackend = null
+        backendReady = false
         errorMsg = null
+        withContext(analysisDispatcher) {
+            runCatching { backendRef.getAndSet(null)?.close() }
+        }
         try {
             modelStatus = "Preparing pose engine..."
             val file = ModelDownloader.ensureModel(context, backendKind) { msg -> modelStatus = msg }
-            val be = withContext(Dispatchers.Default) {
-                when (backendKind) {
+            val accelName = withContext(analysisDispatcher) {
+                val be = when (backendKind) {
                     BackendKind.MEDIAPIPE_FULL, BackendKind.MEDIAPIPE_HEAVY ->
                         MediaPipePoseBackend(context, file, accelMode)
                     BackendKind.RTMPOSE_S ->
                         RtmPoseOnnxBackend(file, accelMode)
                 }
+                backendRef.set(be)
+                be.activeAccel
             }
-            activeBackend = be
-            activeAccelName = be.activeAccel
-            modelStatus = "${be.activeAccel} ready"
+            activeAccelName = accelName
+            backendReady = true
+            modelStatus = "$accelName ready"
         } catch (e: Exception) {
             errorMsg = "Model load failed: ${e.message}"
             modelStatus = "Error"
         }
     }
-    DisposableEffect(Unit) {
-        onDispose { activeBackend?.close() }
-    }
 
-    val curBackend by rememberUpdatedState(activeBackend)
     val curPreset by rememberUpdatedState(preset)
     val curRecording by rememberUpdatedState(recording)
     val curAutoStart by rememberUpdatedState(autoStartEnabled)
@@ -311,9 +328,16 @@ fun LiveCaptureScreen(
     val curProfile by rememberUpdatedState(profile)
     val curScoring by rememberUpdatedState(scoring)
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
+        onDispose {
+            runCatching { cameraProviderRef.value?.unbindAll() }
+            runCatching {
+                analysisExecutor.execute {
+                    runCatching { backendRef.getAndSet(null)?.close() }
+                }
+            }
+            analysisDispatcher.close()
+        }
     }
 
     fun startRecording() {
@@ -323,7 +347,9 @@ fun LiveCaptureScreen(
         lastRepAnnouncedRef.intValue = 0
         recStartMsRef.longValue = SystemClock.elapsedRealtime()
         recElapsedSec = 0
+        smoothedYawRef.value = null
         readySinceRef.value = null
+        notReadySinceRef.value = null
         readyHoldProgress = 0f
         recording = true
         speak("Starting set", force = true)
@@ -367,6 +393,7 @@ fun LiveCaptureScreen(
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             val cameraProvider = providerFuture.get()
+            cameraProviderRef.value = cameraProvider
             val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -383,7 +410,7 @@ fun LiveCaptureScreen(
             var smoothMs = 0.0
             analysis.setAnalyzer(analysisExecutor) { proxy ->
                 try {
-                    val be = curBackend
+                    val be = backendRef.get()
                     if (be == null || curScoring) return@setAnalyzer
                     val bmp = imageProxyRgbaToBitmap(proxy, mirrorX = curFront)
                     val nowMs = SystemClock.elapsedRealtime()
@@ -409,7 +436,7 @@ fun LiveCaptureScreen(
                         frameW = w
                         frameH = h
                         liveFps = if (smoothMs > 0.1) 1000.0 / smoothMs else 0.0
-                        if (curRecording) {
+                        if (recording) {
                             recElapsedSec = ((nowMs - recStartMsRef.longValue) / 1000L).toInt()
                             liveReps = repsAfter
                             if (repsAfter > lastRepAnnouncedRef.intValue) {
@@ -417,8 +444,31 @@ fun LiveCaptureScreen(
                                 speak("$repsAfter", force = true)
                             }
                         } else if (eval != null) {
-                            preflight = eval
-                            if (curAutoStart && eval.ready) {
+                            val rawYaw = eval.yawErrorDeg
+                            val smoothedYaw = if (rawYaw != null) {
+                                val prev = smoothedYawRef.value
+                                val next = if (prev == null) rawYaw else 0.75 * prev + 0.25 * rawYaw
+                                smoothedYawRef.value = next
+                                next
+                            } else {
+                                smoothedYawRef.value = null
+                                null
+                            }
+                            val effectiveReady = eval.missingRequired.isEmpty() && (smoothedYaw == null || smoothedYaw <= 25.0)
+                            val effectiveEval = eval.copy(
+                                ready = effectiveReady,
+                                yawErrorDeg = smoothedYaw,
+                                prompt = when {
+                                    eval.missingRequired.isNotEmpty() -> eval.prompt
+                                    smoothedYaw != null && smoothedYaw > 25.0 ->
+                                        if (curPreset.view == "side") "Turn more sideways (~${smoothedYaw.roundToInt()}° off)"
+                                        else "Face the camera (~${smoothedYaw.roundToInt()}° off)"
+                                    else -> "Position locked ✓ Hold steady..."
+                                }
+                            )
+                            preflight = effectiveEval
+                            if (curAutoStart && effectiveEval.ready) {
+                                notReadySinceRef.value = null
                                 val start = readySinceRef.value ?: nowMs.also { readySinceRef.value = it }
                                 val held = nowMs - start
                                 readyHoldProgress = (held.toFloat() / AUTO_START_HOLD_MS).coerceIn(0f, 1f)
@@ -426,9 +476,19 @@ fun LiveCaptureScreen(
                                     startRecording()
                                 }
                             } else {
-                                readySinceRef.value = null
-                                readyHoldProgress = 0f
-                                if (!eval.ready) speak(eval.prompt)
+                                if (!curAutoStart || readySinceRef.value == null) {
+                                    readySinceRef.value = null
+                                    notReadySinceRef.value = null
+                                    readyHoldProgress = 0f
+                                } else {
+                                    val nrStart = notReadySinceRef.value ?: nowMs.also { notReadySinceRef.value = it }
+                                    if (nowMs - nrStart >= AUTO_START_GRACE_MS) {
+                                        readySinceRef.value = null
+                                        notReadySinceRef.value = null
+                                        readyHoldProgress = 0f
+                                    }
+                                }
+                                if (!effectiveEval.ready) speak(effectiveEval.prompt)
                             }
                         }
                     }
@@ -698,7 +758,7 @@ fun LiveCaptureScreen(
                         val pf = preflight
                         val (bg, border, fg, msg) = when {
                             errorMsg != null -> HudStyle(GymColors.ErrorContainer, GymColors.Error, GymColors.OnErrorContainer, errorMsg!!)
-                            activeBackend == null -> HudStyle(GymColors.WarningContainer, GymColors.Warning, GymColors.OnWarningContainer, modelStatus)
+                            !backendReady -> HudStyle(GymColors.WarningContainer, GymColors.Warning, GymColors.OnWarningContainer, modelStatus)
                             pf?.ready == true -> HudStyle(GymColors.SuccessContainer, GymColors.Success, GymColors.OnSuccessContainer, "Ready — hold position")
                             else -> HudStyle(GymColors.WarningContainer, GymColors.Warning, GymColors.OnWarningContainer, pf?.prompt ?: "Looking for body...")
                         }
@@ -834,7 +894,7 @@ fun LiveCaptureScreen(
                     text = if (scoring) "Scoring..." else "Start Set Now",
                     icon = GymIcons.PlayCircle,
                     onClick = { startRecording() },
-                    enabled = activeBackend != null && !scoring,
+                    enabled = backendReady && !scoring,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

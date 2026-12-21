@@ -48,7 +48,9 @@ fun CoachHomeScreen(
     onAnalyzeVideo: () -> Unit,
     onOpenBodyScan: () -> Unit,
     onOpenSet: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasLastVideo: Boolean = false,
+    onRerunLastVideo: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -163,6 +165,14 @@ fun CoachHomeScreen(
                 enabled = !analyzing,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (hasLastVideo && !analyzing) {
+                GymSecondaryButton(
+                    text = "Re-run Last Video",
+                    icon = GymIcons.PlayCircle,
+                    onClick = onRerunLastVideo,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         // Active video analysis progress or error state

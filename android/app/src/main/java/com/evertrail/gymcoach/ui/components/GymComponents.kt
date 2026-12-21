@@ -40,6 +40,7 @@ import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
 import com.evertrail.gymcoach.video.KeyframeSnapshot
 import java.util.Locale
+import kotlin.math.min
 
 /** Shared COCO-17 skeleton bone pairs matching engine/schema.py. */
 val SKELETON_BONES: List<Pair<Int, Int>> = listOf(
@@ -383,7 +384,7 @@ fun SkeletonAlignmentCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(aspect.coerceIn(0.6f, 1.8f))
+                .aspectRatio(aspect.coerceIn(0.45f, 1.8f))
                 .background(GymColors.SurfaceContainerLowest)
         ) {
             Image(
@@ -395,16 +396,19 @@ fun SkeletonAlignmentCard(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (track.size == 0) return@Canvas
                 val t = snap.frameIndex.coerceIn(0, track.size - 1)
-                val sx = size.width / snap.bitmap.width.toFloat()
-                val sy = size.height / snap.bitmap.height.toFloat()
+                val bmpW = snap.bitmap.width.toFloat().coerceAtLeast(1f)
+                val bmpH = snap.bitmap.height.toFloat().coerceAtLeast(1f)
+                val scale = min(size.width / bmpW, size.height / bmpH)
+                val ox = (size.width - bmpW * scale) * 0.5f
+                val oy = (size.height - bmpH * scale) * 0.5f
                 val xs = track.x[t]
                 val ys = track.y[t]
                 for ((a, b) in SKELETON_BONES) {
                     if (xs[a].isFinite() && ys[a].isFinite() && xs[b].isFinite() && ys[b].isFinite()) {
                         drawLine(
                             color = GymColors.Primary,
-                            start = Offset(xs[a].toFloat() * sx, ys[a].toFloat() * sy),
-                            end = Offset(xs[b].toFloat() * sx, ys[b].toFloat() * sy),
+                            start = Offset(ox + xs[a].toFloat() * scale, oy + ys[a].toFloat() * scale),
+                            end = Offset(ox + xs[b].toFloat() * scale, oy + ys[b].toFloat() * scale),
                             strokeWidth = 5f,
                             cap = StrokeCap.Round
                         )
@@ -412,7 +416,7 @@ fun SkeletonAlignmentCard(
                 }
                 for (j in 0 until 17) {
                     if (xs[j].isFinite() && ys[j].isFinite()) {
-                        val center = Offset(xs[j].toFloat() * sx, ys[j].toFloat() * sy)
+                        val center = Offset(ox + xs[j].toFloat() * scale, oy + ys[j].toFloat() * scale)
                         drawCircle(color = GymColors.Success, radius = 6.5f, center = center)
                         drawCircle(
                             color = Color.White,

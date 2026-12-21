@@ -269,19 +269,19 @@ object CalibrateAndIdentify {
                 "pullup" to "hands stay above the head while the body moves up and down"
             view == "front" && hipTravel > 0.35 && elbowRng < 40 && wristAboveHead < 0.2 ->
                 "squat_front" to "front view and hips drop"
-            kneeRng > 40 && hipTravel > 0.25 && ankleSep > 0.5 ->
-                "lunge" to "knees bend, hips drop and feet are far apart"
-            kneeRng > 50 && hipTravel > 0.35 && kneeRng >= 0.9 * hipAngRng ->
+            kneeRng > 50 && hipTravel > 0.35 && kneeRng >= 0.9 * hipAngRng && ankleSep <= 0.75 ->
                 "squat" to "knees bend at least as much as hips and hips drop"
+            kneeRng > 40 && hipTravel > 0.25 && ankleSep > 0.75 ->
+                "lunge" to "knees bend, hips drop and feet are far apart"
             hipAngRng > 45 && elbowMed > 150 && wristTravel > 0.5 ->
                 "deadlift" to "hips hinge a lot with straight arms and hands travel far"
-            leanMed > 25 && elbowRng > 45 && kneeRng < 40 ->
+            leanMed > 32 && elbowRng > 45 && kneeRng < 40 ->
                 "row" to "torso stays bent forward while elbows bend and straighten"
-            elbowRng > 50 && kneeRng < 30 && wristAboveHead > 0.15 ->
+            elbowRng > 50 && kneeRng < 40 && wristAboveHead > 0.15 ->
                 "press" to "elbows bend, hands go above the head, legs stay straight"
-            elbowRng > 50 && kneeRng < 30 ->
+            elbowRng > 50 && kneeRng < 40 ->
                 "curl" to "elbows bend a lot, legs and hips stay still"
-            elbowRng < 35 && elbowMed > 150 && kneeRng < 30 && hipAngRng < 30 && wristTravel > 0.5 ->
+            elbowRng < 35 && elbowMed > 150 && kneeRng < 40 && hipAngRng < 30 && wristTravel > 0.5 ->
                 "lateral_raise" to "arms stay nearly straight while hands travel up and down"
             else ->
                 "unknown" to "no clear pattern"

@@ -54,10 +54,12 @@ import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
 
 private const val FULL_COUNTDOWN_MS = 2000L
@@ -201,9 +203,14 @@ fun LiveBodyScanScreen(
 
     var useFrontCamera by remember { mutableStateOf(true) }
     var voiceEnabled by remember { mutableStateOf(true) }
-    var activeBackend by remember { mutableStateOf<PoseBackend?>(null) }
+    var backendReady by remember { mutableStateOf(false) }
     var modelStatus by remember { mutableStateOf("Preparing pose engine...") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val analysisDispatcher = remember(analysisExecutor) { analysisExecutor.asCoroutineDispatcher() }
+    val backendRef = remember { AtomicReference<PoseBackend?>(null) }
+    val cameraProviderRef = remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     var phase by remember { mutableStateOf(ScanPhase.IDLE) }
     var phaseStartMs by remember { mutableLongStateOf(0L) }
@@ -239,32 +246,33 @@ fun LiveBodyScanScreen(
     }
 
     LaunchedEffect(backendKind, accelMode) {
-        activeBackend?.close()
-        activeBackend = null
+        backendReady = false
         errorMsg = null
+        withContext(analysisDispatcher) {
+            runCatching { backendRef.getAndSet(null)?.close() }
+        }
         try {
             modelStatus = "Preparing pose engine..."
             val file = ModelDownloader.ensureModel(context, backendKind) { msg -> modelStatus = msg }
-            val be = withContext(Dispatchers.Default) {
-                when (backendKind) {
+            withContext(analysisDispatcher) {
+                val be = when (backendKind) {
                     BackendKind.MEDIAPIPE_FULL, BackendKind.MEDIAPIPE_HEAVY ->
                         MediaPipePoseBackend(context, file, accelMode)
                     BackendKind.RTMPOSE_S ->
                         RtmPoseOnnxBackend(file, accelMode)
                 }
+                backendRef.set(be)
             }
-            activeBackend = be
+            backendReady = true
             modelStatus = "Ready to scan"
         } catch (e: Exception) {
             errorMsg = "Model load failed: ${e.message}"
             modelStatus = "Error"
         }
     }
-    DisposableEffect(Unit) {
-        onDispose { activeBackend?.close() }
-    }
 
     fun finishFullScan() {
+        if (phase == ScanPhase.PROCESSING) return
         phase = ScanPhase.PROCESSING
         speak("Processing scan")
         scope.launch {
@@ -282,6 +290,7 @@ fun LiveBodyScanScreen(
     }
 
     fun finishSplitScan() {
+        if (phase == ScanPhase.PROCESSING) return
         phase = ScanPhase.PROCESSING
         speak("Processing split scan")
         scope.launch {
@@ -319,14 +328,18 @@ fun LiveBodyScanScreen(
         speak("Capturing lower body")
     }
 
-    val curBackend by rememberUpdatedState(activeBackend)
-    val curPhase by rememberUpdatedState(phase)
-    val curPhaseStart by rememberUpdatedState(phaseStartMs)
     val curFront by rememberUpdatedState(useFrontCamera)
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
+        onDispose {
+            runCatching { cameraProviderRef.value?.unbindAll() }
+            runCatching {
+                analysisExecutor.execute {
+                    runCatching { backendRef.getAndSet(null)?.close() }
+                }
+            }
+            analysisDispatcher.close()
+        }
     }
 
     val previewView = remember {
@@ -340,6 +353,7 @@ fun LiveBodyScanScreen(
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             val cameraProvider = providerFuture.get()
+            cameraProviderRef.value = cameraProvider
             val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -355,7 +369,7 @@ fun LiveBodyScanScreen(
 
             analysis.setAnalyzer(analysisExecutor) { proxy ->
                 try {
-                    val be = curBackend ?: return@setAnalyzer
+                    val be = backendRef.get() ?: return@setAnalyzer
                     val bmp = imageProxyRgbaToBitmap(proxy, mirrorX = curFront)
                     val nowMs = SystemClock.elapsedRealtime()
                     val pf = be.extract(bmp, nowMs)
@@ -367,8 +381,8 @@ fun LiveBodyScanScreen(
                         latestFrame = pf
                         frameW = w
                         frameH = h
-                        val p = curPhase
-                        val elapsed = (nowMs - curPhaseStart).coerceAtLeast(0L)
+                        val p = phase
+                        val elapsed = (nowMs - phaseStartMs).coerceAtLeast(0L)
                         when (p) {
                             ScanPhase.COUNTDOWN -> {
                                 phaseProgress = (elapsed.toFloat() / FULL_COUNTDOWN_MS).coerceIn(0f, 1f)
@@ -554,7 +568,7 @@ fun LiveBodyScanScreen(
             }
 
             val instructionText = when (phase) {
-                ScanPhase.IDLE -> if (activeBackend == null) modelStatus
+                ScanPhase.IDLE -> if (!backendReady) modelStatus
                 else if (splitMode) "Frame head to hips to start upper scan"
                 else "Step back so head to feet fit in frame"
                 ScanPhase.COUNTDOWN -> "Get ready — hold centered on the line"
@@ -571,7 +585,7 @@ fun LiveBodyScanScreen(
                 tone = when {
                     errorMsg != null -> BannerTone.ERROR
                     phase == ScanPhase.SPLIT_WAIT_LOWER -> BannerTone.SUCCESS
-                    phase == ScanPhase.IDLE && activeBackend == null -> BannerTone.WARNING
+                    phase == ScanPhase.IDLE && !backendReady -> BannerTone.WARNING
                     phase == ScanPhase.IDLE -> BannerTone.NEUTRAL
                     else -> BannerTone.SUCCESS
                 },
@@ -633,10 +647,10 @@ fun LiveBodyScanScreen(
             when (phase) {
                 ScanPhase.IDLE -> {
                     GymPrimaryButton(
-                        text = if (activeBackend == null) "Loading Engine..." else "Start Body Scan",
+                        text = if (!backendReady) "Loading Engine..." else "Start Body Scan",
                         icon = GymIcons.BodyScan,
                         onClick = { startScan() },
-                        enabled = activeBackend != null,
+                        enabled = backendReady,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

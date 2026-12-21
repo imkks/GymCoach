@@ -526,4 +526,130 @@ class TrainerUnitTest {
         )
         assertFalse(CoachValidator.validate(hallucinated, json).isEmpty())
     }
+
+    @Test
+    fun adaptiveSmoothWindowScalesWithFps() {
+        assertEquals(9, CleaningAndAngles.adaptiveSmoothWindow(30.0))
+        assertEquals(7, CleaningAndAngles.adaptiveSmoothWindow(24.0))
+        assertEquals(5, CleaningAndAngles.adaptiveSmoothWindow(12.0))
+        assertEquals(5, CleaningAndAngles.adaptiveSmoothWindow(15.0))
+        assertEquals(9, CleaningAndAngles.adaptiveSmoothWindow(60.0))
+    }
+
+    private fun makeSquatTrackWithStance(
+        frames: Int = 240,
+        fps: Double = 30.0,
+        ankleSepTorsoRatio: Double = 0.0,
+        shoHalfWidthCm: Double = 0.0,
+        withCorrupted3d: Boolean = false
+    ): PoseTrack {
+        val pxPerCm = 3.0
+        val torsoPx = 50.0 * pxPerCm // 150 px
+        val x = Array(frames) { DoubleArray(17) { 360.0 } }
+        val y = Array(frames) { DoubleArray(17) }
+        val conf = Array(frames) { DoubleArray(17) { 0.95 } }
+        val valid = BooleanArray(frames) { true }
+        val wx = if (withCorrupted3d) Array(frames) { DoubleArray(17) { 0.0 } } else null
+        val wy = if (withCorrupted3d) Array(frames) { DoubleArray(17) { 0.0 } } else null
+        val wz = if (withCorrupted3d) Array(frames) { DoubleArray(17) { 0.0 } } else null
+        val ankSepPx = ankleSepTorsoRatio * torsoPx
+        val hw = shoHalfWidthCm * pxPerCm
+
+        for (t in 0 until frames) {
+            val sec = t / fps
+            val phase = 0.5 - 0.5 * cos(2.0 * PI * sec / 2.5) // 0 standing, 1 bottom
+            val drop = 140.0 * phase
+            x[t][KP.NOSE] = 360.0; y[t][KP.NOSE] = 170.0 + drop
+            x[t][KP.L_SHO] = 360.0 - hw; y[t][KP.L_SHO] = 250.0 + drop
+            x[t][KP.R_SHO] = 360.0 + hw; y[t][KP.R_SHO] = 250.0 + drop
+            x[t][KP.L_ELB] = 360.0 - hw; y[t][KP.L_ELB] = 340.0 + drop
+            x[t][KP.R_ELB] = 360.0 + hw; y[t][KP.R_ELB] = 340.0 + drop
+            x[t][KP.L_WRI] = 360.0 - hw; y[t][KP.L_WRI] = 410.0 + drop
+            x[t][KP.R_WRI] = 360.0 + hw; y[t][KP.R_WRI] = 410.0 + drop
+            x[t][KP.L_HIP] = 360.0 - 40.0 * phase; y[t][KP.L_HIP] = 400.0 + drop
+            x[t][KP.R_HIP] = 360.0 - 40.0 * phase; y[t][KP.R_HIP] = 400.0 + drop
+            x[t][KP.L_KNEE] = 360.0 + 55.0 * phase; y[t][KP.L_KNEE] = 530.0
+            x[t][KP.R_KNEE] = 360.0 + 55.0 * phase; y[t][KP.R_KNEE] = 530.0
+            x[t][KP.L_ANK] = 360.0 - ankSepPx * 0.5; y[t][KP.L_ANK] = 660.0
+            x[t][KP.R_ANK] = 360.0 + ankSepPx * 0.5; y[t][KP.R_ANK] = 660.0
+
+            if (withCorrupted3d) {
+                // Intentionally biased 3D z-coordinates forming a sharp ~90 deg knee angle at all times
+                wx!![t][KP.L_HIP] = 0.0; wy!![t][KP.L_HIP] = 0.4; wz!![t][KP.L_HIP] = 0.0
+                wx[t][KP.L_KNEE] = 0.0; wy[t][KP.L_KNEE] = 0.0; wz[t][KP.L_KNEE] = 0.0
+                wx[t][KP.L_ANK] = 0.0; wy[t][KP.L_ANK] = 0.0; wz[t][KP.L_ANK] = 0.4
+                wx[t][KP.R_HIP] = 0.0; wy[t][KP.R_HIP] = 0.4; wz[t][KP.R_HIP] = 0.0
+                wx[t][KP.R_KNEE] = 0.0; wy[t][KP.R_KNEE] = 0.0; wz[t][KP.R_KNEE] = 0.0
+                wx[t][KP.R_ANK] = 0.0; wy[t][KP.R_ANK] = 0.0; wz[t][KP.R_ANK] = 0.4
+                // Valid shoulders/hips/elbows/wrists so 3D angle calculations remain finite
+                wx[t][KP.L_SHO] = 0.0; wy[t][KP.L_SHO] = 0.8; wz[t][KP.L_SHO] = 0.0
+                wx[t][KP.R_SHO] = 0.0; wy[t][KP.R_SHO] = 0.8; wz[t][KP.R_SHO] = 0.0
+                wx[t][KP.L_ELB] = 0.0; wy[t][KP.L_ELB] = 0.6; wz[t][KP.L_ELB] = 0.1
+                wx[t][KP.R_ELB] = 0.0; wy[t][KP.R_ELB] = 0.6; wz[t][KP.R_ELB] = 0.1
+                wx[t][KP.L_WRI] = 0.0; wy[t][KP.L_WRI] = 0.4; wz[t][KP.L_WRI] = 0.2
+                wx[t][KP.R_WRI] = 0.0; wy[t][KP.R_WRI] = 0.4; wz[t][KP.R_WRI] = 0.2
+            }
+        }
+        return PoseTrack(VideoMeta("synth_squat_stance", fps, 720, 1280, frames), x, y, conf, valid, wx, wy, wz)
+    }
+
+    @Test
+    fun identifyExerciseSeparatesSquatFromLunge() {
+        val modStanceSquat = makeSquatTrackWithStance(ankleSepTorsoRatio = 0.6)
+        val (id1, _) = CalibrateAndIdentify.identifyExercise(modStanceSquat)
+        assertEquals("squat", id1)
+
+        val splitStanceLunge = makeSquatTrackWithStance(ankleSepTorsoRatio = 1.0)
+        val (id2, _) = CalibrateAndIdentify.identifyExercise(splitStanceLunge)
+        assertEquals("lunge", id2)
+    }
+
+    @Test
+    fun workoutAnalyzerPrefers2dOnSquareViewAndUses3dWhenYawed() {
+        val squareWith3d = makeSquatTrackWithStance(shoHalfWidthCm = 0.0, withCorrupted3d = true)
+        val squareRes = WorkoutAnalyzer.analyze(squareWith3d, heightCm = 175.0, exerciseOverride = "squat")
+        assertEquals("2D", squareRes.angleMode)
+
+        val yawedWith3d = makeSquatTrackWithStance(shoHalfWidthCm = 15.0, withCorrupted3d = true)
+        val yawedRes = WorkoutAnalyzer.analyze(yawedWith3d, heightCm = 175.0, exerciseOverride = "squat")
+        assertEquals("3D (yaw-compensated)", yawedRes.angleMode)
+    }
+
+    @Test
+    fun liveRepTrackerIgnoresSingleLowConfSpike() {
+        val tracker = LiveRepTracker()
+        val preset = Exercises.PRESETS["squat"]!!
+        val fps = 30.0
+        val frames = 240
+        var lastCount = 0
+        for (t in 0 until frames) {
+            val sec = t / fps
+            val phase = 0.5 - 0.5 * cos(2.0 * PI * sec / 2.5)
+            val x = DoubleArray(17) { 360.0 }
+            val y = DoubleArray(17)
+            val conf = DoubleArray(17) { 0.95 }
+            val drop = 140.0 * phase
+            y[KP.NOSE] = 160.0 + drop
+            y[KP.L_SHO] = 240.0 + drop; y[KP.R_SHO] = y[KP.L_SHO]
+            y[KP.L_ELB] = 330.0 + drop; y[KP.R_ELB] = y[KP.L_ELB]
+            y[KP.L_WRI] = 400.0 + drop; y[KP.R_WRI] = y[KP.L_WRI]
+            y[KP.L_HIP] = 400.0 + drop; y[KP.R_HIP] = y[KP.L_HIP]
+            x[KP.L_HIP] = 360.0 - 40.0 * phase; x[KP.R_HIP] = x[KP.L_HIP]
+            x[KP.L_KNEE] = 360.0 + 50.0 * phase; x[KP.R_KNEE] = x[KP.L_KNEE]
+            y[KP.L_KNEE] = 530.0; y[KP.R_KNEE] = 530.0
+            y[KP.L_ANK] = 660.0; y[KP.R_ANK] = 660.0
+            // Inject a huge low-confidence glitch spike on frame 100
+            if (t == 100) {
+                y[KP.L_HIP] = -5000.0
+                y[KP.R_HIP] = -5000.0
+                conf[KP.L_HIP] = 0.05
+                conf[KP.R_HIP] = 0.05
+            }
+            val pf = PoseFrame(x, y, conf, valid = true)
+            lastCount = tracker.addFrame(pf, (t * 1000.0 / fps).toLong(), 15_000_000L, 720, 1280, preset, 175.0, null)
+        }
+        assertTrue("Expected live rep count >= 2 despite glitch spike, got $lastCount", lastCount >= 2)
+        val cleanOut = tracker.finish(175.0, "squat", "MediaPipe Full", "CPU", null, null)
+        assertTrue("Expected scored reps >= 2, got ${cleanOut.result.reps.size}", cleanOut.result.reps.size >= 2)
+    }
 }

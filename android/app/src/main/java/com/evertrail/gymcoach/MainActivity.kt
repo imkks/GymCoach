@@ -109,6 +109,7 @@ fun GymCoachApp() {
     var overridesText by remember { mutableStateOf("") }
 
     // Video analysis state
+    var lastVideoUri by remember { mutableStateOf<Uri?>(null) }
     var analyzing by remember { mutableStateOf(false) }
     var analyzeStatus by remember { mutableStateOf("") }
     var analyzeProgress by remember { mutableFloatStateOf(0f) }
@@ -133,6 +134,15 @@ fun GymCoachApp() {
     fun recordOutput(out: WorkoutRunOutput, sourceLabel: String) {
         val id = nextRecordId++
         recentSets.add(0, AnalyzedSetRecord(id = id, output = out, sourceLabel = sourceLabel))
+        while (recentSets.size > 10) {
+            recentSets.removeAt(recentSets.lastIndex)
+        }
+        for (i in 5 until recentSets.size) {
+            val old = recentSets[i]
+            if (old.id != activeAnalysisId && old.output.snapshots.isNotEmpty()) {
+                recentSets[i] = old.copy(output = old.output.copy(snapshots = emptyList()))
+            }
+        }
         benchmarkHistory.add(
             0,
             HistoryRow(
@@ -146,38 +156,43 @@ fun GymCoachApp() {
         activeAnalysisId = id
     }
 
+    fun runVideoAnalysis(uri: Uri) {
+        lastVideoUri = uri
+        val h = heightText.toDoubleOrNull() ?: 178.0
+        analyzing = true
+        analyzeError = null
+        analyzeProgress = 0.02f
+        analyzeStatus = "Preparing video analysis..."
+        scope.launch {
+            try {
+                val res = VideoBenchmarkRunner.run(
+                    context = context,
+                    videoUri = uri,
+                    heightCm = h,
+                    exercise = exercise,
+                    backendKind = backend,
+                    accelMode = accel,
+                    overridesJson = overridesText.takeIf { it.isNotBlank() },
+                    profile = bodyProfile,
+                    onProgress = { msg, p ->
+                        analyzeStatus = msg
+                        analyzeProgress = p
+                    }
+                )
+                recordOutput(res, sourceLabel = "Video")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                analyzeError = "${t.javaClass.simpleName}: ${t.message ?: "Unexpected error"}"
+            } finally {
+                analyzing = false
+            }
+        }
+    }
+
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            val h = heightText.toDoubleOrNull() ?: 178.0
-            analyzing = true
-            analyzeError = null
-            analyzeProgress = 0.02f
-            analyzeStatus = "Preparing video analysis..."
-            scope.launch {
-                try {
-                    val res = VideoBenchmarkRunner.run(
-                        context = context,
-                        videoUri = uri,
-                        heightCm = h,
-                        exercise = exercise,
-                        backendKind = backend,
-                        accelMode = accel,
-                        overridesJson = overridesText.takeIf { it.isNotBlank() },
-                        profile = bodyProfile,
-                        onProgress = { msg, p ->
-                            analyzeStatus = msg
-                            analyzeProgress = p
-                        }
-                    )
-                    recordOutput(res, sourceLabel = "Video")
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    analyzeError = "${t.javaClass.simpleName}: ${t.message ?: "Unexpected error"}"
-                } finally {
-                    analyzing = false
-                }
-            }
+            runVideoAnalysis(uri)
         }
     }
 
@@ -464,6 +479,8 @@ fun GymCoachApp() {
                                     analyzeError = "Could not open video picker: ${t.message}"
                                 }
                             },
+                            hasLastVideo = lastVideoUri != null,
+                            onRerunLastVideo = { lastVideoUri?.let { runVideoAnalysis(it) } },
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id }
                         )

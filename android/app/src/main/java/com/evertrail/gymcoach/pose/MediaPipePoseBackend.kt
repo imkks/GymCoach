@@ -61,8 +61,9 @@ class MediaPipePoseBackend(
         private set
     private var lastTsMs: Long = -1L
 
-    // 2-slot ping-pong bitmap buffer + delayed MPImage close for GPU safety
+    // 2-slot ping-pong bitmap buffer + cached canvases + delayed MPImage close for GPU safety
     private val pingPong = arrayOfNulls<Bitmap>(2)
+    private val pingPongCanvas = arrayOfNulls<Canvas>(2)
     private var slotIdx = 0
     private var heldMpImage: MPImage? = null
 
@@ -141,9 +142,10 @@ class MediaPipePoseBackend(
             existing
         } else {
             runCatching { existing?.recycle() }
+            pingPongCanvas[slotIdx] = null
             createBitmap(w, h, Bitmap.Config.ARGB_8888).also { pingPong[slotIdx] = it }
         }
-        val canvas = Canvas(slot)
+        val canvas = pingPongCanvas[slotIdx] ?: Canvas(slot).also { pingPongCanvas[slotIdx] = it }
         canvas.drawBitmap(source, Rect(0, 0, source.width, source.height), Rect(0, 0, w, h), null)
         slotIdx = 1 - slotIdx
         return slot
@@ -155,7 +157,12 @@ class MediaPipePoseBackend(
         runCatching { heldMpImage?.close() }
         val mpImage = BitmapImageBuilder(slotBmp).build()
         heldMpImage = mpImage
-        landmarker.detectForVideo(mpImage, ts)
+        val result = landmarker.detectForVideo(mpImage, ts)
+        if (usingGpu && gpuFlagSet) {
+            prefs.edit().putBoolean(KEY_GPU_IN_FLIGHT, false).apply()
+            gpuFlagSet = false
+        }
+        result
     } catch (t: Throwable) {
         if (usingGpu) {
             runCatching { landmarker.close() }
@@ -234,6 +241,7 @@ class MediaPipePoseBackend(
         runCatching { heldMpImage?.close() }
         heldMpImage = null
         for (i in pingPong.indices) {
+            pingPongCanvas[i] = null
             runCatching { pingPong[i]?.recycle() }
             pingPong[i] = null
         }

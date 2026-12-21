@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sqrt
 
@@ -76,8 +77,16 @@ object CleaningAndAngles {
         return num
     }
 
+    /** Choose an odd SavGol window (~0.25s) clamped to [5, 9] based on clip FPS. */
+    fun adaptiveSmoothWindow(fps: Double): Int {
+        val target = (0.25 * fps).roundToInt()
+        val odd = if (target % 2 == 1) target else target + 1
+        return odd.coerceIn(5, 9)
+    }
+
     /** Clean track: drop low-conf keypoints, linear-interpolate gaps, SavGol smooth (2D + optional 3D). */
-    fun clean(tr: PoseTrack, minConf: Double = 0.3, smoothWindow: Int = 9): PoseTrack {
+    fun clean(tr: PoseTrack, minConf: Double = 0.3, smoothWindow: Int = -1): PoseTrack {
+        val win = if (smoothWindow <= 0) adaptiveSmoothWindow(tr.meta.fps) else smoothWindow
         val tCount = tr.size
         val cx = Array(tCount) { t -> tr.x[t].copyOf() }
         val cy = Array(tCount) { t -> tr.y[t].copyOf() }
@@ -100,16 +109,16 @@ object CleaningAndAngles {
             }
         }
         for (j in 0 until 17) {
-            val ix = interpAndSmooth(DoubleArray(tCount) { cx[it][j] }, smoothWindow)
-            val iy = interpAndSmooth(DoubleArray(tCount) { cy[it][j] }, smoothWindow)
+            val ix = interpAndSmooth(DoubleArray(tCount) { cx[it][j] }, win)
+            val iy = interpAndSmooth(DoubleArray(tCount) { cy[it][j] }, win)
             for (t in 0 until tCount) {
                 cx[t][j] = ix[t]
                 cy[t][j] = iy[t]
             }
             if (has3d) {
-                val iwx = interpAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, smoothWindow)
-                val iwy = interpAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, smoothWindow)
-                val iwz = interpAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, smoothWindow)
+                val iwx = interpAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, win)
+                val iwy = interpAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, win)
+                val iwz = interpAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, win)
                 for (t in 0 until tCount) {
                     cwx!![t][j] = iwx[t]
                     cwy!![t][j] = iwy[t]
@@ -200,9 +209,10 @@ object CleaningAndAngles {
         maxStretchError: Double = 0.35,
         minCollapseFrac: Double = 0.30,
         minConf: Double = 0.3,
-        smoothWindow: Int = 9
+        smoothWindow: Int = -1
     ): Pair<PoseTrack, Int> {
         if (!cmPerPx.isFinite() || cmPerPx <= 0.0 || tr.size == 0) return tr to 0
+        val win = if (smoothWindow <= 0) adaptiveSmoothWindow(tr.meta.fps) else smoothWindow
         val tCount = tr.size
         val cx = Array(tCount) { t -> tr.x[t].copyOf() }
         val cy = Array(tCount) { t -> tr.y[t].copyOf() }
@@ -248,16 +258,16 @@ object CleaningAndAngles {
         if (outliers > 0) {
             val maxGap = maxOf(3, (0.35 * tr.meta.fps).toInt())
             for (j in 0 until 17) {
-                val ix = interpShortGapsAndSmooth(DoubleArray(tCount) { cx[it][j] }, maxGap, smoothWindow)
-                val iy = interpShortGapsAndSmooth(DoubleArray(tCount) { cy[it][j] }, maxGap, smoothWindow)
+                val ix = interpShortGapsAndSmooth(DoubleArray(tCount) { cx[it][j] }, maxGap, win)
+                val iy = interpShortGapsAndSmooth(DoubleArray(tCount) { cy[it][j] }, maxGap, win)
                 for (t in 0 until tCount) {
                     cx[t][j] = ix[t]
                     cy[t][j] = iy[t]
                 }
                 if (has3d) {
-                    val iwx = interpShortGapsAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, maxGap, smoothWindow)
-                    val iwy = interpShortGapsAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, maxGap, smoothWindow)
-                    val iwz = interpShortGapsAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, maxGap, smoothWindow)
+                    val iwx = interpShortGapsAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, maxGap, win)
+                    val iwy = interpShortGapsAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, maxGap, win)
+                    val iwz = interpShortGapsAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, maxGap, win)
                     for (t in 0 until tCount) {
                         cwx!![t][j] = iwx[t]
                         cwy!![t][j] = iwy[t]
@@ -305,9 +315,9 @@ object CleaningAndAngles {
         }
     }
 
-    /** Compute angle at b between b->a and b->c, preferring 3D world landmarks when available. */
-    fun jointAngleIdx(tr: PoseTrack, a: Int, b: Int, c: Int): DoubleArray {
-        return if (tr.has3d) {
+    /** Compute angle at b between b->a and b->c, using 3D world landmarks only when requested. */
+    fun jointAngleIdx(tr: PoseTrack, a: Int, b: Int, c: Int, use3d: Boolean = false): DoubleArray {
+        return if (use3d && tr.has3d) {
             val wx = tr.wx!!; val wy = tr.wy!!; val wz = tr.wz!!
             angle3d(
                 DoubleArray(tr.size) { wx[it][a] }, DoubleArray(tr.size) { wy[it][a] }, DoubleArray(tr.size) { wz[it][a] },
@@ -323,8 +333,8 @@ object CleaningAndAngles {
         }
     }
 
-    fun jointAngle(tr: PoseTrack, side: String, a: String, b: String, c: String): DoubleArray =
-        jointAngleIdx(tr, KP.sideJoint(side, a), KP.sideJoint(side, b), KP.sideJoint(side, c))
+    fun jointAngle(tr: PoseTrack, side: String, a: String, b: String, c: String, use3d: Boolean = false): DoubleArray =
+        jointAngleIdx(tr, KP.sideJoint(side, a), KP.sideJoint(side, b), KP.sideJoint(side, c), use3d)
 
     /** Deviation from horizontal of the line between two points, 0..90 degrees. */
     fun tiltDeg(tr: PoseTrack, leftIdx: Int, rightIdx: Int): DoubleArray {

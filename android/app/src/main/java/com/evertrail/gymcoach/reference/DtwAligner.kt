@@ -217,7 +217,8 @@ object DtwAligner {
             warnings.add("Camera looks $view, but reference was filmed from ${template.cameraView} view.")
         }
 
-        val features = TemplateExtractor.extractFeatures(tr, side)
+        val use3dAngles = tr.has3d && yawErr.isFinite() && yawErr > 20.0
+        val features = TemplateExtractor.extractFeatures(tr, side, use3d = use3dAngles)
         val nFeat = template.featureNames.size
         val activeWeights = template.featureWeights.copyOf()
         val notMeasured = ArrayList<NotMeasuredItem>()
@@ -339,7 +340,7 @@ object DtwAligner {
         return DtwAnalysisResult(
             template = template,
             view = view,
-            angleMode = if (tr.has3d) "3D" else "2D",
+            angleMode = if (use3dAngles) "3D (yaw-compensated)" else "2D",
             cameraYawErrorDeg = if (yawErr.isFinite()) yawErr else null,
             profileUsed = profile != null,
             reps = scoredReps,

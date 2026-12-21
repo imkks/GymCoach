@@ -79,7 +79,11 @@ object WorkoutAnalyzer {
             JOINT_METRICS[j]?.forEach { m -> maskedMetrics.putIfAbsent(m, reason) }
         }
 
-        val s = buildSeries(tr, calib, side, preset.joint)
+        val (view, _) = CleaningAndAngles.viewCheck(tr)
+        val yawErr = CalibrateAndIdentify.estimateCameraYawDeg(tr, preset.view, profile)
+        val use3dAngles = tr.has3d && yawErr.isFinite() && yawErr > 20.0
+
+        val s = buildSeries(tr, calib, side, preset.joint, use3d = use3dAngles)
         val reps = Motion.findReps(s.h, fps, preset.start, preset.minRangeCm, preset.minGapS)
         val scored = reps.map { rep ->
             val m = repMetrics(s, rep, fps).toMutableMap()
@@ -100,8 +104,6 @@ object WorkoutAnalyzer {
             }
         }
 
-        val (view, _) = CleaningAndAngles.viewCheck(tr)
-        val yawErr = CalibrateAndIdentify.estimateCameraYawDeg(tr, preset.view, profile)
         val warnings = qualityWarnings(tr, minConf, side, view, preset, scored.size, calib, visFracs, yawErr)
         val relevantNotes = allAdjNotes.filter { note ->
             note.lowercase(Locale.US).startsWith(name.lowercase(Locale.US))
@@ -118,7 +120,7 @@ object WorkoutAnalyzer {
             fps = fps,
             track = tr,
             notMeasured = notMeasured,
-            angleMode = if (tr.has3d) "3D" else "2D",
+            angleMode = if (use3dAngles) "3D (yaw-compensated)" else "2D",
             cameraYawErrorDeg = if (yawErr.isFinite()) yawErr else null,
             profileUsed = profile != null,
             sanitizedOutliers = outliersFixed,
@@ -151,7 +153,7 @@ object WorkoutAnalyzer {
         return out
     }
 
-    private fun buildSeries(tr: PoseTrack, calib: Calibration, side: String, jointName: String, baseS: Double = 0.5): Series {
+    private fun buildSeries(tr: PoseTrack, calib: Calibration, side: String, jointName: String, baseS: Double = 0.5, use3d: Boolean = false): Series {
         val c = calib.cmPerPx
         val fps = tr.meta.fps
         val shoY = CleaningAndAngles.jointY(tr, side, "sho")
@@ -170,8 +172,8 @@ object WorkoutAnalyzer {
         val hipXCm = DoubleArray(tr.size) { hipX[it] * c }
         val hipX0 = CleaningAndAngles.nanMedian(hipXCm.copyOfRange(0, n))
 
-        val kneeL = CleaningAndAngles.jointAngleIdx(tr, KP.L_HIP, KP.L_KNEE, KP.L_ANK)
-        val kneeR = CleaningAndAngles.jointAngleIdx(tr, KP.R_HIP, KP.R_KNEE, KP.R_ANK)
+        val kneeL = CleaningAndAngles.jointAngleIdx(tr, KP.L_HIP, KP.L_KNEE, KP.L_ANK, use3d)
+        val kneeR = CleaningAndAngles.jointAngleIdx(tr, KP.R_HIP, KP.R_KNEE, KP.R_ANK, use3d)
         val kneeAny = DoubleArray(tr.size) { t ->
             val a = kneeL[t]; val b = kneeR[t]
             when {
@@ -196,11 +198,11 @@ object WorkoutAnalyzer {
         return Series(
             h = h,
             speed = Motion.speedMs(h, fps),
-            elbow = CleaningAndAngles.jointAngle(tr, side, "sho", "elb", "wri"),
-            knee = CleaningAndAngles.jointAngle(tr, side, "hip", "knee", "ank"),
+            elbow = CleaningAndAngles.jointAngle(tr, side, "sho", "elb", "wri", use3d),
+            knee = CleaningAndAngles.jointAngle(tr, side, "hip", "knee", "ank", use3d),
             kneeAny = kneeAny,
-            hipAngle = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "knee"),
-            bodyLine = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "ank"),
+            hipAngle = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "knee", use3d),
+            bodyLine = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "ank", use3d),
             lean = lean,
             leanChange = DoubleArray(tr.size) { lean[it] - lean0 },
             shoHipDy = shoHipDy,

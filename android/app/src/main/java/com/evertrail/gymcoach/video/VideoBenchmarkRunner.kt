@@ -31,6 +31,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -80,7 +81,7 @@ private data class ExtractResult(
 
 object VideoBenchmarkRunner {
 
-    private const val MAX_SAMPLED_FRAMES = 360
+    private const val MAX_SAMPLED_FRAMES = 900
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private fun postProgress(onProgress: (String, Float) -> Unit, msg: String, frac: Float) {
@@ -252,51 +253,161 @@ object VideoBenchmarkRunner {
                         min(sourceFps, 30.0)
                     }
                     val maxTimeUs = if (durationMs > 20L) (durationMs - 10L) * 1000L else Long.MAX_VALUE
-                    val snapStride = max(1, totalToProcess / 8)
-
+                    var actualFps = effectiveFps
                     var processed = 0
-                    for (i in 0 until totalToProcess) {
-                        val tUs = ((i * 1_000_000.0) / effectiveFps).toLong().coerceAtMost(maxTimeUs)
-                        val td0 = System.nanoTime()
-                        val rawBmp = decodeSingleScaledFrame(retriever, tUs, fixedW, fixedH)
-                        decodeNs += (System.nanoTime() - td0)
-                        if (rawBmp == null) continue
 
-                        drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
+                    var usedBatched = false
+                    if (totalFramesMeta != null && totalFramesMeta > 0) {
+                        val baseStep = if (sourceFps > 45.0) (sourceFps / 30.0).roundToInt().coerceAtLeast(1) else 1
+                        val step = max(baseStep, ceil(totalFramesMeta.toDouble() / MAX_SAMPLED_FRAMES).toInt())
+                        if (step <= 4) {
+                            val expectedCount = max(1, (totalFramesMeta + step - 1) / step)
+                            val snapStride = max(1, expectedCount / 8)
+                            val batchSize = 12
+                            val bitmapParams = MediaMetadataRetriever.BitmapParams().apply {
+                                preferredConfig = Bitmap.Config.ARGB_8888
+                            }
+                            var frameIdx = 0
+                            var firstSrcIdx = -1
+                            var lastSrcIdx = -1
+                            var batchedFailed = false
 
-                        val tp0 = System.nanoTime()
-                        val pf = backend.extract(reusableBmp, (processed * 1000.0 / effectiveFps).toLong())
-                        poseNs += (System.nanoTime() - tp0)
+                            while (frameIdx < totalFramesMeta) {
+                                val count = min(batchSize, totalFramesMeta - frameIdx)
+                                val td0 = System.nanoTime()
+                                val frames: List<Bitmap> = try {
+                                    retriever.getFramesAtIndex(frameIdx, count, bitmapParams)
+                                } catch (_: Throwable) {
+                                    if (frameIdx == 0) batchedFailed = true
+                                    emptyList()
+                                }
+                                decodeNs += (System.nanoTime() - td0)
+                                if (frames.isEmpty()) {
+                                    if (frameIdx == 0) batchedFailed = true
+                                    break
+                                }
+                                usedBatched = true
+                                for (k in frames.indices) {
+                                    val srcIdx = frameIdx + k
+                                    val rawBmp = frames[k]
+                                    if (srcIdx % step != 0) {
+                                        rawBmp.recycle()
+                                        continue
+                                    }
+                                    drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
 
-                        xs.add(pf.x)
-                        ys.add(pf.y)
-                        cs.add(pf.conf)
-                        valids.add(pf.valid)
-                        if (pf.wx != null && pf.wy != null && pf.wz != null) {
-                            any3d = true
-                            wxs.add(pf.wx)
-                            wys.add(pf.wy)
-                            wzs.add(pf.wz)
-                        } else {
-                            wxs.add(DoubleArray(17) { Double.NaN })
-                            wys.add(DoubleArray(17) { Double.NaN })
-                            wzs.add(DoubleArray(17) { Double.NaN })
-                        }
+                                    val tp0 = System.nanoTime()
+                                    val pf = backend.extract(reusableBmp, (srcIdx * 1000.0 / sourceFps).toLong())
+                                    poseNs += (System.nanoTime() - tp0)
 
-                        if (keepSnapshots && processed % snapStride == 0 && cachedBitmaps.size < 8) {
-                            reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { snapBmp ->
-                                cachedBitmaps[processed] = snapBmp
+                                    xs.add(pf.x)
+                                    ys.add(pf.y)
+                                    cs.add(pf.conf)
+                                    valids.add(pf.valid)
+                                    if (pf.wx != null && pf.wy != null && pf.wz != null) {
+                                        any3d = true
+                                        wxs.add(pf.wx)
+                                        wys.add(pf.wy)
+                                        wzs.add(pf.wz)
+                                    } else {
+                                        wxs.add(DoubleArray(17) { Double.NaN })
+                                        wys.add(DoubleArray(17) { Double.NaN })
+                                        wzs.add(DoubleArray(17) { Double.NaN })
+                                    }
+
+                                    if (keepSnapshots && processed % snapStride == 0 && cachedBitmaps.size < 8) {
+                                        reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { snapBmp ->
+                                            cachedBitmaps[processed] = snapBmp
+                                        }
+                                    }
+                                    if (firstSrcIdx < 0) firstSrcIdx = srcIdx
+                                    lastSrcIdx = srcIdx
+                                    processed++
+
+                                    if (processed % 4 == 0 || srcIdx >= totalFramesMeta - 1) {
+                                        val frac = 0.1f + 0.85f * (processed.toFloat() / max(1, expectedCount))
+                                        postProgress(
+                                            onProgress,
+                                            "Frame $processed / ~$expectedCount (${backend.activeAccel})",
+                                            frac.coerceIn(0.1f, 0.95f)
+                                        )
+                                    }
+                                }
+                                frameIdx += frames.size
+                            }
+
+                            if (batchedFailed || xs.isEmpty()) {
+                                usedBatched = false
+                                xs.clear(); ys.clear(); cs.clear(); valids.clear()
+                                wxs.clear(); wys.clear(); wzs.clear()
+                                any3d = false
+                                processed = 0
+                                cachedBitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
+                                cachedBitmaps.clear()
+                            } else {
+                                actualFps = if (processed > 1 && lastSrcIdx > firstSrcIdx) {
+                                    ((processed - 1) * sourceFps / (lastSrcIdx - firstSrcIdx)).coerceIn(1.0, sourceFps)
+                                } else {
+                                    (sourceFps / step).coerceIn(1.0, sourceFps)
+                                }
                             }
                         }
-                        processed++
+                    }
 
-                        if (processed % 4 == 0 || i == totalToProcess - 1) {
-                            val frac = 0.1f + 0.85f * (processed.toFloat() / max(1, totalToProcess))
-                            postProgress(
-                                onProgress,
-                                "Frame $processed / ~$totalToProcess (${backend.activeAccel})",
-                                frac.coerceIn(0.1f, 0.95f)
-                            )
+                    if (!usedBatched) {
+                        val snapStride = max(1, totalToProcess / 8)
+                        var firstDecodedUs = -1L
+                        var lastDecodedUs = -1L
+                        for (i in 0 until totalToProcess) {
+                            val tUs = ((i * 1_000_000.0) / effectiveFps).toLong().coerceAtMost(maxTimeUs)
+                            val td0 = System.nanoTime()
+                            val rawBmp = decodeSingleScaledFrame(retriever, tUs, fixedW, fixedH)
+                            decodeNs += (System.nanoTime() - td0)
+                            if (rawBmp == null) continue
+
+                            drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
+
+                            val tp0 = System.nanoTime()
+                            val pf = backend.extract(reusableBmp, tUs / 1000L)
+                            poseNs += (System.nanoTime() - tp0)
+
+                            xs.add(pf.x)
+                            ys.add(pf.y)
+                            cs.add(pf.conf)
+                            valids.add(pf.valid)
+                            if (pf.wx != null && pf.wy != null && pf.wz != null) {
+                                any3d = true
+                                wxs.add(pf.wx)
+                                wys.add(pf.wy)
+                                wzs.add(pf.wz)
+                            } else {
+                                wxs.add(DoubleArray(17) { Double.NaN })
+                                wys.add(DoubleArray(17) { Double.NaN })
+                                wzs.add(DoubleArray(17) { Double.NaN })
+                            }
+
+                            if (keepSnapshots && processed % snapStride == 0 && cachedBitmaps.size < 8) {
+                                reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { snapBmp ->
+                                    cachedBitmaps[processed] = snapBmp
+                                }
+                            }
+                            if (firstDecodedUs < 0L) firstDecodedUs = tUs
+                            lastDecodedUs = tUs
+                            processed++
+
+                            if (processed % 4 == 0 || i == totalToProcess - 1) {
+                                val frac = 0.1f + 0.85f * (processed.toFloat() / max(1, totalToProcess))
+                                postProgress(
+                                    onProgress,
+                                    "Frame $processed / ~$totalToProcess (${backend.activeAccel})",
+                                    frac.coerceIn(0.1f, 0.95f)
+                                )
+                            }
+                        }
+                        actualFps = if (processed > 1 && lastDecodedUs > firstDecodedUs) {
+                            ((processed - 1) * 1_000_000.0 / (lastDecodedUs - firstDecodedUs)).coerceIn(1.0, 30.0)
+                        } else {
+                            effectiveFps
                         }
                     }
 
@@ -306,7 +417,7 @@ object VideoBenchmarkRunner {
                         throw IllegalStateException("Could not decode any video frames. Try a standard MP4 clip.")
                     }
 
-                    val meta = VideoMeta(videoUri.toString(), effectiveFps, fixedW, fixedH, xs.size)
+                    val meta = VideoMeta(videoUri.toString(), actualFps, fixedW, fixedH, xs.size)
                     val rawTrack = PoseTrack(
                         meta = meta,
                         x = xs.toTypedArray(),
@@ -319,7 +430,7 @@ object VideoBenchmarkRunner {
                     )
                     val snaps = cachedBitmaps.entries.sortedBy { it.key }.map { (idx, bmp) ->
                         KeyframeSnapshot(
-                            label = "Frame $idx (${String.format(Locale.US, "%.1fs", idx / effectiveFps)})",
+                            label = "Frame $idx (${String.format(Locale.US, "%.1fs", idx / actualFps)})",
                             frameIndex = idx,
                             bitmap = bmp
                         )

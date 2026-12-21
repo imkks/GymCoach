@@ -91,20 +91,48 @@ class LiveRepTracker {
         val jIdx = if (preset.joint == "nose") KP.NOSE else KP.sideJoint(side, preset.joint)
 
         val torsoLens = DoubleArray(n) { t ->
-            val sx = 0.5 * (xs[t][KP.L_SHO] + xs[t][KP.R_SHO])
-            val sy = 0.5 * (ys[t][KP.L_SHO] + ys[t][KP.R_SHO])
-            val hx = 0.5 * (xs[t][KP.L_HIP] + xs[t][KP.R_HIP])
-            val hy = 0.5 * (ys[t][KP.L_HIP] + ys[t][KP.R_HIP])
-            hypot(sx - hx, sy - hy)
+            val shoOk = cs[t][KP.L_SHO] >= 0.3 || cs[t][KP.R_SHO] >= 0.3
+            val hipOk = cs[t][KP.L_HIP] >= 0.3 || cs[t][KP.R_HIP] >= 0.3
+            if (!shoOk || !hipOk) {
+                Double.NaN
+            } else {
+                val sx = 0.5 * (xs[t][KP.L_SHO] + xs[t][KP.R_SHO])
+                val sy = 0.5 * (ys[t][KP.L_SHO] + ys[t][KP.R_SHO])
+                val hx = 0.5 * (xs[t][KP.L_HIP] + xs[t][KP.R_HIP])
+                val hy = 0.5 * (ys[t][KP.L_HIP] + ys[t][KP.R_HIP])
+                hypot(sx - hx, sy - hy)
+            }
         }
         val medTorsoPx = CleaningAndAngles.nanMedian(torsoLens)
         val torsoCm = profile?.torsoCm ?: (0.288 * heightCm)
         val cmPerPx = if (medTorsoPx.isFinite() && medTorsoPx > 5.0) torsoCm / medTorsoPx else heightCm / imgH.coerceAtLeast(1)
 
-        val hCm = DoubleArray(n) { t -> (imgH - ys[t][jIdx]) * cmPerPx }
+        val hCm = DoubleArray(n) { t ->
+            if (cs[t][jIdx] < 0.3 || !ys[t][jIdx].isFinite()) Double.NaN
+            else (imgH - ys[t][jIdx]) * cmPerPx
+        }
+        val okIdx = ArrayList<Int>()
+        for (i in 0 until n) if (hCm[i].isFinite()) okIdx.add(i)
+        if (okIdx.size < 5) return liveRepCount
+
+        val filled = DoubleArray(n)
+        var ptr = 0
+        for (i in 0 until n) {
+            if (i <= okIdx.first()) {
+                filled[i] = hCm[okIdx.first()]
+            } else if (i >= okIdx.last()) {
+                filled[i] = hCm[okIdx.last()]
+            } else {
+                while (ptr + 1 < okIdx.size && okIdx[ptr + 1] < i) ptr++
+                val i0 = okIdx[ptr]
+                val i1 = okIdx[ptr + 1]
+                val frac = (i - i0).toDouble() / (i1 - i0).toDouble()
+                filled[i] = hCm[i0] + frac * (hCm[i1] - hCm[i0])
+            }
+        }
         val smoothed = CleaningAndAngles.savgolSmooth(
-            DoubleArray(n) { if (hCm[it].isFinite()) hCm[it] else CleaningAndAngles.nanMedian(hCm) },
-            window = 7
+            filled,
+            window = CleaningAndAngles.adaptiveSmoothWindow(approxFps)
         )
         return Motion.findReps(smoothed, approxFps, preset.start, preset.minRangeCm, preset.minGapS).size
     }
