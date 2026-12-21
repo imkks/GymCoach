@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.evertrail.gymcoach.capture.LiveBodyScanScreen
+import com.evertrail.gymcoach.feature.body.BodyMetricsViewModel
 import com.evertrail.gymcoach.feature.library.LibraryViewModel
 import com.evertrail.gymcoach.feature.train.TrainViewModel
 import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
@@ -46,7 +47,9 @@ import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.screens.ActiveWorkoutScreen
+import com.evertrail.gymcoach.ui.screens.BodyMetricsScreen
 import com.evertrail.gymcoach.ui.screens.BodyScanScreen
+import com.evertrail.gymcoach.ui.screens.CalculatorsScreen
 import com.evertrail.gymcoach.ui.screens.TrainScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
 import com.evertrail.gymcoach.ui.screens.ExerciseDetailScreen
@@ -71,6 +74,8 @@ private enum class AppRoute {
     CUSTOM,
     PROFILE,
     SET_ANALYSIS,
+    CALCULATORS,
+    BODY_METRICS,
     BODY_SCAN,
     LIVE_BODY_SCAN
 }
@@ -124,6 +129,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var activeAnalysisId by remember { mutableStateOf<Long?>(null) }
     var showBodyScan by remember { mutableStateOf(false) }
+    var showCalculators by remember { mutableStateOf(false) }
+    var showBodyMetrics by remember { mutableStateOf(false) }
+    val bodyMetricsViewModel: BodyMetricsViewModel = viewModel()
     var showLiveBodyScan by remember { mutableStateOf(false) }
 
     // Body profile & scan state
@@ -248,9 +256,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || showActiveWorkout || activeAnalysisId != null || selectedTab == AppTab.LIVE || libraryState.selectedExercise != null) {
+    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || activeAnalysisId != null || selectedTab == AppTab.LIVE || libraryState.selectedExercise != null) {
         when {
             showLiveBodyScan -> showLiveBodyScan = false
+            showCalculators -> showCalculators = false
+            showBodyMetrics -> showBodyMetrics = false
             showActiveWorkout -> showActiveWorkout = false
             showBodyScan -> showBodyScan = false
             activeAnalysisId != null -> activeAnalysisId = null
@@ -263,6 +273,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val currentRoute = when {
         showLiveBodyScan -> AppRoute.LIVE_BODY_SCAN
         showBodyScan -> AppRoute.BODY_SCAN
+        showCalculators -> AppRoute.CALCULATORS
+        showBodyMetrics -> AppRoute.BODY_METRICS
         showActiveWorkout -> AppRoute.ACTIVE_WORKOUT
         activeRecord != null -> AppRoute.SET_ANALYSIS
         selectedTab == AppTab.LIBRARY && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
@@ -289,6 +301,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         activeAnalysisId = null
                         libraryViewModel.selectExercise(null)
                         showBodyScan = false
+                        showCalculators = false
+                        showBodyMetrics = false
                         showLiveBodyScan = false
                         showActiveWorkout = false
                         selectedTab = tab
@@ -550,6 +564,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             overridesText = overridesText,
                             lastJsonBytes = recentSets.firstOrNull()?.output?.jsonString?.toByteArray()?.size,
                             onOpenBodyScan = { showBodyScan = true },
+                            onOpenCalculators = { showCalculators = true },
+                            onOpenBodyMetrics = { showBodyMetrics = true },
                             onBackendChange = { viewModel.setBackend(it) },
                             onAccelChange = { mode ->
                                 if (mode == AccelMode.GPU) {
@@ -563,6 +579,14 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onDeepSeekKeyChange = { deepseekKey = it },
                             onOverridesChange = { viewModel.setOverridesText(it) }
                         )
+                    }
+
+                    AppRoute.CALCULATORS -> {
+                        CalculatorsScreen()
+                    }
+
+                    AppRoute.BODY_METRICS -> {
+                        BodyMetricsScreen(viewModel = bodyMetricsViewModel)
                     }
 
                     AppRoute.HOME -> {

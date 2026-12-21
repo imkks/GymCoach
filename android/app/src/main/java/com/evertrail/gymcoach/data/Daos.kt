@@ -202,6 +202,12 @@ interface BodyMetricDao {
     @Upsert suspend fun upsert(metric: BodyMetricEntity)
 
     @Query(
+        "SELECT * FROM body_metrics WHERE deletedAt IS NULL " +
+            "ORDER BY recordedAt DESC"
+    )
+    fun observeAll(): Flow<List<BodyMetricEntity>>
+
+    @Query(
         "SELECT * FROM body_metrics WHERE type = :type AND deletedAt IS NULL " +
             "ORDER BY recordedAt DESC"
     )

@@ -54,6 +54,8 @@ fun ProfileEngineLabScreen(
     overridesText: String,
     lastJsonBytes: Int? = null,
     onOpenBodyScan: () -> Unit,
+    onOpenCalculators: () -> Unit = {},
+    onOpenBodyMetrics: () -> Unit = {},
     onBackendChange: (BackendKind) -> Unit,
     onAccelChange: (AccelMode) -> Unit,
     onTrainingStyleChange: (TrainingStyle) -> Unit = {},
@@ -105,6 +107,37 @@ fun ProfileEngineLabScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
+        }
+
+        // Tools (Batch 3): calculators + body metrics
+        GymCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Tools",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GymPrimaryButton(
+                        text = "Calculators",
+                        onClick = onOpenCalculators,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GymSecondaryButton(
+                        text = "Body metrics",
+                        onClick = onOpenBodyMetrics,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    text = "1RM, plates, warm-ups, BMI/TDEE, protein — plus weight and measurement tracking.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
         }
 
         // Active Body Profile Card
