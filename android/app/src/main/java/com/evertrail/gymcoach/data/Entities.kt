@@ -17,10 +17,14 @@ object Ids {
     fun newId(): String = UUID.randomUUID().toString()
 }
 
-@Entity(tableName = "exercises")
+@Entity(tableName = "exercises", indices = [Index("slug")])
 data class ExerciseEntity(
+    /** Catalog rows use their slug as id (stable across seed versions); custom rows use a UUID. */
     @PrimaryKey val id: String,
+    val slug: String = "",
     val name: String,
+    /** Comma-separated search aliases. */
+    val aliases: String = "",
     val primaryMuscle: String,
     /** Comma-separated secondary muscle names. */
     val secondaryMuscles: String = "",
@@ -33,6 +37,16 @@ data class ExerciseEntity(
     val formTier: String = "C",
     /** Key into trainer.Exercises.PRESETS when form-supported. */
     val formPresetKey: String? = null,
+    /** Newline-separated coaching cues. */
+    val cues: String = "",
+    /** Newline-separated common mistakes. */
+    val commonMistakes: String = "",
+    /** Comma-separated slugs of alternative exercises. */
+    val alternatives: String = "",
+    val defaultRestSec: Int = 90,
+    val incrementKg: Double = 2.5,
+    /** Seed catalog version this row came from; 0 for custom exercises. */
+    val catalogVersion: Int = 0,
     val isCustom: Boolean = false,
     val isFavorite: Boolean = false,
     val createdAt: Long,
