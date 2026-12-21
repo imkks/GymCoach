@@ -52,8 +52,9 @@ val SKELETON_BONES: List<Pair<Int, Int>> = listOf(
 
 enum class AppTab(val label: String, val icon: ImageVector) {
     HOME("Home", GymIcons.Home),
+    TRAIN("Train", GymIcons.Dumbbell),
     LIVE("Live", GymIcons.Videocam),
-    CUSTOM("Custom", GymIcons.CustomTune),
+    PROGRESS("Progress", GymIcons.Chart),
     PROFILE("Profile", GymIcons.Profile)
 }
 
@@ -70,6 +71,12 @@ object ExerciseDisplayNames {
         "pullup" -> "Pull-Up"
         "lunge" -> "Lunge"
         "lateral_raise" -> "Lateral Raise"
+        "bench" -> "Bench Press"
+        "rdl" -> "Romanian Deadlift"
+        "hip_thrust" -> "Hip Thrust"
+        "lat_pulldown" -> "Lat Pulldown"
+        "tricep_pushdown" -> "Triceps Pushdown"
+        "calf_raise" -> "Calf Raise"
         else -> key.replace('_', ' ').split(' ')
             .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
     }
@@ -561,6 +568,86 @@ fun StatusBanner(
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 @Composable
+fun ActiveWorkoutDock(
+    sessionName: String,
+    elapsedMinutes: Int,
+    restRemainingSec: Int?,
+    onResume: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onResume),
+        shape = RoundedCornerShape(14.dp),
+        color = GymColors.PrimaryContainer,
+        border = BorderStroke(1.dp, GymColors.Primary.copy(alpha = 0.65f)),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = GymIcons.Dumbbell,
+                    contentDescription = null,
+                    tint = GymColors.Primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = sessionName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = GymColors.OnPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${elapsedMinutes}m active • Tap to return",
+                        style = GymMono.XSmall,
+                        color = GymColors.OnPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            if (restRemainingSec != null && restRemainingSec > 0) {
+                val mm = restRemainingSec / 60
+                val ss = restRemainingSec % 60
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(GymColors.Primary)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%d:%02d", mm, ss),
+                        style = GymMono.Small.copy(fontWeight = FontWeight.Bold),
+                        color = GymColors.OnPrimary
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = GymIcons.ChevronRight,
+                    contentDescription = "Return to workout",
+                    tint = GymColors.Primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun GymBottomNavBar(
     selectedTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
@@ -577,7 +664,7 @@ fun GymBottomNavBar(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(68.dp)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -598,7 +685,7 @@ fun GymBottomNavBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(48.dp)
+                            .width(44.dp)
                             .height(28.dp)
                             .clip(CircleShape)
                             .background(
@@ -611,17 +698,20 @@ fun GymBottomNavBar(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
                             tint = tint,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                         ),
                         color = tint,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

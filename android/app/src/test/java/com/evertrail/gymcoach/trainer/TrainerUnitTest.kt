@@ -100,10 +100,11 @@ class TrainerUnitTest {
     }
 
     @Test
-    fun allTenPresetsAndOverrides() {
+    fun allSixteenPresetsAndOverrides() {
         val expected = setOf(
             "curl", "squat", "squat_front", "pushup", "press",
-            "deadlift", "row", "pullup", "lunge", "lateral_raise"
+            "deadlift", "row", "pullup", "lunge", "lateral_raise",
+            "bench", "rdl", "hip_thrust", "lat_pulldown", "tricep_pushdown", "calf_raise"
         )
         assertEquals(expected, Exercises.PRESETS.keys)
 

@@ -175,6 +175,78 @@ object Exercises {
             fix = "Lower slower: {v1} s down, aim for {good1} s")
     )
 
+    val BENCH = listOf(
+        CheckSpec("depth", "Bottom chest touch", "elbow_min_deg", "le", "mid", 2.0, good = 90.0, bad = 120.0,
+            fix = "Lower closer to your chest: elbows at {v0} deg, aim for {good0} or less"),
+        CheckSpec("lockout", "Full lockout", "elbow_max_deg", "ge", "start", 1.5, good = 165.0, bad = 145.0,
+            fix = "Lock out smoothly at the top: elbows at {v0} deg, aim for {good0}+"),
+        CheckSpec("descent", "Controlled descent", "lower_s", "ge", "mid", 1.0, good = 1.4, bad = 0.6,
+            fix = "Lower slower: {v1} s down, aim for {good1} s"),
+        CheckSpec("press_time", "Press time", "lift_s", "range", "end", 0.5, range = doubleArrayOf(0.25, 0.5, 2.5, 4.0),
+            fixLo = "Press under control: {v1} s, aim for {lo1} to {hi1}",
+            fixHi = "Drive up a bit faster: {v1} s, aim for {lo1} to {hi1}")
+    )
+
+    val RDL = listOf(
+        CheckSpec("hinge_depth", "Hinge depth", "hip_angle_min_deg", "le", "mid", 2.0, good = 100.0, bad = 135.0,
+            fix = "Push your hips further back: hip angle {v0} deg, aim for {good0} or less"),
+        CheckSpec("lockout", "Full hip extension", "hip_angle_max_deg", "ge", "end", 1.5, good = 168.0, bad = 148.0,
+            fix = "Stand tall to lockout: hips at {v0} deg, aim for {good0}+"),
+        CheckSpec("bar_close", "Bar close to legs", "bar_ankle_dx_cm", "le", "mid", 1.5, good = 12.0, bad = 24.0,
+            fix = "Keep the bar close to your legs: drifted {v0} cm, keep under {good0}"),
+        CheckSpec("soft_knees", "Soft knee bend", "knee_min_deg", "range", "mid", 1.0, range = doubleArrayOf(125.0, 145.0, 175.0, 180.0),
+            fixLo = "Keep knees less bent (more hinge): {v0} deg, aim for {lo0} to {hi0}",
+            fixHi = "Keep a slight soft bend in knees: {v0} deg"),
+        CheckSpec("lower_time", "Controlled lowering", "lower_s", "ge", "mid", 1.0, good = 2.0, bad = 0.8,
+            fix = "Lower slower: {v1} s down, aim for {good1} s")
+    )
+
+    val HIP_THRUST = listOf(
+        CheckSpec("extension", "Full hip lockout", "hip_angle_max_deg", "ge", "mid", 2.0, good = 172.0, bad = 148.0,
+            fix = "Drive hips higher: {v0} deg at top, aim for {good0}+"),
+        CheckSpec("squeeze", "Pause at top", "top_hold_s", "ge", "mid", 1.0, good = 0.6, bad = 0.15,
+            fix = "Pause and squeeze glutes at top: {v1} s, aim for {good1} s"),
+        CheckSpec("lower_time", "Controlled lowering", "lower_s", "ge", "end", 1.0, good = 1.4, bad = 0.6,
+            fix = "Lower slower: {v1} s down, aim for {good1} s"),
+        CheckSpec("lift_time", "Drive time", "lift_s", "range", "mid", 0.5, range = doubleArrayOf(0.25, 0.5, 2.2, 3.5),
+            fixLo = "Drive up under control: {v1} s",
+            fixHi = "Drive up faster: {v1} s")
+    )
+
+    val LAT_PULLDOWN = listOf(
+        CheckSpec("stretch", "Full stretch at top", "elbow_max_deg", "ge", "start", 1.5, good = 160.0, bad = 135.0,
+            fix = "Let arms lengthen at top: {v0} deg, aim for {good0}+"),
+        CheckSpec("pull_depth", "Full pull depth", "elbow_min_deg", "le", "mid", 2.0, good = 85.0, bad = 120.0,
+            fix = "Pull elbows lower: {v0} deg, aim for {good0} or less"),
+        CheckSpec("no_swing", "Minimal torso lean", "lean_change_max_deg", "le", "end", 1.5, good = 10.0, bad = 22.0,
+            fix = "Stop swinging back: torso moved {v0} deg, keep under {good0}"),
+        CheckSpec("return_time", "Controlled return", "lower_s", "ge", "end", 1.0, good = 1.6, bad = 0.7,
+            fix = "Control the bar up: {v1} s, aim for {good1} s")
+    )
+
+    val TRICEP_PUSHDOWN = listOf(
+        CheckSpec("lockout", "Full lockout", "elbow_max_deg", "ge", "mid", 2.0, good = 165.0, bad = 140.0,
+            fix = "Lock out arms completely: {v0} deg, aim for {good0}+"),
+        CheckSpec("elbow_pinned", "Elbow pinned", "elbow_travel_cm", "le", "end", 1.5, good = 5.0, bad = 14.0,
+            fix = "Pin elbows to your sides: drifted {v0} cm, keep under {good0}"),
+        CheckSpec("no_swing", "No torso heave", "lean_change_max_deg", "le", "end", 1.0, good = 4.0, bad = 12.0,
+            fix = "Keep torso still: moved {v0} deg, keep under {good0}"),
+        CheckSpec("return_time", "Controlled return", "lower_s", "ge", "end", 1.0, good = 1.4, bad = 0.6,
+            fix = "Control the return: {v1} s, aim for {good1} s")
+    )
+
+    val CALF_RAISE = listOf(
+        CheckSpec("squeeze", "Pause at peak", "top_hold_s", "ge", "mid", 1.5, good = 0.8, bad = 0.2,
+            fix = "Hold the peak squeeze longer: {v1} s, aim for {good1} s"),
+        CheckSpec("lower_time", "Controlled stretch", "lower_s", "ge", "end", 1.5, good = 1.8, bad = 0.7,
+            fix = "Lower slower into the stretch: {v1} s, aim for {good1} s"),
+        CheckSpec("steady", "Stay upright", "lean_change_max_deg", "le", "end", 1.0, good = 5.0, bad = 14.0,
+            fix = "Stay tall without rocking: torso moved {v0} deg"),
+        CheckSpec("lift_time", "Lift time", "lift_s", "range", "mid", 0.5, range = doubleArrayOf(0.3, 0.6, 2.2, 3.5),
+            fixLo = "Rise under control: {v1} s",
+            fixHi = "Drive up faster: {v1} s")
+    )
+
     private val UPPER_REQ = listOf("sho", "elb", "wri", "hip")
     private val UPPER_OPT = listOf("knee", "ank", "nose")
     private val LOWER_REQ = listOf("sho", "hip", "knee", "ank")
@@ -192,7 +264,14 @@ object Exercises {
         "pullup" to ExercisePreset("pullup", "PULL-UP", "sho", "bottom", 15.0, 1.5, "side", PULLUP,
             listOf("nose", "sho", "elb", "wri", "hip"), listOf("knee", "ank")),
         "lunge" to ExercisePreset("lunge", "LUNGE (STATIONARY)", "hip", "top", 10.0, 1.5, "side", LUNGE, LOWER_REQ, LOWER_OPT),
-        "lateral_raise" to ExercisePreset("lateral_raise", "LATERAL RAISE", "wri", "bottom", 25.0, 1.5, "front", LATERAL_RAISE, UPPER_REQ, UPPER_OPT)
+        "lateral_raise" to ExercisePreset("lateral_raise", "LATERAL RAISE", "wri", "bottom", 25.0, 1.5, "front", LATERAL_RAISE, UPPER_REQ, UPPER_OPT),
+        "bench" to ExercisePreset("bench", "BENCH PRESS", "wri", "top", 20.0, 1.5, "side", BENCH, UPPER_REQ, UPPER_OPT),
+        "rdl" to ExercisePreset("rdl", "ROMANIAN DEADLIFT", "wri", "top", 20.0, 1.5, "side", RDL,
+            listOf("sho", "elb", "wri", "hip", "knee", "ank"), listOf("nose")),
+        "hip_thrust" to ExercisePreset("hip_thrust", "HIP THRUST", "hip", "bottom", 10.0, 1.2, "side", HIP_THRUST, LOWER_REQ, LOWER_OPT),
+        "lat_pulldown" to ExercisePreset("lat_pulldown", "LAT PULLDOWN", "wri", "top", 20.0, 1.5, "side", LAT_PULLDOWN, UPPER_REQ, UPPER_OPT),
+        "tricep_pushdown" to ExercisePreset("tricep_pushdown", "TRICEPS PUSHDOWN", "wri", "top", 15.0, 1.2, "side", TRICEP_PUSHDOWN, UPPER_REQ, UPPER_OPT),
+        "calf_raise" to ExercisePreset("calf_raise", "CALF RAISE", "hip", "bottom", 4.0, 1.0, "side", CALF_RAISE, LOWER_REQ, LOWER_OPT)
     )
 
     /**

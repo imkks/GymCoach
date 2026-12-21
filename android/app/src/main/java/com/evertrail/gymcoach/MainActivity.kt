@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,7 +29,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.capture.LiveBodyScanScreen
 import com.evertrail.gymcoach.capture.LiveCaptureScreen
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import com.evertrail.gymcoach.llm.LlmCoachClient
+import com.evertrail.gymcoach.llm.SessionCoachEngine
+import com.evertrail.gymcoach.llm.SessionDebriefResult
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.window.Dialog
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.pose.MediaPipePoseBackend
@@ -36,9 +51,11 @@ import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodyProfileStore
 import com.evertrail.gymcoach.profile.BodyScanProcessor
 import com.evertrail.gymcoach.reference.CustomExerciseScreen
+import com.evertrail.gymcoach.tracker.*
 import com.evertrail.gymcoach.trainer.AnalysisQuality
 import com.evertrail.gymcoach.trainer.Exercises
 import com.evertrail.gymcoach.trainer.TrainingStyle
+import com.evertrail.gymcoach.ui.components.ActiveWorkoutDock
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
@@ -46,7 +63,10 @@ import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.screens.BodyScanScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
 import com.evertrail.gymcoach.ui.screens.ProfileEngineLabScreen
+import com.evertrail.gymcoach.ui.screens.ProgressScreen
 import com.evertrail.gymcoach.ui.screens.SetAnalysisScreen
+import com.evertrail.gymcoach.ui.screens.TrainScreen
+import kotlinx.coroutines.delay
 import com.evertrail.gymcoach.ui.theme.GymCoachTheme
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMotion
@@ -57,7 +77,9 @@ import kotlinx.coroutines.launch
 
 private enum class AppRoute {
     HOME,
+    TRAIN,
     LIVE,
+    PROGRESS,
     CUSTOM,
     PROFILE,
     SET_ANALYSIS,
@@ -93,6 +115,30 @@ fun GymCoachApp() {
     var activeAnalysisId by remember { mutableStateOf<Long?>(null) }
     var showBodyScan by remember { mutableStateOf(false) }
     var showLiveBodyScan by remember { mutableStateOf(false) }
+    var showCustomStudio by remember { mutableStateOf(false) }
+    var openPlanBridgeSignal by remember { mutableIntStateOf(0) }
+
+    // Tracker state (persisted atomically via WorkoutStore)
+    var trackerState by remember { mutableStateOf(TrackerState()) }
+    var pendingFormTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var dockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var lastDebrief by remember { mutableStateOf<Pair<WorkoutSession, SessionDebriefResult>?>(null) }
+
+    fun updateTracker(transform: (TrackerState) -> TrackerState) {
+        val next = transform(trackerState)
+        trackerState = next
+        WorkoutStore.save(context, next)
+    }
+
+    LaunchedEffect(Unit) {
+        RestTimerBus.updates.collect { (_, updatedTimer) ->
+            updateTracker { it.copy(activeRestTimer = updatedTimer) }
+        }
+    }
+
+    LaunchedEffect(trackerState.activeRestTimer, trackerState.restAlarmMode) {
+        RestTimerService.sync(context, trackerState.activeRestTimer, trackerState.restAlarmMode)
+    }
 
     // Body profile & scan state
     var bodyProfile by remember { mutableStateOf<BodyProfile?>(null) }
@@ -133,6 +179,18 @@ fun GymCoachApp() {
             bodyProfile = loaded
             heightText = loaded.heightCm.toInt().toString()
         }
+        trackerState = WorkoutStore.load(context)
+    }
+
+    LaunchedEffect(trackerState.activeSession != null, trackerState.activeRestTimer != null) {
+        while (trackerState.activeSession != null || trackerState.activeRestTimer != null) {
+            dockTickMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val readyMuscleCount = remember(trackerState.history, trackerState.customExercises) {
+        MuscleFatigueEngine.computeRecovery(trackerState.history, trackerState.fullCatalog()).readyCount
     }
 
     fun recordOutput(out: WorkoutRunOutput, sourceLabel: String) {
@@ -157,6 +215,62 @@ fun GymCoachApp() {
                 score = out.result.summary.score
             )
         )
+
+        // Auto-link analyzed set back into the active workout set row if launched from TrainScreen
+        val target = pendingFormTarget
+        val activeSess = trackerState.activeSession
+        if (target != null && activeSess != null) {
+            val (wExId, setIdx) = target
+            val velLoss = out.result.summary.velocityLossPct
+            val estRir = velLoss?.let { VelocityRirEstimator.estimateRir(it, trainingStyle) }
+            val linked = LinkedFormMetrics(
+                recordId = id,
+                setScore = out.result.summary.score,
+                repCount = out.result.reps.size,
+                velocityLossPct = velLoss,
+                scoreTrendDelta = out.result.summary.scoreTrendDelta,
+                estimatedRir = estRir,
+                topFix = out.result.summary.fixFirst,
+                trainingStyle = trainingStyle.name,
+                angleMode = out.result.angleMode
+            )
+            updateTracker { st ->
+                val curSess = st.activeSession ?: return@updateTracker st
+                val exIdx = curSess.exercises.indexOfFirst { it.id == wExId }
+                if (exIdx < 0) return@updateTracker st
+                val ex = curSess.exercises[exIdx]
+                if (setIdx !in ex.sets.indices) return@updateTracker st
+                val s = ex.sets[setIdx]
+                val updatedSet = s.copy(
+                    reps = if (s.reps == 0) out.result.reps.size else s.reps,
+                    rir = s.rir ?: estRir,
+                    rpe = s.rpe ?: estRir?.let { 10.0 - it },
+                    linkedForm = linked,
+                    completed = true,
+                    completedAtMs = System.currentTimeMillis()
+                )
+                val prs = PrDetector.detectPrs(
+                    ex.exerciseId, updatedSet, ex.isUnilateral, ex.isPairedDumbbell, st.history, ex.sets
+                )
+                val sets = ex.sets.toMutableList()
+                sets[setIdx] = updatedSet.copy(prBadges = prs)
+                val exs = curSess.exercises.toMutableList()
+                exs[exIdx] = ex.copy(sets = sets)
+                val defName = ExerciseCatalog.findById(ex.exerciseId, st.customExercises)?.name ?: ex.exerciseId
+                st.copy(
+                    activeSession = curSess.copy(exercises = exs),
+                    activeRestTimer = if (!s.setType.isWarmup) {
+                        ActiveRestTimer(
+                            endsAtEpochMs = System.currentTimeMillis() + ex.restSeconds * 1000L,
+                            totalSeconds = ex.restSeconds,
+                            exerciseName = defName
+                        )
+                    } else st.activeRestTimer
+                )
+            }
+            pendingFormTarget = null
+        }
+
         activeAnalysisId = id
     }
 
@@ -222,10 +336,11 @@ fun GymCoachApp() {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || activeAnalysisId != null || selectedTab == AppTab.LIVE) {
+    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCustomStudio || activeAnalysisId != null || selectedTab == AppTab.LIVE) {
         when {
             showLiveBodyScan -> showLiveBodyScan = false
             showBodyScan -> showBodyScan = false
+            showCustomStudio -> showCustomStudio = false
             activeAnalysisId != null -> activeAnalysisId = null
             selectedTab == AppTab.LIVE -> selectedTab = AppTab.HOME
         }
@@ -235,29 +350,54 @@ fun GymCoachApp() {
     val currentRoute = when {
         showLiveBodyScan -> AppRoute.LIVE_BODY_SCAN
         showBodyScan -> AppRoute.BODY_SCAN
+        showCustomStudio -> AppRoute.CUSTOM
         activeRecord != null -> AppRoute.SET_ANALYSIS
+        selectedTab == AppTab.TRAIN -> AppRoute.TRAIN
         selectedTab == AppTab.LIVE -> AppRoute.LIVE
-        selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
+        selectedTab == AppTab.PROGRESS -> AppRoute.PROGRESS
         selectedTab == AppTab.PROFILE -> AppRoute.PROFILE
         else -> AppRoute.HOME
     }
     val showBottomBar = currentRoute == AppRoute.HOME ||
-        currentRoute == AppRoute.CUSTOM ||
+        currentRoute == AppRoute.TRAIN ||
+        currentRoute == AppRoute.PROGRESS ||
         currentRoute == AppRoute.PROFILE
+    val showWorkoutDock = trackerState.activeSession != null &&
+        currentRoute != AppRoute.TRAIN &&
+        showBottomBar
 
     Scaffold(
         containerColor = GymColors.Background,
         bottomBar = {
             if (showBottomBar) {
-                GymBottomNavBar(
-                    selectedTab = selectedTab,
-                    onSelectTab = { tab ->
-                        activeAnalysisId = null
-                        showBodyScan = false
-                        showLiveBodyScan = false
-                        selectedTab = tab
+                Column {
+                    if (showWorkoutDock) {
+                        val s = trackerState.activeSession!!
+                        val rem = trackerState.activeRestTimer?.remainingSeconds(dockTickMs)
+                        ActiveWorkoutDock(
+                            sessionName = s.name,
+                            elapsedMinutes = s.durationMinutes(dockTickMs),
+                            restRemainingSec = rem,
+                            onResume = {
+                                activeAnalysisId = null
+                                showBodyScan = false
+                                showLiveBodyScan = false
+                                showCustomStudio = false
+                                selectedTab = AppTab.TRAIN
+                            }
+                        )
                     }
-                )
+                    GymBottomNavBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { tab ->
+                            activeAnalysisId = null
+                            showBodyScan = false
+                            showLiveBodyScan = false
+                            showCustomStudio = false
+                            selectedTab = tab
+                        }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -397,7 +537,12 @@ fun GymCoachApp() {
                                     llmLoading = true
                                     scope.launch {
                                         try {
-                                            val resp = LlmCoachClient.askDeepSeek(deepseekKey, rec.output.jsonString)
+                                            val resp = LlmCoachClient.askDeepSeek(
+                                                apiKey = deepseekKey,
+                                                workoutJsonString = rec.output.jsonString,
+                                                model = trackerState.llmConfig.model,
+                                                baseUrl = trackerState.llmConfig.baseUrl
+                                            )
                                             val idx = recentSets.indexOfFirst { it.id == recId }
                                             if (idx >= 0) {
                                                 recentSets[idx] = recentSets[idx].copy(llmResp = resp)
@@ -414,6 +559,168 @@ fun GymCoachApp() {
                                 onBack = { activeAnalysisId = null }
                             )
                         }
+                    }
+
+                    AppRoute.TRAIN -> {
+                        TrainScreen(
+                            state = trackerState,
+                            deepseekKey = deepseekKey,
+                            onSelectPlace = { pid -> updateTracker { it.copy(activePlaceId = pid) } },
+                            onSavePlace = { newPlace ->
+                                updateTracker { st ->
+                                    val others = st.places.filter { it.id != newPlace.id }
+                                    st.copy(places = others + newPlace, activePlaceId = newPlace.id)
+                                }
+                            },
+                            onSaveRoutine = { routine ->
+                                updateTracker { st ->
+                                    val idx = st.routines.indexOfFirst { it.id == routine.id }
+                                    val updated = if (idx >= 0) {
+                                        st.routines.toMutableList().apply { set(idx, routine) }
+                                    } else {
+                                        listOf(routine) + st.routines
+                                    }
+                                    st.copy(routines = updated)
+                                }
+                            },
+                            onDeleteRoutine = { rid ->
+                                updateTracker { st -> st.copy(routines = st.routines.filter { it.id != rid }) }
+                            },
+                            onSaveStickyNote = { exId, note ->
+                                updateTracker { st ->
+                                    val m = st.exerciseNotes.toMutableMap()
+                                    if (note.isBlank()) m.remove(exId) else m[exId] = note
+                                    st.copy(exerciseNotes = m)
+                                }
+                            },
+                            onStartRoutine = { routine, deload ->
+                                val place = trackerState.activePlace()
+                                val now = System.currentTimeMillis()
+                                val exs = routine?.slots?.mapIndexed { idx, slot ->
+                                    val def = ExerciseCatalog.findById(slot.exerciseId, trackerState.customExercises)
+                                    val count = if (deload) (slot.targetSets * 0.6).toInt().coerceAtLeast(1) else slot.targetSets
+                                    val prevSets = trackerState.history.sortedByDescending { it.startedAtMs }
+                                        .firstNotNullOfOrNull { s -> s.exercises.firstOrNull { it.exerciseId == slot.exerciseId } }
+                                        ?.workingSets().orEmpty()
+                                    val sets = (0 until count).map { sIdx ->
+                                        val ghost = prevSets.getOrNull(sIdx)
+                                        WorkoutSet(
+                                            id = "ws_${now}_${idx}_$sIdx",
+                                            setIndex = sIdx,
+                                            weightKg = ghost?.weightKg ?: 0.0,
+                                            reps = ghost?.reps ?: slot.targetRepMin,
+                                            rir = slot.targetRir
+                                        )
+                                    }
+                                    WorkoutExercise(
+                                        id = "we_${now}_$idx",
+                                        exerciseId = slot.exerciseId,
+                                        orderIndex = idx,
+                                        routineSlotIndex = idx,
+                                        supersetGroupId = slot.supersetGroupId,
+                                        isUnilateral = def?.isUnilateral ?: false,
+                                        isPairedDumbbell = def?.isPairedDumbbell ?: false,
+                                        targetSets = count,
+                                        targetRepMin = slot.targetRepMin,
+                                        targetRepMax = slot.targetRepMax,
+                                        targetRir = slot.targetRir,
+                                        restSeconds = slot.restSeconds,
+                                        progressionPolicy = slot.progressionPolicy,
+                                        sets = sets
+                                    )
+                                } ?: emptyList()
+                                val newSess = WorkoutSession(
+                                    id = "sess_$now",
+                                    routineId = routine?.id,
+                                    gymPlaceId = place.id,
+                                    name = routine?.name ?: if (deload) "Deload Session" else "Freestyle Workout",
+                                    startedAtMs = now,
+                                    bodyweightKg = trackerState.bodyweightKg,
+                                    isDeload = deload,
+                                    noProg = deload,
+                                    exercises = exs
+                                )
+                                updateTracker { it.copy(activeSession = newSess, activeRestTimer = null) }
+                            },
+                            onUpdateActiveSession = { updated ->
+                                updateTracker { it.copy(activeSession = updated) }
+                            },
+                            onFinishWorkout = { sleep, energy ->
+                                val finishing = trackerState.activeSession?.copy(
+                                    finishedAtMs = System.currentTimeMillis(),
+                                    sleepScore = sleep,
+                                    energyScore = energy
+                                )
+                                if (finishing != null) {
+                                    val prevSame = trackerState.history.sortedByDescending { it.startedAtMs }
+                                        .firstOrNull { it.routineId != null && it.routineId == finishing.routineId }
+                                    val catalogSnap = trackerState.fullCatalog()
+                                    val llmCfg = trackerState.llmConfig
+                                    updateTracker { st ->
+                                        st.copy(
+                                            history = listOf(finishing) + st.history,
+                                            activeSession = null,
+                                            activeRestTimer = null
+                                        )
+                                    }
+                                    lastDebrief = finishing to SessionCoachEngine.offlineDebrief(finishing, catalogSnap)
+                                    if (deepseekKey.isNotBlank()) {
+                                        scope.launch {
+                                            val ai = SessionCoachEngine.askSessionDebrief(
+                                                deepseekKey, llmCfg, finishing, prevSame, catalogSnap
+                                            )
+                                            lastDebrief = finishing to ai
+                                        }
+                                    }
+                                }
+                            },
+                            onDiscardWorkout = {
+                                updateTracker { it.copy(activeSession = null, activeRestTimer = null) }
+                            },
+                            onUpdateRestTimer = { t ->
+                                updateTracker { it.copy(activeRestTimer = t) }
+                            },
+                            onLaunchFormCheck = { wExId, setIdx, presetKey, live ->
+                                exercise = presetKey
+                                pendingFormTarget = wExId to setIdx
+                                if (live) {
+                                    selectedTab = AppTab.LIVE
+                                } else {
+                                    try {
+                                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                    } catch (t: Throwable) {
+                                        pendingFormTarget = null
+                                        analyzeError = "Could not open video picker: ${t.message}"
+                                    }
+                                }
+                            },
+                            onOpenLinkedAnalysis = { id ->
+                                activeAnalysisId = id
+                            },
+                            onOpenOfflinePlanBridge = {
+                                openPlanBridgeSignal++
+                                selectedTab = AppTab.PROGRESS
+                            }
+                        )
+                    }
+
+                    AppRoute.PROGRESS -> {
+                        ProgressScreen(
+                            state = trackerState,
+                            bodyProfile = bodyProfile,
+                            deepseekKey = deepseekKey,
+                            openPlanBridgeSignal = openPlanBridgeSignal,
+                            onImportSessions = { imported ->
+                                updateTracker { it.copy(history = it.history + imported) }
+                            },
+                            onAddRoutine = { routine ->
+                                updateTracker { it.copy(routines = listOf(routine) + it.routines) }
+                                selectedTab = AppTab.TRAIN
+                            },
+                            onUpdateBodyweight = { bw ->
+                                updateTracker { it.copy(bodyweightKg = bw) }
+                            }
+                        )
                     }
 
                     AppRoute.LIVE -> {
@@ -440,7 +747,8 @@ fun GymCoachApp() {
                             backendKind = backend,
                             accelMode = accel,
                             profile = bodyProfile,
-                            deepseekKey = deepseekKey
+                            deepseekKey = deepseekKey,
+                            onBack = { showCustomStudio = false }
                         )
                     }
 
@@ -456,6 +764,11 @@ fun GymCoachApp() {
                             deepseekKey = deepseekKey,
                             overridesText = overridesText,
                             lastJsonBytes = recentSets.firstOrNull()?.output?.jsonString?.toByteArray()?.size,
+                            restAlarmMode = trackerState.restAlarmMode,
+                            mediaConfig = trackerState.mediaConfig,
+                            llmConfig = trackerState.llmConfig,
+                            catalog = trackerState.fullCatalog(),
+                            remoteCatalogCount = trackerState.remoteCatalog.size,
                             onOpenBodyScan = { showBodyScan = true },
                             onBackendChange = { backend = it },
                             onAccelChange = { mode ->
@@ -468,7 +781,18 @@ fun GymCoachApp() {
                             onAnalysisQualityChange = { analysisQuality = it },
                             onClearBenchmarks = { benchmarkHistory.clear() },
                             onDeepSeekKeyChange = { deepseekKey = it },
-                            onOverridesChange = { overridesText = it }
+                            onOverridesChange = { overridesText = it },
+                            onRestAlarmModeChange = { mode -> updateTracker { it.copy(restAlarmMode = mode) } },
+                            onMediaConfigChange = { cfg -> updateTracker { it.copy(mediaConfig = cfg) } },
+                            onRemoteCatalogSynced = { list, ts ->
+                                updateTracker {
+                                    it.copy(
+                                        remoteCatalog = list,
+                                        mediaConfig = it.mediaConfig.copy(lastCatalogSyncMs = ts)
+                                    )
+                                }
+                            },
+                            onLlmConfigChange = { cfg -> updateTracker { it.copy(llmConfig = cfg) } }
                         )
                     }
 
@@ -494,11 +818,61 @@ fun GymCoachApp() {
                             hasLastVideo = lastVideoUri != null,
                             onRerunLastVideo = { lastVideoUri?.let { runVideoAnalysis(it) } },
                             onOpenBodyScan = { showBodyScan = true },
-                            onOpenSet = { id -> activeAnalysisId = id }
+                            onOpenSet = { id -> activeAnalysisId = id },
+                            hasActiveWorkout = trackerState.activeSession != null,
+                            readyMuscleCount = readyMuscleCount,
+                            onOpenTrain = { selectedTab = AppTab.TRAIN },
+                            onOpenCustomStudio = { showCustomStudio = true }
                         )
                     }
                 }
             }
         }
+    }
+
+    lastDebrief?.let { (sess, debrief) ->
+        AlertDialog(
+            onDismissRequest = { lastDebrief = null },
+            containerColor = com.evertrail.gymcoach.ui.theme.GymColors.SurfaceContainer,
+            title = {
+                Text(
+                    text = "Session Debrief • ${debrief.score}/10",
+                    color = com.evertrail.gymcoach.ui.theme.GymColors.OnSurface
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(debrief.summary, color = com.evertrail.gymcoach.ui.theme.GymColors.OnSurface)
+                    debrief.highlights.forEach {
+                        Text("✓ $it", style = MaterialTheme.typography.bodySmall, color = com.evertrail.gymcoach.ui.theme.GymColors.Success)
+                    }
+                    debrief.watch.forEach {
+                        Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = com.evertrail.gymcoach.ui.theme.GymColors.Warning)
+                    }
+                    debrief.nextTime.forEach {
+                        Text("→ $it", style = MaterialTheme.typography.bodySmall, color = com.evertrail.gymcoach.ui.theme.GymColors.Primary)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { lastDebrief = null },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = com.evertrail.gymcoach.ui.theme.GymColors.Primary,
+                        contentColor = com.evertrail.gymcoach.ui.theme.GymColors.OnPrimary
+                    )
+                ) { Text("Done") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        val recap = SessionCoachEngine.formatShareableRecap(sess, trackerState.fullCatalog())
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("gymcoach_recap", recap))
+                        Toast.makeText(context, "Workout recap copied!", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Copy Recap", color = com.evertrail.gymcoach.ui.theme.GymColors.Primary) }
+            }
+        )
     }
 }

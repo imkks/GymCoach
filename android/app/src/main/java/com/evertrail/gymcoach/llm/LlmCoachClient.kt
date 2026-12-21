@@ -93,7 +93,8 @@ object LlmCoachClient {
     suspend fun askDeepSeek(
         apiKey: String,
         workoutJsonString: String,
-        model: String = "deepseek-chat"
+        model: String = "deepseek-chat",
+        baseUrl: String = ENDPOINT
     ): LlmCoachResponse = withContext(Dispatchers.IO) {
         val fullJson = JSONObject(workoutJsonString)
         val slimStr = buildSlimPayload(fullJson).toString()
@@ -101,36 +102,65 @@ object LlmCoachClient {
         val t0 = System.nanoTime()
 
         try {
-            val reqBody = JSONObject().apply {
-                put("model", model)
-                put("temperature", 0.3)
-                put("response_format", JSONObject().put("type", "json_object"))
-                put("messages", JSONArray().apply {
+            fun executeTurn(messages: JSONArray, temp: Double): CoachReport {
+                val reqBody = JSONObject().apply {
+                    put("model", model)
+                    put("temperature", temp)
+                    put("response_format", JSONObject().put("type", "json_object"))
+                    put("messages", messages)
+                }.toString()
+
+                val req = Request.Builder()
+                    .url(baseUrl)
+                    .header("Authorization", "Bearer ${apiKey.trim()}")
+                    .header("Content-Type", "application/json")
+                    .post(reqBody.toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string() ?: ""
+                    if (!resp.isSuccessful) error("LLM HTTP ${resp.code}")
+                    val content = JSONObject(raw)
+                        .getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .getString("content")
+                    return CoachValidator.parseReport(content)
+                }
+            }
+
+            val baseMessages = JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                put(JSONObject().put("role", "user").put("content", slimStr))
+            }
+            var report = executeTurn(baseMessages, temp = 0.3)
+            var problems = CoachValidator.validate(report, fullJson)
+
+            // openGym-style single automated repair round feeding validation errors verbatim back to the model
+            if (problems.isNotEmpty()) {
+                val repairMessages = JSONArray().apply {
                     put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                     put(JSONObject().put("role", "user").put("content", slimStr))
-                })
-            }.toString()
-
-            val req = Request.Builder()
-                .url(ENDPOINT)
-                .header("Authorization", "Bearer ${apiKey.trim()}")
-                .header("Content-Type", "application/json")
-                .post(reqBody.toRequestBody("application/json".toMediaType()))
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string() ?: ""
-                val latencyMs = (System.nanoTime() - t0) / 1_000_000
-                if (!resp.isSuccessful) error("DeepSeek HTTP ${resp.code}")
-                val content = JSONObject(raw)
-                    .getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .getString("content")
-                val report = CoachValidator.parseReport(content)
-                val problems = CoachValidator.validate(report, fullJson)
-                LlmCoachResponse(report, problems, latencyMs, payloadBytes, usedFallback = false)
+                    put(
+                        JSONObject().put("role", "user").put(
+                            "content",
+                            "Your previous JSON failed validation:\n- ${problems.joinToString("\n- ")}\n" +
+                                "Fix every issue above using ONLY numbers present in the report JSON and reply with one valid JSON object."
+                        )
+                    )
+                }
+                val repaired = runCatching { executeTurn(repairMessages, temp = 0.1) }.getOrNull()
+                if (repaired != null) {
+                    val repairedProblems = CoachValidator.validate(repaired, fullJson)
+                    if (repairedProblems.size < problems.size) {
+                        report = repaired
+                        problems = repairedProblems
+                    }
+                }
             }
+
+            val latencyMs = (System.nanoTime() - t0) / 1_000_000
+            LlmCoachResponse(report, problems, latencyMs, payloadBytes, usedFallback = false)
         } catch (e: Exception) {
             val latencyMs = (System.nanoTime() - t0) / 1_000_000
             val fallback = CoachValidator.fallbackReport(fullJson)

@@ -329,4 +329,56 @@ object GymIcons {
             moveTo(20.5f, 12f); verticalLineTo(14.5f)
         }
     }
+
+    val Timer: ImageVector by lazy {
+        strokeIcon("Timer") {
+            moveTo(9f, 2.5f); horizontalLineTo(15f)
+            moveTo(12f, 2.5f); verticalLineTo(5.5f)
+            moveTo(12f, 5.5f)
+            curveTo(16.14f, 5.5f, 19.5f, 8.86f, 19.5f, 13f)
+            curveTo(19.5f, 17.14f, 16.14f, 20.5f, 12f, 20.5f)
+            curveTo(7.86f, 20.5f, 4.5f, 17.14f, 4.5f, 13f)
+            curveTo(4.5f, 8.86f, 7.86f, 5.5f, 12f, 5.5f)
+            close()
+            moveTo(12f, 9f); verticalLineTo(13f); lineTo(15f, 15f)
+        }
+    }
+
+    val Chart: ImageVector by lazy {
+        strokeIcon("Chart") {
+            moveTo(4f, 20f); horizontalLineTo(20f)
+            moveTo(6.5f, 17f); verticalLineTo(12.5f)
+            moveTo(12f, 17f); verticalLineTo(7f)
+            moveTo(17.5f, 17f); verticalLineTo(10f)
+        }
+    }
+
+    val Swap: ImageVector by lazy {
+        strokeIcon("Swap") {
+            moveTo(4f, 8f); horizontalLineTo(19f)
+            moveTo(15.5f, 4.5f); lineTo(19f, 8f); lineTo(15.5f, 11.5f)
+            moveTo(20f, 16f); horizontalLineTo(5f)
+            moveTo(8.5f, 12.5f); lineTo(5f, 16f); lineTo(8.5f, 19.5f)
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        strokeIcon("Close") {
+            moveTo(6f, 6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(6f, 18f)
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        strokeIcon("Check", strokeWidth = 2.4f) {
+            moveTo(5f, 12.5f); lineTo(9.8f, 17.2f); lineTo(19f, 7f)
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        strokeIcon("Pause") {
+            moveTo(8.5f, 5.5f); verticalLineTo(18.5f)
+            moveTo(15.5f, 5.5f); verticalLineTo(18.5f)
+        }
+    }
 }

@@ -58,7 +58,8 @@ fun CustomExerciseScreen(
     backendKind: BackendKind,
     accelMode: AccelMode,
     profile: BodyProfile?,
-    deepseekKey: String
+    deepseekKey: String,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,20 +149,31 @@ fun CustomExerciseScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Column(
+            Row(
                 modifier = Modifier.weight(1f).padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Custom Exercises",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = GymColors.OnSurface
-                )
-                Text(
-                    text = "Add any lift from 1 clean demo clip via Sakoe-Chiba DTW",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
-                )
+                if (onBack != null) {
+                    GymIconCircleButton(
+                        icon = GymIcons.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = onBack,
+                        size = 36.dp
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Custom Exercises",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = GymColors.OnSurface
+                    )
+                    Text(
+                        text = "Add any lift from 1 clean demo clip via Sakoe-Chiba DTW",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
             }
             GymPillChip(
                 label = if (showCreator) "Close" else "+ New Template",

@@ -41,10 +41,13 @@ object CoachValidator {
                 if (d.isFinite()) pool.add(d)
             }
         }
+        addIfNum(report, "camera_yaw_error_deg")
         val setObj = report.optJSONObject("set")
         if (setObj != null) {
             addIfNum(setObj, "score")
             addIfNum(setObj, "n_reps")
+            addIfNum(setObj, "velocity_loss_pct")
+            addIfNum(setObj, "score_trend_delta")
         }
         val reps = report.optJSONArray("reps")
         if (reps != null) {

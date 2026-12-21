@@ -50,7 +50,11 @@ fun CoachHomeScreen(
     onOpenSet: (Long) -> Unit,
     modifier: Modifier = Modifier,
     hasLastVideo: Boolean = false,
-    onRerunLastVideo: () -> Unit = {}
+    onRerunLastVideo: () -> Unit = {},
+    hasActiveWorkout: Boolean = false,
+    readyMuscleCount: Int = 18,
+    onOpenTrain: () -> Unit = {},
+    onOpenCustomStudio: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -171,6 +175,46 @@ fun CoachHomeScreen(
                     icon = GymIcons.PlayCircle,
                     onClick = onRerunLastVideo,
                     modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // Quick Train Logger & Custom DTW Studio Fusion Cards
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            GymCard(
+                onClick = onOpenTrain,
+                containerColor = GymColors.SurfaceContainerLow,
+                contentPadding = PaddingValues(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(GymIcons.Dumbbell, contentDescription = null, tint = GymColors.Primary, modifier = Modifier.size(20.dp))
+                Text(
+                    text = if (hasActiveWorkout) "Resume Workout" else "Log Workout",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface
+                )
+                Text(
+                    text = "$readyMuscleCount/18 muscles ready",
+                    style = GymMono.XSmall,
+                    color = GymColors.Primary
+                )
+            }
+            GymCard(
+                onClick = onOpenCustomStudio,
+                containerColor = GymColors.SurfaceContainerLow,
+                contentPadding = PaddingValues(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(GymIcons.CustomTune, contentDescription = null, tint = GymColors.Secondary, modifier = Modifier.size(20.dp))
+                Text(
+                    text = "Custom DTW",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface
+                )
+                Text(
+                    text = "Learn any new lift",
+                    style = GymMono.XSmall,
+                    color = GymColors.OnSurfaceVariant
                 )
             }
         }

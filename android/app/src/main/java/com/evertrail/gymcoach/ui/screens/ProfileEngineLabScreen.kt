@@ -27,11 +27,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.evertrail.gymcoach.llm.CoachConsentManifest
+import com.evertrail.gymcoach.media.CloudflareMediaManager
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.tracker.CloudflareMediaConfig
+import com.evertrail.gymcoach.tracker.ExerciseDef
+import com.evertrail.gymcoach.tracker.LlmProviderConfig
+import com.evertrail.gymcoach.tracker.RestAlarmMode
 import com.evertrail.gymcoach.trainer.AnalysisQuality
 import com.evertrail.gymcoach.trainer.TrainingStyle
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.launch
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -40,6 +49,7 @@ import com.evertrail.gymcoach.ui.theme.GymMotion
 import org.json.JSONObject
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileEngineLabScreen(
     bodyProfile: BodyProfile?,
@@ -52,6 +62,11 @@ fun ProfileEngineLabScreen(
     deepseekKey: String,
     overridesText: String,
     lastJsonBytes: Int? = null,
+    restAlarmMode: RestAlarmMode = RestAlarmMode.LOUD,
+    mediaConfig: CloudflareMediaConfig = CloudflareMediaConfig(),
+    llmConfig: LlmProviderConfig = LlmProviderConfig.DEEPSEEK,
+    catalog: List<ExerciseDef> = emptyList(),
+    remoteCatalogCount: Int = 0,
     onOpenBodyScan: () -> Unit,
     onBackendChange: (BackendKind) -> Unit,
     onAccelChange: (AccelMode) -> Unit,
@@ -60,10 +75,22 @@ fun ProfileEngineLabScreen(
     onClearBenchmarks: () -> Unit = {},
     onDeepSeekKeyChange: (String) -> Unit,
     onOverridesChange: (String) -> Unit,
+    onRestAlarmModeChange: (RestAlarmMode) -> Unit = {},
+    onMediaConfigChange: (CloudflareMediaConfig) -> Unit = {},
+    onRemoteCatalogSynced: (List<ExerciseDef>, Long) -> Unit = { _, _ -> },
+    onLlmConfigChange: (LlmProviderConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showOverrides by remember { mutableStateOf(false) }
     var showKeyInput by remember { mutableStateOf(!hasEnvKey && deepseekKey.isBlank()) }
+    var showConsentDialog by remember { mutableStateOf(false) }
+    var r2UrlDraft by remember(mediaConfig.baseUrl) { mutableStateOf(mediaConfig.baseUrl) }
+    var r2Status by remember { mutableStateOf("") }
+    var r2Busy by remember { mutableStateOf(false) }
+    var r2Progress by remember { mutableFloatStateOf(0f) }
+    var cacheBytes by remember { mutableLongStateOf(CloudflareMediaManager.cacheSizeBytes(context)) }
 
     val jsonValidationError = remember(overridesText) {
         if (overridesText.isBlank()) null
@@ -518,7 +545,7 @@ fun ProfileEngineLabScreen(
                     OutlinedTextField(
                         value = deepseekKey,
                         onValueChange = onDeepSeekKeyChange,
-                        label = { Text("DeepSeek API Key") },
+                        label = { Text("${llmConfig.providerName} API Key") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -531,6 +558,143 @@ fun ProfileEngineLabScreen(
                     )
                 }
             }
+            // Multi-Provider BYOK Presets
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LlmProviderConfig.PRESETS.forEach { preset ->
+                    GymPillChip(
+                        label = preset.providerName,
+                        selected = llmConfig.providerName == preset.providerName,
+                        onClick = { onLlmConfigChange(preset.copy(consentAccepted = llmConfig.consentAccepted)) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = llmConfig.model,
+                    onValueChange = { onLlmConfigChange(llmConfig.copy(model = it)) },
+                    label = { Text("Model") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                GymSecondaryButton(
+                    text = "Data Consent",
+                    icon = GymIcons.Verified,
+                    onClick = { showConsentDialog = true }
+                )
+            }
+        }
+
+        // Rest Timer Alarm Mode (3 Android notification channels)
+        GymCard {
+            Text("Rest Timer Alarm Mode", style = MaterialTheme.typography.titleMedium, color = GymColors.OnSurface)
+            Text(
+                "Choose how background foreground-service rest alerts notify you when the screen is off.",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RestAlarmMode.entries.forEach { mode ->
+                    GymPillChip(
+                        label = mode.label,
+                        selected = restAlarmMode == mode,
+                        onClick = { onRestAlarmModeChange(mode) }
+                    )
+                }
+            }
+        }
+
+        // Cloudflare R2 Exercise Media & Catalog Sync
+        GymCard {
+            Text("Cloudflare R2 Media & Catalog", style = MaterialTheme.typography.titleMedium, color = GymColors.OnSurface)
+            Text(
+                "Stream & cache animated WebP/GIF/PNG exercise demos and expanded catalogs directly from your Cloudflare R2 bucket (zero egress fees).",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+            OutlinedTextField(
+                value = r2UrlDraft,
+                onValueChange = { r2UrlDraft = it },
+                label = { Text("R2 Public Base URL") },
+                placeholder = { Text("https://media.yourdomain.com") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GymSecondaryButton(
+                    text = "Save URL",
+                    onClick = {
+                        onMediaConfigChange(mediaConfig.copy(baseUrl = r2UrlDraft.trim()))
+                        r2Status = "Saved R2 URL."
+                    }
+                )
+                GymPrimaryButton(
+                    text = if (r2Busy) "Syncing..." else "Sync Catalog",
+                    enabled = !r2Busy,
+                    onClick = {
+                        val cfg = mediaConfig.copy(baseUrl = r2UrlDraft.trim())
+                        onMediaConfigChange(cfg)
+                        r2Busy = true
+                        r2Status = "Fetching catalog.json..."
+                        scope.launch {
+                            val res = CloudflareMediaManager.syncCatalog(context, cfg)
+                            if (res.ok) {
+                                onRemoteCatalogSynced(res.exercises, System.currentTimeMillis())
+                                r2Status = "Synced ${res.exercises.size} exercises from Cloudflare R2."
+                            } else {
+                                r2Status = res.error ?: "Sync failed."
+                            }
+                            r2Busy = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GymSecondaryButton(
+                    text = "Download Media Pack",
+                    enabled = !r2Busy && r2UrlDraft.isNotBlank() && catalog.isNotEmpty(),
+                    onClick = {
+                        val cfg = mediaConfig.copy(baseUrl = r2UrlDraft.trim())
+                        onMediaConfigChange(cfg)
+                        r2Busy = true
+                        r2Progress = 0f
+                        scope.launch {
+                            val sum = CloudflareMediaManager.prefetchMediaPack(context, catalog, cfg) { d, t ->
+                                r2Progress = if (t > 0) d.toFloat() / t else 1f
+                                r2Status = "Caching media $d / $t..."
+                            }
+                            cacheBytes = CloudflareMediaManager.cacheSizeBytes(context)
+                            r2Status = "Done: ${sum.downloaded} downloaded, ${sum.cached} already cached, ${sum.failed} missing."
+                            r2Busy = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                GymSecondaryButton(
+                    text = "Clear Cache",
+                    onClick = {
+                        val n = CloudflareMediaManager.clearCache(context)
+                        cacheBytes = CloudflareMediaManager.cacheSizeBytes(context)
+                        r2Status = "Cleared $n cached media file(s)."
+                    }
+                )
+            }
+            if (r2Busy && r2Progress > 0f) {
+                LinearProgressIndicator(
+                    progress = { r2Progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                    color = GymColors.Primary,
+                    trackColor = GymColors.SurfaceContainerHighest
+                )
+            }
+            val cacheMb = String.format(Locale.US, "%.1f MB", cacheBytes / (1024.0 * 1024.0))
+            Text(
+                text = "Remote catalog: $remoteCatalogCount lifts • Cache: $cacheMb / ${mediaConfig.cacheCapMb} MB" +
+                    if (r2Status.isNotBlank()) " • $r2Status" else "",
+                style = GymMono.XSmall,
+                color = GymColors.OnSurfaceVariant
+            )
         }
 
         // Collapsible Advanced Threshold Overrides (JSON) with live validation
@@ -616,6 +780,34 @@ fun ProfileEngineLabScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showConsentDialog) {
+        Dialog(onDismissRequest = { showConsentDialog = false }) {
+            GymCard(containerColor = GymColors.SurfaceContainer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AI Data Consent Manifest", style = MaterialTheme.typography.titleLarge, color = GymColors.OnSurface)
+                    GymIconCircleButton(GymIcons.Close, "Close", { showConsentDialog = false }, size = 32.dp)
+                }
+                Text(
+                    "Generated from the exact outbound allowlist used by GymCoach AI requests:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+                CoachConsentManifest.CATEGORIES.forEach { cat ->
+                    StatusBanner(
+                        title = if (cat.sent) "SENT • ${cat.title}" else "NEVER SENT • ${cat.title}",
+                        text = cat.detail,
+                        tone = if (cat.sent) BannerTone.NEUTRAL else BannerTone.SUCCESS,
+                        icon = if (cat.sent) GymIcons.AiSparkle else GymIcons.Lock
+                    )
                 }
             }
         }
