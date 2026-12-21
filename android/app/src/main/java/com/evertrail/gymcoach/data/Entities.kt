@@ -91,6 +91,56 @@ data class WorkoutExerciseEntity(
     val workoutId: String,
     val exerciseId: String,
     val orderIndex: Int,
+    /** Exercises sharing a non-null group id are performed as a superset. */
+    val supersetGroupId: String? = null,
+    val notes: String = "",
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deletedAt: Long? = null
+)
+
+@Entity(tableName = "routines")
+data class RoutineEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val notes: String = "",
+    /** True for seeded starter templates (Push/Pull/Legs etc.). */
+    val isTemplate: Boolean = false,
+    val orderIndex: Int = 0,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deletedAt: Long? = null
+)
+
+@Entity(
+    tableName = "routine_exercises",
+    foreignKeys = [
+        ForeignKey(
+            entity = RoutineEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["routineId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = ExerciseEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["exerciseId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [Index("routineId"), Index("exerciseId")]
+)
+data class RoutineExerciseEntity(
+    @PrimaryKey val id: String,
+    val routineId: String,
+    val exerciseId: String,
+    val orderIndex: Int,
+    val targetSets: Int = 3,
+    val targetRepsMin: Int? = null,
+    val targetRepsMax: Int? = null,
+    /** Null = use the exercise's default rest. */
+    val restSec: Int? = null,
+    val supersetGroupId: String? = null,
     val notes: String = "",
     val createdAt: Long,
     val updatedAt: Long,

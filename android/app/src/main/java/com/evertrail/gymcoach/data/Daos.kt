@@ -29,11 +29,74 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE deletedAt IS NULL ORDER BY startedAt DESC")
     fun observeAll(): Flow<List<WorkoutEntity>>
 
+    /** Finished workouts only (history), newest first. */
+    @Query(
+        "SELECT * FROM workouts WHERE deletedAt IS NULL AND endedAt IS NOT NULL " +
+            "ORDER BY startedAt DESC"
+    )
+    fun observeFinished(): Flow<List<WorkoutEntity>>
+
+    /** The in-progress workout, if any — restored after process death. */
+    @Query(
+        "SELECT * FROM workouts WHERE deletedAt IS NULL AND endedAt IS NULL " +
+            "ORDER BY startedAt DESC LIMIT 1"
+    )
+    fun observeActive(): Flow<WorkoutEntity?>
+
+    @Query(
+        "SELECT * FROM workouts WHERE deletedAt IS NULL AND endedAt IS NULL " +
+            "ORDER BY startedAt DESC LIMIT 1"
+    )
+    suspend fun getActive(): WorkoutEntity?
+
     @Query("SELECT * FROM workouts WHERE id = :id AND deletedAt IS NULL")
     suspend fun getById(id: String): WorkoutEntity?
 
     @Query("UPDATE workouts SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
+}
+
+@Dao
+interface RoutineDao {
+    @Upsert suspend fun upsert(routine: RoutineEntity)
+
+    @Query("SELECT * FROM routines WHERE deletedAt IS NULL ORDER BY orderIndex, name")
+    fun observeAll(): Flow<List<RoutineEntity>>
+
+    @Query("SELECT * FROM routines WHERE id = :id AND deletedAt IS NULL")
+    suspend fun getById(id: String): RoutineEntity?
+
+    @Query("SELECT COUNT(*) FROM routines WHERE isTemplate = 1 AND deletedAt IS NULL")
+    suspend fun templateCount(): Int
+
+    @Query("UPDATE routines SET deletedAt = :now, updatedAt = :now WHERE id = :id")
+    suspend fun softDelete(id: String, now: Long)
+}
+
+@Dao
+interface RoutineExerciseDao {
+    @Upsert suspend fun upsert(routineExercise: RoutineExerciseEntity)
+    @Upsert suspend fun upsertAll(routineExercises: List<RoutineExerciseEntity>)
+
+    @Query(
+        "SELECT * FROM routine_exercises WHERE routineId = :routineId " +
+            "AND deletedAt IS NULL ORDER BY orderIndex"
+    )
+    fun observeForRoutine(routineId: String): Flow<List<RoutineExerciseEntity>>
+
+    @Query(
+        "SELECT * FROM routine_exercises WHERE routineId = :routineId " +
+            "AND deletedAt IS NULL ORDER BY orderIndex"
+    )
+    suspend fun getForRoutine(routineId: String): List<RoutineExerciseEntity>
+
+    @Query("UPDATE routine_exercises SET deletedAt = :now, updatedAt = :now WHERE id = :id")
+    suspend fun softDelete(id: String, now: Long)
+
+    @Query(
+        "UPDATE routine_exercises SET deletedAt = :now, updatedAt = :now WHERE routineId = :routineId"
+    )
+    suspend fun softDeleteForRoutine(routineId: String, now: Long)
 }
 
 @Dao
@@ -45,6 +108,15 @@ interface WorkoutExerciseDao {
             "AND deletedAt IS NULL ORDER BY orderIndex"
     )
     fun observeForWorkout(workoutId: String): Flow<List<WorkoutExerciseEntity>>
+
+    @Query(
+        "SELECT * FROM workout_exercises WHERE workoutId = :workoutId " +
+            "AND deletedAt IS NULL ORDER BY orderIndex"
+    )
+    suspend fun getForWorkout(workoutId: String): List<WorkoutExerciseEntity>
+
+    @Query("SELECT * FROM workout_exercises WHERE id = :id AND deletedAt IS NULL")
+    suspend fun getById(id: String): WorkoutExerciseEntity?
 
     @Query("UPDATE workout_exercises SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
@@ -59,6 +131,50 @@ interface SetEntryDao {
             "AND deletedAt IS NULL ORDER BY orderIndex"
     )
     fun observeForWorkoutExercise(workoutExerciseId: String): Flow<List<SetEntryEntity>>
+
+    @Query(
+        "SELECT * FROM set_entries WHERE workoutExerciseId = :workoutExerciseId " +
+            "AND deletedAt IS NULL ORDER BY orderIndex"
+    )
+    suspend fun getForWorkoutExercise(workoutExerciseId: String): List<SetEntryEntity>
+
+    /** All completed sets of an exercise across finished workouts (PRs, previous performance). */
+    @Query(
+        "SELECT s.* FROM set_entries s " +
+            "JOIN workout_exercises we ON s.workoutExerciseId = we.id " +
+            "JOIN workouts w ON we.workoutId = w.id " +
+            "WHERE we.exerciseId = :exerciseId AND s.deletedAt IS NULL " +
+            "AND we.deletedAt IS NULL AND w.deletedAt IS NULL AND w.endedAt IS NOT NULL " +
+            "AND s.completedAt IS NOT NULL " +
+            "ORDER BY w.startedAt DESC, s.orderIndex"
+    )
+    suspend fun getCompletedForExercise(exerciseId: String): List<SetEntryEntity>
+
+    /** Completed sets from the most recent finished workout containing this exercise. */
+    @Query(
+        "SELECT s.* FROM set_entries s " +
+            "JOIN workout_exercises we ON s.workoutExerciseId = we.id " +
+            "JOIN workouts w ON we.workoutId = w.id " +
+            "WHERE we.exerciseId = :exerciseId AND s.deletedAt IS NULL " +
+            "AND we.deletedAt IS NULL AND w.deletedAt IS NULL AND w.endedAt IS NOT NULL " +
+            "AND s.completedAt IS NOT NULL AND w.id != :excludeWorkoutId " +
+            "AND w.startedAt = (SELECT MAX(w2.startedAt) FROM workouts w2 " +
+            "JOIN workout_exercises we2 ON we2.workoutId = w2.id " +
+            "WHERE we2.exerciseId = :exerciseId AND w2.deletedAt IS NULL " +
+            "AND we2.deletedAt IS NULL AND w2.endedAt IS NOT NULL " +
+            "AND w2.id != :excludeWorkoutId) " +
+            "ORDER BY s.orderIndex"
+    )
+    suspend fun getPreviousSets(exerciseId: String, excludeWorkoutId: String): List<SetEntryEntity>
+
+    /** Completed sets in one workout (summary / PR check at finish). */
+    @Query(
+        "SELECT s.* FROM set_entries s " +
+            "JOIN workout_exercises we ON s.workoutExerciseId = we.id " +
+            "WHERE we.workoutId = :workoutId AND s.deletedAt IS NULL " +
+            "AND we.deletedAt IS NULL AND s.completedAt IS NOT NULL"
+    )
+    suspend fun getCompletedForWorkout(workoutId: String): List<SetEntryEntity>
 
     @Query("UPDATE set_entries SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)

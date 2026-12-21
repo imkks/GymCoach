@@ -30,6 +30,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.evertrail.gymcoach.capture.LiveBodyScanScreen
 import com.evertrail.gymcoach.feature.library.LibraryViewModel
+import com.evertrail.gymcoach.feature.train.TrainViewModel
+import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
 import com.evertrail.gymcoach.capture.LiveCaptureScreen
 import com.evertrail.gymcoach.llm.LlmCoachClient
 import com.evertrail.gymcoach.pose.AccelMode
@@ -43,7 +45,9 @@ import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.models.HistoryRow
+import com.evertrail.gymcoach.ui.screens.ActiveWorkoutScreen
 import com.evertrail.gymcoach.ui.screens.BodyScanScreen
+import com.evertrail.gymcoach.ui.screens.TrainScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
 import com.evertrail.gymcoach.ui.screens.ExerciseDetailScreen
 import com.evertrail.gymcoach.ui.screens.ExerciseLibraryScreen
@@ -61,6 +65,8 @@ private enum class AppRoute {
     HOME,
     LIBRARY,
     EXERCISE_DETAIL,
+    TRAIN,
+    ACTIVE_WORKOUT,
     LIVE,
     CUSTOM,
     PROFILE,
@@ -106,6 +112,13 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val libraryViewModel: LibraryViewModel =
         viewModel(factory = LibraryViewModel.factory(context))
     val libraryState by libraryViewModel.state.collectAsStateWithLifecycle()
+
+    // Logging core (Batch 2): routines/history + active workout, Room-backed.
+    val trainViewModel: TrainViewModel = viewModel()
+    val trainState by trainViewModel.state.collectAsStateWithLifecycle()
+    val activeWorkoutViewModel: ActiveWorkoutViewModel =
+        viewModel(factory = ActiveWorkoutViewModel.factory(context))
+    var showActiveWorkout by remember { mutableStateOf(false) }
 
     // Navigation state
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
@@ -235,9 +248,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || activeAnalysisId != null || selectedTab == AppTab.LIVE || libraryState.selectedExercise != null) {
+    BackHandler(enabled = showLiveBodyScan || showBodyScan || showActiveWorkout || activeAnalysisId != null || selectedTab == AppTab.LIVE || libraryState.selectedExercise != null) {
         when {
             showLiveBodyScan -> showLiveBodyScan = false
+            showActiveWorkout -> showActiveWorkout = false
             showBodyScan -> showBodyScan = false
             activeAnalysisId != null -> activeAnalysisId = null
             libraryState.selectedExercise != null -> libraryViewModel.selectExercise(null)
@@ -249,9 +263,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val currentRoute = when {
         showLiveBodyScan -> AppRoute.LIVE_BODY_SCAN
         showBodyScan -> AppRoute.BODY_SCAN
+        showActiveWorkout -> AppRoute.ACTIVE_WORKOUT
         activeRecord != null -> AppRoute.SET_ANALYSIS
         selectedTab == AppTab.LIBRARY && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
         selectedTab == AppTab.LIBRARY -> AppRoute.LIBRARY
+        selectedTab == AppTab.TRAIN -> AppRoute.TRAIN
         selectedTab == AppTab.LIVE -> AppRoute.LIVE
         selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
         selectedTab == AppTab.PROFILE -> AppRoute.PROFILE
@@ -259,6 +275,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     }
     val showBottomBar = currentRoute == AppRoute.HOME ||
         currentRoute == AppRoute.LIBRARY ||
+        currentRoute == AppRoute.TRAIN ||
         currentRoute == AppRoute.CUSTOM ||
         currentRoute == AppRoute.PROFILE
 
@@ -273,6 +290,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         libraryViewModel.selectExercise(null)
                         showBodyScan = false
                         showLiveBodyScan = false
+                        showActiveWorkout = false
                         selectedTab = tab
                     }
                 )
@@ -484,6 +502,29 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 }
                             )
                         }
+                    }
+
+                    AppRoute.TRAIN -> {
+                        TrainScreen(
+                            viewModel = trainViewModel,
+                            onStartRoutine = { showActiveWorkout = true },
+                            onResumeActive = { showActiveWorkout = true },
+                            hasActiveWorkout = trainState.activeWorkout != null
+                        )
+                    }
+
+                    AppRoute.ACTIVE_WORKOUT -> {
+                        ActiveWorkoutScreen(
+                            viewModel = activeWorkoutViewModel,
+                            onFinished = {
+                                showActiveWorkout = false
+                                selectedTab = AppTab.TRAIN
+                            },
+                            onOpenLibrary = {
+                                showActiveWorkout = false
+                                selectedTab = AppTab.LIBRARY
+                            }
+                        )
                     }
 
                     AppRoute.CUSTOM -> {
