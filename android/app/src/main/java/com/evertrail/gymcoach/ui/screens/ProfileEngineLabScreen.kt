@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.trainer.AnalysisQuality
+import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -43,6 +45,8 @@ fun ProfileEngineLabScreen(
     bodyProfile: BodyProfile?,
     backend: BackendKind,
     accel: AccelMode,
+    trainingStyle: TrainingStyle = TrainingStyle.BALANCED,
+    analysisQuality: AnalysisQuality = AnalysisQuality.BALANCED,
     benchmarkHistory: List<HistoryRow>,
     hasEnvKey: Boolean,
     deepseekKey: String,
@@ -51,6 +55,8 @@ fun ProfileEngineLabScreen(
     onOpenBodyScan: () -> Unit,
     onBackendChange: (BackendKind) -> Unit,
     onAccelChange: (AccelMode) -> Unit,
+    onTrainingStyleChange: (TrainingStyle) -> Unit = {},
+    onAnalysisQualityChange: (AnalysisQuality) -> Unit = {},
     onClearBenchmarks: () -> Unit = {},
     onDeepSeekKeyChange: (String) -> Unit,
     onOverridesChange: (String) -> Unit,
@@ -268,6 +274,98 @@ fun ProfileEngineLabScreen(
                     ) {
                         Text(
                             text = mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = segFg
+                        )
+                    }
+                }
+            }
+        }
+
+        // Training Style Control
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Training Style (Tempo)",
+                style = MaterialTheme.typography.titleMedium,
+                color = GymColors.OnSurface
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GymColors.SurfaceContainerLow)
+                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TrainingStyle.entries.forEach { style ->
+                    val selected = trainingStyle == style
+                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+                    val segBg by animateColorAsState(
+                        if (selected) GymColors.Primary else Color.Transparent,
+                        animationSpec = animSpec, label = "styleBg"
+                    )
+                    val segFg by animateColorAsState(
+                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                        animationSpec = animSpec, label = "styleFg"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(segBg)
+                            .clickable { onTrainingStyleChange(style) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = style.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = segFg
+                        )
+                    }
+                }
+            }
+        }
+
+        // Video Analysis Quality Control
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Video Analysis Quality",
+                style = MaterialTheme.typography.titleMedium,
+                color = GymColors.OnSurface
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GymColors.SurfaceContainerLow)
+                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AnalysisQuality.entries.forEach { quality ->
+                    val selected = analysisQuality == quality
+                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+                    val segBg by animateColorAsState(
+                        if (selected) GymColors.Primary else Color.Transparent,
+                        animationSpec = animSpec, label = "qualityBg"
+                    )
+                    val segFg by animateColorAsState(
+                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                        animationSpec = animSpec, label = "qualityFg"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(segBg)
+                            .clickable { onAnalysisQualityChange(quality) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = quality.label,
                             style = MaterialTheme.typography.labelMedium,
                             color = segFg
                         )

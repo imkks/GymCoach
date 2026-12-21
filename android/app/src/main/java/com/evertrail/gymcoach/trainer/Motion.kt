@@ -153,7 +153,7 @@ object Motion {
         start: String,
         minRangeCm: Double,
         minGapS: Double,
-        holdFrac: Double = 0.04
+        holdFrac: Double = 0.07
     ): List<Rep> {
         if (hRaw.isEmpty()) return emptyList()
         val med = CleaningAndAngles.nanMedian(hRaw).takeIf { it.isFinite() } ?: 0.0

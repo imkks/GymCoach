@@ -21,7 +21,8 @@ data class ReferenceTemplate(
     val canonicalCurve: Array<DoubleArray>, // [50][5]
     val requiredJoints: List<String>,
     val toleranceDeg: Double = 14.0,
-    val refRepCount: Int = 0
+    val refRepCount: Int = 0,
+    val turningPointIdx: Int = 25
 ) {
     fun topWeightedSummary(): String {
         val pairs = featureNames.indices
@@ -44,6 +45,7 @@ data class ReferenceTemplate(
         put("avg_lower_s", avgLowerS)
         put("tolerance_deg", toleranceDeg)
         put("ref_rep_count", refRepCount)
+        put("turning_point_idx", turningPointIdx)
         put("feature_names", JSONArray().apply { featureNames.forEach { put(it) } })
         put("feature_weights", JSONArray().apply { featureWeights.forEach { put(it) } })
         put("required_joints", JSONArray().apply { requiredJoints.forEach { put(it) } })
@@ -87,7 +89,8 @@ data class ReferenceTemplate(
                 canonicalCurve = curve,
                 requiredJoints = reqJoints,
                 toleranceDeg = obj.optDouble("tolerance_deg", 14.0),
-                refRepCount = obj.optInt("ref_rep_count", 0)
+                refRepCount = obj.optInt("ref_rep_count", 0),
+                turningPointIdx = obj.optInt("turning_point_idx", 25)
             )
         }
     }

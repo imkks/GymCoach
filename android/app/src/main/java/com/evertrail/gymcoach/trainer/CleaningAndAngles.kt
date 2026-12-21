@@ -336,6 +336,37 @@ object CleaningAndAngles {
     fun jointAngle(tr: PoseTrack, side: String, a: String, b: String, c: String, use3d: Boolean = false): DoubleArray =
         jointAngleIdx(tr, KP.sideJoint(side, a), KP.sideJoint(side, b), KP.sideJoint(side, c), use3d)
 
+    /**
+     * Signed push-up body-line deviation from 180 deg straight line:
+     * positive = hips sagging toward floor (below shoulder-ankle line in image y),
+     * negative = hips piking upward (above shoulder-ankle line).
+     */
+    fun signedBodyLineDevDeg(tr: PoseTrack, side: String, use3d: Boolean = false): DoubleArray {
+        val bodyAngle = jointAngle(tr, side, "sho", "hip", "ank", use3d)
+        val sIdx = KP.sideJoint(side, "sho")
+        val hIdx = KP.sideJoint(side, "hip")
+        val aIdx = KP.sideJoint(side, "ank")
+        return DoubleArray(tr.size) { t ->
+            val ang = bodyAngle[t]
+            val sx = tr.x[t][sIdx]; val sy = tr.y[t][sIdx]
+            val hx = tr.x[t][hIdx]; val hy = tr.y[t][hIdx]
+            val ax = tr.x[t][aIdx]; val ay = tr.y[t][aIdx]
+            val dx = ax - sx; val dy = ay - sy
+            val len2 = dx * dx + dy * dy
+            if (!ang.isFinite() || !sx.isFinite() || !sy.isFinite() ||
+                !hx.isFinite() || !hy.isFinite() || !ax.isFinite() || !ay.isFinite() ||
+                len2 < 1e-6
+            ) {
+                Double.NaN
+            } else {
+                val u = (((hx - sx) * dx + (hy - sy) * dy) / len2).coerceIn(0.0, 1.0)
+                val lineY = sy + u * dy
+                val dev = 180.0 - ang
+                if (hy >= lineY) dev else -dev
+            }
+        }
+    }
+
     /** Deviation from horizontal of the line between two points, 0..90 degrees. */
     fun tiltDeg(tr: PoseTrack, leftIdx: Int, rightIdx: Int): DoubleArray {
         return DoubleArray(tr.size) { t ->

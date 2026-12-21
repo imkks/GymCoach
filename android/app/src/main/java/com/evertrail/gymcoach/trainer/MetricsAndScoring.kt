@@ -15,10 +15,12 @@ data class Series(
     val kneeAny: DoubleArray,
     val hipAngle: DoubleArray,
     val bodyLine: DoubleArray,
+    val bodyLineSigned: DoubleArray,
     val lean: DoubleArray,
     val leanChange: DoubleArray,
     val shoHipDy: DoubleArray,
     val shoDy0: Double,
+    val hipXCm: DoubleArray,
     val hipDx: DoubleArray,
     val elbowRelX: DoubleArray,
     val elbowRelY: DoubleArray,
@@ -27,7 +29,9 @@ data class Series(
     val hipH: DoubleArray,
     val wriH: DoubleArray,
     val noseH: DoubleArray,
+    val ankH: DoubleArray,
     val wriAnkDx: DoubleArray,
+    val wristSymmetryCm: DoubleArray,
     val valgus: DoubleArray,
     val hipTilt: DoubleArray,
     val shoTilt: DoubleArray
@@ -39,8 +43,8 @@ object WorkoutAnalyzer {
 
     // Optional joint -> metrics that depend on that joint being visible
     private val JOINT_METRICS = mapOf(
-        "knee" to setOf("knee_min_deg", "knee_min_any_deg", "hip_angle_max_deg", "hip_angle_min_deg", "hip_below_knee_cm", "knee_valgus_cm"),
-        "ank" to setOf("body_line_min_deg", "knee_min_deg", "knee_min_any_deg", "knee_valgus_cm", "bar_ankle_dx_cm"),
+        "knee" to setOf("knee_min_deg", "knee_max_deg", "knee_min_any_deg", "hip_angle_max_deg", "hip_angle_min_deg", "hip_below_knee_cm", "knee_valgus_cm"),
+        "ank" to setOf("body_line_min_deg", "body_line_signed_deg", "heel_rise_cm", "knee_min_deg", "knee_max_deg", "knee_min_any_deg", "knee_valgus_cm", "bar_ankle_dx_cm"),
         "nose" to setOf("nose_above_wrist_cm")
     )
 
@@ -50,12 +54,14 @@ object WorkoutAnalyzer {
         exerciseOverride: String? = null,
         minConf: Double = 0.3,
         overridesJson: String? = null,
-        profile: BodyProfile? = null
+        profile: BodyProfile? = null,
+        trainingStyle: TrainingStyle = TrainingStyle.BALANCED
     ): WorkoutResult {
         var tr = CleaningAndAngles.clean(raw, minConf = minConf)
         val side = CleaningAndAngles.pickSide(tr)
         val basePresets = Exercises.withOverrides(overridesJson)
-        val (presets, allAdjNotes) = Exercises.adjustForProfile(basePresets, profile)
+        val (profiledPresets, allAdjNotes) = Exercises.adjustForProfile(basePresets, profile)
+        val presets = Exercises.applyTrainingStyle(profiledPresets, trainingStyle)
         val (identName, identWhy) = CalibrateAndIdentify.identifyExercise(tr)
         val name = exerciseOverride?.takeIf { it.isNotBlank() && it != "auto" } ?: identName
         val preset = presets[name]
@@ -84,7 +90,14 @@ object WorkoutAnalyzer {
         val use3dAngles = tr.has3d && yawErr.isFinite() && yawErr > 20.0
 
         val s = buildSeries(tr, calib, side, preset.joint, use3d = use3dAngles)
-        val reps = Motion.findReps(s.h, fps, preset.start, preset.minRangeCm, preset.minGapS)
+        val effectiveMinRangeCm = if (
+            profile == null && (overridesJson.isNullOrBlank() || !overridesJson.contains("min_range_cm"))
+        ) {
+            preset.minRangeCm * (calib.heightCm / 175.0).coerceIn(0.80, 1.20)
+        } else {
+            preset.minRangeCm
+        }
+        val reps = Motion.findReps(s.h, fps, preset.start, effectiveMinRangeCm, preset.minGapS)
         val scored = reps.map { rep ->
             val m = repMetrics(s, rep, fps).toMutableMap()
             maskedMetrics.keys.forEach { mk -> m[mk] = Double.NaN }
@@ -203,10 +216,12 @@ object WorkoutAnalyzer {
             kneeAny = kneeAny,
             hipAngle = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "knee", use3d),
             bodyLine = CleaningAndAngles.jointAngle(tr, side, "sho", "hip", "ank", use3d),
+            bodyLineSigned = CleaningAndAngles.signedBodyLineDevDeg(tr, side, use3d),
             lean = lean,
             leanChange = DoubleArray(tr.size) { lean[it] - lean0 },
             shoHipDy = shoHipDy,
             shoDy0 = shoDy0,
+            hipXCm = hipXCm,
             hipDx = DoubleArray(tr.size) { hipXCm[it] - hipX0 },
             elbowRelX = DoubleArray(tr.size) { (elbX[it] - hipX[it]) * c },
             elbowRelY = DoubleArray(tr.size) { (elbY[it] - hipY[it]) * c },
@@ -215,7 +230,12 @@ object WorkoutAnalyzer {
             hipH = Motion.pointHeightCm(tr, calib, "hip", side),
             wriH = Motion.pointHeightCm(tr, calib, "wri", side),
             noseH = Motion.pointHeightCm(tr, calib, "nose", side),
+            ankH = Motion.pointHeightCm(tr, calib, "ank", side),
             wriAnkDx = DoubleArray(tr.size) { (wriX[it] - ankX[it]) * c },
+            wristSymmetryCm = DoubleArray(tr.size) { t ->
+                val ly = tr.y[t][KP.L_WRI]; val ry = tr.y[t][KP.R_WRI]
+                if (ly.isFinite() && ry.isFinite()) abs(ly - ry) * c else Double.NaN
+            },
             valgus = valgus,
             hipTilt = CleaningAndAngles.tiltDeg(tr, KP.L_HIP, KP.R_HIP),
             shoTilt = CleaningAndAngles.tiltDeg(tr, KP.L_SHO, KP.R_SHO)
@@ -252,8 +272,15 @@ object WorkoutAnalyzer {
         return null
     }
 
+    private fun baselineAt(arr: DoubleArray, center: Int, lo: Int, hi: Int): Double {
+        val a = maxOf(lo, center - 1).coerceIn(0, arr.lastIndex)
+        val b = minOf(hi, center + 1).coerceIn(a, arr.lastIndex)
+        return CleaningAndAngles.nanMedian(arr.copyOfRange(a, b + 1))
+    }
+
     private fun repMetrics(s: Series, rep: Rep, fps: Double): Map<String, Double> {
-        val pad = (0.4 * fps).toInt()
+        val repLen = (rep.t1 - rep.t0).coerceAtLeast(1)
+        val pad = minOf((0.35 * fps).toInt(), (0.25 * repLen).toInt())
         val lo = maxOf(rep.e0, rep.t0 - pad).coerceIn(0, s.h.lastIndex)
         val hi = minOf(rep.e1, rep.t1 + pad).coerceIn(lo, s.h.lastIndex)
 
@@ -267,24 +294,63 @@ object WorkoutAnalyzer {
         val lowerS = (lower1 - lower0) / fps
         val holdS = (rep.holdHi - rep.holdLo + 1) / fps
 
+        // Per-rep baselines anchored at the start of the rep itself (avoids walk-in / pickup false positives)
+        val r0 = rep.t0.coerceIn(0, s.h.lastIndex)
+        val r1 = rep.t1.coerceIn(r0, s.h.lastIndex)
+        val repBaseEnd = minOf(r1, r0 + 2)
+        val repLean0 = baselineAt(s.lean, r0, r0, repBaseEnd)
+        val repShoDy0 = baselineAt(s.shoHipDy, r0, r0, repBaseEnd)
+        val repHipX0 = baselineAt(s.hipXCm, r0, r0, repBaseEnd)
+        val repElbX0 = baselineAt(s.elbowRelX, r0, r0, repBaseEnd)
+        val repElbY0 = baselineAt(s.elbowRelY, r0, r0, repBaseEnd)
+        val repAnkH0 = baselineAt(s.ankH, r0, r0, repBaseEnd)
+
+        var maxLeanChange = Double.NEGATIVE_INFINITY
+        var maxHipMove = Double.NEGATIVE_INFINITY
         var maxElbTravel = Double.NEGATIVE_INFINITY
-        val erx0 = s.elbowRelX[lo]; val ery0 = s.elbowRelY[lo]
-        for (i in lo..hi) {
-            val d = hypot(s.elbowRelX[i] - erx0, s.elbowRelY[i] - ery0)
-            if (d.isFinite() && d > maxElbTravel) maxElbTravel = d
-        }
         var maxShoRise = Double.NEGATIVE_INFINITY
-        for (i in lo..hi) {
-            val v = s.shoHipDy[i] - s.shoDy0
-            if (v.isFinite() && v > maxShoRise) maxShoRise = v
-        }
+        var maxHeelRise = Double.NEGATIVE_INFINITY
         var maxWriAboveSho = Double.NEGATIVE_INFINITY
         var maxNoseAboveWri = Double.NEGATIVE_INFINITY
+        var worstSignedBodyLine = Double.NaN
+        var worstSignedBodyLineAbs = -1.0
+
+        // Drift metrics are measured strictly inside [r0..r1] so pre-rep pickup / post-rep rack are ignored
+        for (i in r0..r1) {
+            if (s.lean[i].isFinite() && repLean0.isFinite()) {
+                val lc = abs(s.lean[i] - repLean0)
+                if (lc > maxLeanChange) maxLeanChange = lc
+            }
+            if (s.hipXCm[i].isFinite() && repHipX0.isFinite()) {
+                val hm = abs(s.hipXCm[i] - repHipX0)
+                if (hm > maxHipMove) maxHipMove = hm
+            }
+            if (s.elbowRelX[i].isFinite() && s.elbowRelY[i].isFinite() &&
+                repElbX0.isFinite() && repElbY0.isFinite()
+            ) {
+                val d = hypot(s.elbowRelX[i] - repElbX0, s.elbowRelY[i] - repElbY0)
+                if (d.isFinite() && d > maxElbTravel) maxElbTravel = d
+            }
+            if (s.shoHipDy[i].isFinite() && repShoDy0.isFinite()) {
+                val v = s.shoHipDy[i] - repShoDy0
+                if (v > maxShoRise) maxShoRise = v
+            }
+            if (s.ankH[i].isFinite() && repAnkH0.isFinite()) {
+                val hr = s.ankH[i] - repAnkH0
+                if (hr > maxHeelRise) maxHeelRise = hr
+            }
+        }
+
         for (i in lo..hi) {
             val ws = s.wriH[i] - s.shoH[i]
             if (ws.isFinite() && ws > maxWriAboveSho) maxWriAboveSho = ws
             val nw = s.noseH[i] - s.wriH[i]
             if (nw.isFinite() && nw > maxNoseAboveWri) maxNoseAboveWri = nw
+            val bl = s.bodyLineSigned[i]
+            if (bl.isFinite() && abs(bl) > worstSignedBodyLineAbs) {
+                worstSignedBodyLineAbs = abs(bl)
+                worstSignedBodyLine = bl
+            }
         }
 
         // Hips shooting up before shoulders (deadlift)
@@ -307,20 +373,24 @@ object WorkoutAnalyzer {
             "elbow_max_deg" to nmax(s.elbow, lo, hi),
             "elbow_min_deg" to nmin(s.elbow, lo, hi),
             "knee_min_deg" to nmin(s.knee, lo, hi),
+            "knee_max_deg" to nmax(s.knee, lo, hi),
             "knee_min_any_deg" to nmin(s.kneeAny, lo, hi),
             "hip_angle_max_deg" to nmax(s.hipAngle, lo, hi),
             "hip_angle_min_deg" to nmin(s.hipAngle, lo, hi),
             "body_line_min_deg" to nmin(s.bodyLine, lo, hi),
+            "body_line_signed_deg" to worstSignedBodyLine,
             "lean_max_deg" to nmax(s.lean, lo, hi),
             "lean_med_deg" to CleaningAndAngles.nanMedian(leanSlice),
-            "lean_change_max_deg" to nmaxAbs(s.leanChange, lo, hi),
+            "lean_change_max_deg" to if (maxLeanChange.isFinite()) maxLeanChange else Double.NaN,
             "shoulder_rise_cm" to if (maxShoRise.isFinite()) maxOf(0.0, maxShoRise) else Double.NaN,
+            "heel_rise_cm" to if (maxHeelRise.isFinite()) maxOf(0.0, maxHeelRise) else Double.NaN,
             "elbow_travel_cm" to if (maxElbTravel.isFinite()) maxElbTravel else Double.NaN,
-            "hip_move_cm" to nmaxAbs(s.hipDx, lo, hi),
+            "hip_move_cm" to if (maxHipMove.isFinite()) maxHipMove else Double.NaN,
             "hip_below_knee_cm" to s.hipBelowKnee[iv],
             "bar_ankle_dx_cm" to nmaxAbs(s.wriAnkDx, lo, hi),
             "hip_rise_lead_s" to hipRiseLead,
             "wrist_above_shoulder_cm" to if (maxWriAboveSho.isFinite()) maxWriAboveSho else Double.NaN,
+            "wrist_symmetry_cm" to nmax(s.wristSymmetryCm, lo, hi),
             "nose_above_wrist_cm" to if (maxNoseAboveWri.isFinite()) maxNoseAboveWri else Double.NaN,
             "knee_valgus_cm" to if (maxValgus.isFinite()) maxOf(0.0, maxValgus) else Double.NaN,
             "hip_tilt_max_deg" to nmax(s.hipTilt, lo, hi),
@@ -416,7 +486,16 @@ object WorkoutAnalyzer {
         val worst = scores.indices.minByOrNull { scores[it] }?.plus(1)
         val avg = if (scores.isNotEmpty()) scores.average().roundToInt() else null
         val fixFirst = repeated?.exampleFix ?: scored.firstNotNullOfOrNull { it.topFix }
-        return SetSummary(avg, repeated, scored.size, best, worst, fixFirst)
+        val peakSpeeds = scored.mapNotNull { r ->
+            r.metrics["peak_speed_ms"]?.takeIf { it.isFinite() && it > 0.0 }
+        }
+        val velocityLossPct = if (peakSpeeds.size >= 2) {
+            val first = peakSpeeds.first()
+            val last = peakSpeeds.last()
+            (((first - last) / first) * 100.0).coerceIn(-100.0, 100.0)
+        } else null
+        val scoreTrendDelta = if (scores.size >= 2) scores.last() - scores.first() else null
+        return SetSummary(avg, repeated, scored.size, best, worst, fixFirst, velocityLossPct, scoreTrendDelta)
     }
 
     private fun qualityWarnings(

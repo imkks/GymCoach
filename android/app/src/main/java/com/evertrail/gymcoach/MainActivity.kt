@@ -36,7 +36,9 @@ import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodyProfileStore
 import com.evertrail.gymcoach.profile.BodyScanProcessor
 import com.evertrail.gymcoach.reference.CustomExerciseScreen
+import com.evertrail.gymcoach.trainer.AnalysisQuality
 import com.evertrail.gymcoach.trainer.Exercises
+import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
@@ -106,6 +108,8 @@ fun GymCoachApp() {
     var exercise by remember { mutableStateOf("auto") }
     var backend by remember { mutableStateOf(BackendKind.MEDIAPIPE_FULL) }
     var accel by remember { mutableStateOf(AccelMode.CPU) }
+    var trainingStyle by remember { mutableStateOf(TrainingStyle.BALANCED) }
+    var analysisQuality by remember { mutableStateOf(AnalysisQuality.BALANCED) }
     var overridesText by remember { mutableStateOf("") }
 
     // Video analysis state
@@ -172,8 +176,11 @@ fun GymCoachApp() {
                     exercise = exercise,
                     backendKind = backend,
                     accelMode = accel,
+                    maxDimension = analysisQuality.maxDimension,
                     overridesJson = overridesText.takeIf { it.isNotBlank() },
                     profile = bodyProfile,
+                    targetMaxFps = analysisQuality.maxFps,
+                    trainingStyle = trainingStyle,
                     onProgress = { msg, p ->
                         analyzeStatus = msg
                         analyzeProgress = p
@@ -417,6 +424,7 @@ fun GymCoachApp() {
                             accelMode = accel,
                             profile = bodyProfile,
                             overridesJson = overridesText.takeIf { it.isNotBlank() },
+                            trainingStyle = trainingStyle,
                             onExerciseChange = { exercise = it },
                             onSetFinished = { res ->
                                 selectedTab = AppTab.HOME
@@ -441,6 +449,8 @@ fun GymCoachApp() {
                             bodyProfile = bodyProfile,
                             backend = backend,
                             accel = accel,
+                            trainingStyle = trainingStyle,
+                            analysisQuality = analysisQuality,
                             benchmarkHistory = benchmarkHistory,
                             hasEnvKey = hasEnvKey,
                             deepseekKey = deepseekKey,
@@ -454,6 +464,8 @@ fun GymCoachApp() {
                                 }
                                 accel = mode
                             },
+                            onTrainingStyleChange = { trainingStyle = it },
+                            onAnalysisQualityChange = { analysisQuality = it },
                             onClearBenchmarks = { benchmarkHistory.clear() },
                             onDeepSeekKeyChange = { deepseekKey = it },
                             onOverridesChange = { overridesText = it }

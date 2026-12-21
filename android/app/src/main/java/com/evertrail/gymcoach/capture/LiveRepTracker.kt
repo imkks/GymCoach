@@ -7,6 +7,7 @@ import com.evertrail.gymcoach.trainer.ExercisePreset
 import com.evertrail.gymcoach.trainer.KP
 import com.evertrail.gymcoach.trainer.Motion
 import com.evertrail.gymcoach.trainer.PoseTrack
+import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.trainer.VideoMeta
 import com.evertrail.gymcoach.trainer.WorkoutAnalyzer
 import com.evertrail.gymcoach.video.BenchmarkMetrics
@@ -143,7 +144,8 @@ class LiveRepTracker {
         backendLabel: String,
         activeAccel: String,
         profile: BodyProfile?,
-        overridesJson: String?
+        overridesJson: String?,
+        trainingStyle: TrainingStyle = TrainingStyle.BALANCED
     ): WorkoutRunOutput {
         val t0 = System.nanoTime()
         val n = xs.size
@@ -166,7 +168,8 @@ class LiveRepTracker {
             heightCm = heightCm,
             exerciseOverride = exerciseKey,
             overridesJson = overridesJson,
-            profile = profile
+            profile = profile,
+            trainingStyle = trainingStyle
         )
         val jsonStr = result.toJson().toString(2)
         val mathMs = (System.nanoTime() - t0) / 1_000_000

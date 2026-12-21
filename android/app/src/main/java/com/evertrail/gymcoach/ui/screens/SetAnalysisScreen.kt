@@ -150,6 +150,31 @@ fun SetAnalysisScreen(
                             style = GymMono.Small,
                             color = GymColors.OnSurfaceVariant
                         )
+                        val velLoss = r.summary.velocityLossPct
+                        val trend = r.summary.scoreTrendDelta
+                        if (velLoss != null || trend != null) {
+                            val parts = buildList {
+                                if (velLoss != null) {
+                                    add(
+                                        if (velLoss >= 5.0) String.format(Locale.US, "Velocity drop %.0f%%", velLoss)
+                                        else "Steady velocity"
+                                    )
+                                }
+                                if (trend != null) {
+                                    val sign = if (trend > 0) "+" else ""
+                                    add("Form $sign$trend pts")
+                                }
+                            }
+                            Text(
+                                text = parts.joinToString(" • "),
+                                style = GymMono.XSmall,
+                                color = if ((velLoss ?: 0.0) >= 20.0 || (trend ?: 0) <= -10) {
+                                    GymColors.Warning
+                                } else {
+                                    GymColors.Primary
+                                }
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     ScoreRing(

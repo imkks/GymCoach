@@ -70,11 +70,14 @@ object LlmCoachClient {
                     put("top_fix", r.opt("top_fix"))
                     put("metrics", r.opt("metrics"))
                     put("checklist", slimChk)
+                    r.optJSONArray("key_diffs")?.let { put("key_diffs", it) }
                 })
             }
         }
         return JSONObject().apply {
             put("exercise", workoutJson.opt("exercise"))
+            workoutJson.opt("mode")?.let { put("mode", it) }
+            workoutJson.opt("tolerance_deg")?.let { put("tolerance_deg", it) }
             put("camera_view", workoutJson.opt("camera_view"))
             put("angle_mode", workoutJson.opt("angle_mode"))
             put("camera_yaw_error_deg", workoutJson.opt("camera_yaw_error_deg"))

@@ -145,11 +145,14 @@ object DtwAligner {
      * Sakoe-Chiba banded DTW aligning userCurve [N][F] to refCurve [M][F].
      * Returns (meanPathCostDeg, optimalPath).
      */
+    private fun jointTolerance(featureName: String, baseTol: Double): Double =
+        if (featureName == "trunk_lean_deg") (baseTol * 0.7).coerceAtLeast(6.0) else baseTol
+
     fun alignDtw(
         userCurve: Array<DoubleArray>,
         refCurve: Array<DoubleArray>,
         weights: DoubleArray,
-        bandFrac: Double = 0.25
+        bandFrac: Double = 0.32
     ): Pair<Double, List<Pair<Int, Int>>> {
         val n = userCurve.size
         val m = refCurve.size
@@ -245,7 +248,8 @@ object DtwAligner {
             warnings.add("Fewer than 2 reps detected. Make sure the clip shows the full set.")
         }
 
-        val keyPhases = listOf(2 to "start", 25 to "turning_point", 47 to "lockout")
+        val turnIdx = template.turningPointIdx.coerceIn(5, (template.canonicalCurve.lastIndex - 5).coerceAtLeast(5))
+        val keyPhases = listOf(2 to "start", turnIdx to "turning_point", 47 to "lockout")
         val tol = template.toleranceDeg
         val scoredReps = ArrayList<DtwRepResult>()
 
@@ -253,7 +257,7 @@ object DtwAligner {
             val userCurve = TemplateExtractor.resampleCurve(features, rep.t0, rep.t1, template.canonicalCurve.size)
             val (meanErr, path) = alignDtw(userCurve, template.canonicalCurve, activeWeights)
 
-            // Excess error strictly outside the body-proportion tolerance band
+            // Excess error strictly outside each joint's body-proportion tolerance band
             var excessSum = 0.0
             var excessCount = 0
             for ((ui, ri) in path) {
@@ -262,7 +266,8 @@ object DtwAligner {
                     val w = activeWeights[f]
                     val u = userCurve[ui][f]; val r = template.canonicalCurve[ri][f]
                     if (w <= 0.0 || !u.isFinite() || !r.isFinite()) continue
-                    val excess = max(0.0, abs(u - r) - tol)
+                    val jTol = jointTolerance(template.featureNames[f], tol)
+                    val excess = max(0.0, abs(u - r) - jTol)
                     num += w * excess
                     den += w
                 }
@@ -292,6 +297,7 @@ object DtwAligner {
                     val r = template.canonicalCurve[ri][f]
                     if (!u.isFinite() || !r.isFinite()) continue
                     val diff = u - r
+                    val jTol = jointTolerance(template.featureNames[f], tol)
                     keyDiffs.add(
                         JointKeyDiff(
                             joint = template.featureNames[f],
@@ -300,7 +306,7 @@ object DtwAligner {
                             refDeg = r,
                             diffDeg = diff,
                             weight = w,
-                            outsideTolerance = abs(diff) > tol
+                            outsideTolerance = abs(diff) > jTol
                         )
                     )
                 }
@@ -308,7 +314,7 @@ object DtwAligner {
 
             val worst = keyDiffs
                 .filter { it.outsideTolerance }
-                .maxByOrNull { it.weight * (abs(it.diffDeg) - tol) }
+                .maxByOrNull { it.weight * (abs(it.diffDeg) - jointTolerance(it.joint, tol)) }
             val topFix = worst?.let {
                 val signStr = if (it.diffDeg >= 0) "+" else ""
                 String.format(

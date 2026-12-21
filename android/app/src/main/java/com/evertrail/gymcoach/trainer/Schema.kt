@@ -38,6 +38,18 @@ data class VideoMeta(
     val nFrames: Int
 )
 
+enum class TrainingStyle(val label: String) {
+    CONTROLLED("Hypertrophy"),
+    BALANCED("Balanced"),
+    EXPLOSIVE("Explosive")
+}
+
+enum class AnalysisQuality(val label: String, val maxDimension: Int, val maxFps: Double) {
+    FAST("480p Fast", 480, 20.0),
+    BALANCED("720p Balanced", 720, 30.0),
+    HIGH("1080p High", 1080, 30.0)
+}
+
 /** 2D pixel keypoints [T][17], optional 3D world landmarks [T][17] in meters, and confidence [T][17]. */
 class PoseTrack(
     val meta: VideoMeta,
@@ -142,7 +154,9 @@ data class SetSummary(
     val nReps: Int,
     val bestRep: Int?,
     val worstRep: Int?,
-    val fixFirst: String?
+    val fixFirst: String?,
+    val velocityLossPct: Double? = null,
+    val scoreTrendDelta: Int? = null
 )
 
 data class WorkoutResult(
@@ -180,6 +194,8 @@ data class WorkoutResult(
             put("best_rep", summary.bestRep ?: JSONObject.NULL)
             put("worst_rep", summary.worstRep ?: JSONObject.NULL)
             put("fix_first", summary.fixFirst ?: JSONObject.NULL)
+            put("velocity_loss_pct", clean(summary.velocityLossPct))
+            put("score_trend_delta", summary.scoreTrendDelta ?: JSONObject.NULL)
             if (summary.repeated != null) {
                 put("repeated", JSONObject().apply {
                     put("id", summary.repeated.id)

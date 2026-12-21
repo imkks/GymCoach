@@ -7,6 +7,7 @@ import com.evertrail.gymcoach.trainer.KP
 import com.evertrail.gymcoach.trainer.Motion
 import com.evertrail.gymcoach.trainer.PoseTrack
 import java.util.Locale
+import kotlin.math.roundToInt
 
 object TemplateExtractor {
     const val CURVE_LEN = 50
@@ -173,6 +174,13 @@ object TemplateExtractor {
             tr.size > 0 && vis.toDouble() / tr.size >= 0.7
         }
 
+        val midFracs = reps.map { r ->
+            val span = maxOf(1, r.t1 - r.t0).toDouble()
+            ((r.tMid - r.t0) / span) * (CURVE_LEN - 1)
+        }.toDoubleArray()
+        val turningPointIdx = CleaningAndAngles.nanMedian(midFracs)
+            .takeIf { it.isFinite() }?.roundToInt()?.coerceIn(5, CURVE_LEN - 6) ?: (CURVE_LEN / 2)
+
         return ReferenceTemplate(
             id = slugify(name),
             name = name.trim(),
@@ -188,7 +196,8 @@ object TemplateExtractor {
             canonicalCurve = canonical,
             requiredJoints = reqJoints,
             toleranceDeg = toleranceDeg.coerceIn(8.0, 25.0),
-            refRepCount = reps.size
+            refRepCount = reps.size,
+            turningPointIdx = turningPointIdx
         )
     }
 }

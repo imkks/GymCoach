@@ -6,6 +6,7 @@ import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import java.io.File
@@ -27,13 +28,50 @@ class RtmPoseOnnxBackend(
         private const val IN_W = 192
         private const val IN_H = 256
         private const val SPLIT_RATIO = 2.0f
-        // MMPose BGR ImageNet normalization
-        private const val MEAN_B = 103.53f
-        private const val MEAN_G = 116.28f
+        // MMPose ImageNet normalization (pipeline.json specifies to_rgb = true)
         private const val MEAN_R = 123.675f
-        private const val STD_B = 57.375f
-        private const val STD_G = 57.12f
+        private const val MEAN_G = 116.28f
+        private const val MEAN_B = 103.53f
         private const val STD_R = 58.395f
+        private const val STD_G = 57.12f
+        private const val STD_B = 57.375f
+
+        /**
+         * Decodes SimCC outputs matching MMPose / rtmlib get_simcc_maximum.
+         * OpenMMLab rtmpose-s_simcc-body7 emits peak values roughly in 0..1 (visible ~0.4-1.0, occluded < 0.25).
+         */
+        internal fun decodeSimcc(
+            simccX: Array<FloatArray>,
+            simccY: Array<FloatArray>,
+            boxLeft: Float,
+            boxTop: Float,
+            boxWidth: Float,
+            boxHeight: Float
+        ): PoseFrame {
+            val xs = DoubleArray(17)
+            val ys = DoubleArray(17)
+            val cs = DoubleArray(17)
+            val scaleX = boxWidth / IN_W
+            val scaleY = boxHeight / IN_H
+            var validKpts = 0
+            for (j in 0 until 17) {
+                val xArr = simccX[j]; val yArr = simccY[j]
+                var bx = 0; var vx = Float.NEGATIVE_INFINITY
+                for (k in xArr.indices) if (xArr[k] > vx) { vx = xArr[k]; bx = k }
+                var by = 0; var vy = Float.NEGATIVE_INFINITY
+                for (k in yArr.indices) if (yArr[k] > vy) { vy = yArr[k]; by = k }
+
+                val ox = boxLeft + (bx / SPLIT_RATIO) * scaleX
+                val oy = boxTop + (by / SPLIT_RATIO) * scaleY
+                val conf = min(vx, vy).coerceIn(0f, 1f).toDouble()
+
+                xs[j] = ox.toDouble()
+                ys[j] = oy.toDouble()
+                cs[j] = conf
+                if (conf >= 0.3) validKpts++
+            }
+            return PoseFrame(xs, ys, cs, valid = validKpts >= 5)
+        }
     }
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
@@ -43,6 +81,7 @@ class RtmPoseOnnxBackend(
 
     private val cropBmp = Bitmap.createBitmap(IN_W, IN_H, Bitmap.Config.ARGB_8888)
     private val cropCanvas = Canvas(cropBmp)
+    private val cropPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val pixels = IntArray(IN_W * IN_H)
     private val chw = FloatArray(3 * IN_H * IN_W)
     private var prevBox: RectF? = null
@@ -105,71 +144,72 @@ class RtmPoseOnnxBackend(
             (srcRect.right - box.left) * scaleX,
             (srcRect.bottom - box.top) * scaleY
         )
-        cropCanvas.drawBitmap(bitmap, srcRect, dstRect, null)
+        cropCanvas.drawBitmap(bitmap, srcRect, dstRect, cropPaint)
         cropBmp.getPixels(pixels, 0, IN_W, 0, 0, IN_W, IN_H)
 
-        // HWC ARGB -> CHW BGR normalized
+        // HWC ARGB -> CHW RGB normalized (matches OpenMMLab pipeline.json to_rgb = true)
         val plane = IN_H * IN_W
         for (i in 0 until plane) {
             val px = pixels[i]
             val r = ((px shr 16) and 0xFF).toFloat()
             val g = ((px shr 8) and 0xFF).toFloat()
             val b = (px and 0xFF).toFloat()
-            chw[i] = (b - MEAN_B) / STD_B
+            chw[i] = (r - MEAN_R) / STD_R
             chw[plane + i] = (g - MEAN_G) / STD_G
-            chw[2 * plane + i] = (r - MEAN_R) / STD_R
+            chw[2 * plane + i] = (b - MEAN_B) / STD_B
         }
 
         val shape = longArrayOf(1, 3, IN_H.toLong(), IN_W.toLong())
-        val xs = DoubleArray(17)
-        val ys = DoubleArray(17)
-        val cs = DoubleArray(17)
 
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(chw), shape).use { inputTensor ->
+        return OnnxTensor.createTensor(env, FloatBuffer.wrap(chw), shape).use { inputTensor ->
             session.run(mapOf(inputName to inputTensor)).use { outputs ->
                 @Suppress("UNCHECKED_CAST")
                 val simccX = (outputs[0].value as Array<Array<FloatArray>>)[0] // [17][384]
                 @Suppress("UNCHECKED_CAST")
                 val simccY = (outputs[1].value as Array<Array<FloatArray>>)[0] // [17][512]
 
+                val frame = decodeSimcc(simccX, simccY, box.left, box.top, box.width(), box.height())
+
                 var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
                 var minY = Float.POSITIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
                 var validKpts = 0
-
                 for (j in 0 until 17) {
-                    val xArr = simccX[j]; val yArr = simccY[j]
-                    var bx = 0; var vx = Float.NEGATIVE_INFINITY
-                    for (k in xArr.indices) if (xArr[k] > vx) { vx = xArr[k]; bx = k }
-                    var by = 0; var vy = Float.NEGATIVE_INFINITY
-                    for (k in yArr.indices) if (yArr[k] > vy) { vy = yArr[k]; by = k }
-
-                    val pxCrop = bx / SPLIT_RATIO
-                    val pyCrop = by / SPLIT_RATIO
-                    val ox = box.left + pxCrop / scaleX
-                    val oy = box.top + pyCrop / scaleY
-                    // SimCC raw peak scores are typically ~0..8; normalize gently to 0..1-ish scale
-                    val rawConf = min(vx, vy).coerceAtLeast(0f)
-                    val normConf = (rawConf / 4.0f).coerceIn(0f, 1f).toDouble()
-
-                    xs[j] = ox.toDouble()
-                    ys[j] = oy.toDouble()
-                    cs[j] = normConf
-                    if (normConf >= 0.3) {
+                    if (frame.conf[j] >= 0.3) {
+                        val ox = frame.x[j].toFloat()
+                        val oy = frame.y[j].toFloat()
                         minX = min(minX, ox); maxX = max(maxX, ox)
                         minY = min(minY, oy); maxY = max(maxY, oy)
                         validKpts++
                     }
                 }
-                if (validKpts >= 6 && maxX > minX + 20 && maxY > minY + 20) {
-                    val padX = 0.25f * (maxX - minX)
-                    val padY = 0.20f * (maxY - minY)
-                    prevBox = RectF(minX - padX, minY - padY, maxX + padX, maxY + padY)
+                if (validKpts >= 6 && maxX > minX + 20f && maxY > minY + 20f) {
+                    val padX = 0.30f * (maxX - minX)
+                    val padY = 0.25f * (maxY - minY)
+                    val imgW = bitmap.width.toFloat()
+                    val imgH = bitmap.height.toFloat()
+                    val nextBox = RectF(
+                        (minX - padX).coerceIn(0f, imgW),
+                        (minY - padY).coerceIn(0f, imgH),
+                        (maxX + padX).coerceIn(0f, imgW),
+                        (maxY + padY).coerceIn(0f, imgH)
+                    )
+                    val old = prevBox
+                    prevBox = if (old != null) {
+                        RectF(
+                            0.7f * old.left + 0.3f * nextBox.left,
+                            0.7f * old.top + 0.3f * nextBox.top,
+                            0.7f * old.right + 0.3f * nextBox.right,
+                            0.7f * old.bottom + 0.3f * nextBox.bottom
+                        )
+                    } else {
+                        nextBox
+                    }
                 } else {
                     prevBox = null
                 }
+                frame
             }
         }
-        return PoseFrame(xs, ys, cs, true)
     }
 
     override fun close() {

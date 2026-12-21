@@ -128,8 +128,8 @@ class MediaPipePoseBackend(
             .setNumPoses(1)
             .setOutputSegmentationMasks(false)
             .setMinPoseDetectionConfidence(0.5f)
-            .setMinPosePresenceConfidence(0.5f)
-            .setMinTrackingConfidence(0.5f)
+            .setMinPosePresenceConfidence(0.45f)
+            .setMinTrackingConfidence(0.35f)
             .build()
         return PoseLandmarker.createFromOptions(appContext, opts)
     }

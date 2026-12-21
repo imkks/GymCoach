@@ -7,6 +7,7 @@ import com.evertrail.gymcoach.llm.CoachFix
 import com.evertrail.gymcoach.llm.CoachReport
 import com.evertrail.gymcoach.llm.CoachValidator
 import com.evertrail.gymcoach.pose.PoseFrame
+import com.evertrail.gymcoach.pose.RtmPoseOnnxBackend
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodyScanProcessor
 import com.evertrail.gymcoach.reference.DtwAligner
@@ -651,5 +652,187 @@ class TrainerUnitTest {
         assertTrue("Expected live rep count >= 2 despite glitch spike, got $lastCount", lastCount >= 2)
         val cleanOut = tracker.finish(175.0, "squat", "MediaPipe Full", "CPU", null, null)
         assertTrue("Expected scored reps >= 2, got ${cleanOut.result.reps.size}", cleanOut.result.reps.size >= 2)
+    }
+
+    @Test
+    fun perRepBaselineIgnoresWalkInLean() {
+        val fps = 30.0
+        val walkInFrames = 30 // 1.0s bent over picking up dumbbells
+        val repFrames = 240   // 8.0s -> 3 upright curls
+        val total = walkInFrames + repFrames
+        val pxPerCm = 3.0
+        val tr = makeStandingTrack(frames = total, pxPerCm = pxPerCm, shoHalfWidthCm = 0.0)
+        val foreLen = 26.0 * pxPerCm
+        for (t in 0 until total) {
+            if (t < walkInFrames) {
+                // Strong forward torso lean (~35 deg) during first second only
+                val torsoPx = 52.0 * pxPerCm
+                val leanRad = Math.toRadians(35.0)
+                val sx = tr.x[t][KP.L_HIP] + torsoPx * sin(leanRad)
+                val sy = tr.y[t][KP.L_HIP] - torsoPx * cos(leanRad)
+                tr.x[t][KP.L_SHO] = sx; tr.y[t][KP.L_SHO] = sy
+                tr.x[t][KP.R_SHO] = sx; tr.y[t][KP.R_SHO] = sy
+                tr.x[t][KP.NOSE] = sx + 20.0; tr.y[t][KP.NOSE] = sy - 50.0
+                tr.x[t][KP.L_ELB] = sx; tr.y[t][KP.L_ELB] = sy + 33.0 * pxPerCm
+                tr.x[t][KP.R_ELB] = sx; tr.y[t][KP.R_ELB] = sy + 33.0 * pxPerCm
+                tr.x[t][KP.L_WRI] = sx; tr.y[t][KP.L_WRI] = tr.y[t][KP.L_ELB] + foreLen
+                tr.x[t][KP.R_WRI] = sx; tr.y[t][KP.R_WRI] = tr.y[t][KP.L_ELB] + foreLen
+            } else {
+                val sec = (t - walkInFrames) / fps
+                val phase = 0.5 - 0.5 * cos(2.0 * PI * sec / 2.5)
+                val elbowDeg = 175.0 + (45.0 - 175.0) * phase
+                val rad = Math.toRadians(elbowDeg)
+                val wx = tr.x[t][KP.L_ELB] + foreLen * sin(rad)
+                val wy = tr.y[t][KP.L_ELB] - foreLen * cos(rad)
+                tr.x[t][KP.L_WRI] = wx; tr.y[t][KP.L_WRI] = wy
+                tr.x[t][KP.R_WRI] = wx; tr.y[t][KP.R_WRI] = wy
+            }
+        }
+        val res = WorkoutAnalyzer.analyze(tr, heightCm = 180.0, exerciseOverride = "curl")
+        assertTrue("Expected >= 2 curl reps, got ${res.reps.size}", res.reps.size >= 2)
+        val firstRep = res.reps[0]
+        val leanDelta = firstRep.metrics["lean_change_max_deg"] ?: 999.0
+        assertTrue("Expected per-rep lean change < 6 deg ignoring walk-in, got $leanDelta", leanDelta < 6.0)
+        val noSwing = firstRep.items.first { it.id == "no_swing" }
+        assertEquals(true, noSwing.passed)
+    }
+
+    @Test
+    fun signedPushupBodyLineDistinguishesSagFromPike() {
+        val frames = 10
+        fun makeHorizontalPushup(hipDyPx: Double): PoseTrack {
+            val x = Array(frames) { DoubleArray(17) }
+            val y = Array(frames) { DoubleArray(17) }
+            val conf = Array(frames) { DoubleArray(17) { 0.95 } }
+            val valid = BooleanArray(frames) { true }
+            for (t in 0 until frames) {
+                x[t][KP.L_SHO] = 200.0; y[t][KP.L_SHO] = 400.0
+                x[t][KP.R_SHO] = 200.0; y[t][KP.R_SHO] = 400.0
+                x[t][KP.L_HIP] = 350.0; y[t][KP.L_HIP] = 400.0 + hipDyPx
+                x[t][KP.R_HIP] = 350.0; y[t][KP.R_HIP] = 400.0 + hipDyPx
+                x[t][KP.L_ANK] = 500.0; y[t][KP.L_ANK] = 400.0
+                x[t][KP.R_ANK] = 500.0; y[t][KP.R_ANK] = 400.0
+            }
+            return PoseTrack(VideoMeta("synth_pushup", 30.0, 720, 1280, frames), x, y, conf, valid)
+        }
+        val sagDev = CleaningAndAngles.signedBodyLineDevDeg(makeHorizontalPushup(+60.0), "l")[0]
+        val pikeDev = CleaningAndAngles.signedBodyLineDevDeg(makeHorizontalPushup(-60.0), "l")[0]
+        assertTrue("Expected positive sag deviation, got $sagDev", sagDev > 20.0)
+        assertTrue("Expected negative pike deviation, got $pikeDev", pikeDev < -20.0)
+
+        val bodyLineSpec = Exercises.PUSHUP.first { it.id == "body_line" }
+        val dummyRep = Rep(0, 5, 9, "top", 4, 6, 0, 9)
+        val sagScored = WorkoutAnalyzer.scoreRep(dummyRep, mapOf("body_line_signed_deg" to sagDev), listOf(bodyLineSpec))
+        val pikeScored = WorkoutAnalyzer.scoreRep(dummyRep, mapOf("body_line_signed_deg" to pikeDev), listOf(bodyLineSpec))
+        assertTrue("Expected sagging cue, got ${sagScored.topFix}", sagScored.topFix?.contains("sagging") == true)
+        assertTrue("Expected piking cue, got ${pikeScored.topFix}", pikeScored.topFix?.contains("piking") == true)
+    }
+
+    @Test
+    fun trainingStyleAdjustsLowerThresholdAndWeights() {
+        val controlled = Exercises.applyTrainingStyle(Exercises.PRESETS, TrainingStyle.CONTROLLED)
+        val explosive = Exercises.applyTrainingStyle(Exercises.PRESETS, TrainingStyle.EXPLOSIVE)
+        val cLower = controlled["curl"]!!.items.first { it.id == "lower_time" }
+        val eLower = explosive["curl"]!!.items.first { it.id == "lower_time" }
+        val bLower = Exercises.PRESETS["curl"]!!.items.first { it.id == "lower_time" }
+        assertTrue("Controlled lower good (${cLower.good}) should exceed balanced (${bLower.good})", cLower.good > bLower.good)
+        assertTrue("Explosive lower good (${eLower.good}) should be below balanced (${bLower.good})", eLower.good < bLower.good)
+        assertTrue("Controlled lower weight (${cLower.weight}) should exceed explosive (${eLower.weight})", cLower.weight > eLower.weight)
+    }
+
+    @Test
+    fun setSummaryComputesVelocityLossForSlowingReps() {
+        val fps = 30.0
+        val durations = listOf(1.6, 2.4, 3.6) // progressively slower reps -> velocity drops
+        val pxPerCm = 3.0
+        val foreLen = 26.0 * pxPerCm
+        val total = (durations.sum() * fps).toInt() + 10
+        val tr = makeStandingTrack(frames = total, pxPerCm = pxPerCm, shoHalfWidthCm = 0.0)
+        var t = 0
+        for (dur in durations) {
+            val nRep = (dur * fps).toInt()
+            for (k in 0 until nRep) {
+                if (t >= total) break
+                val phase = 0.5 - 0.5 * cos(2.0 * PI * k / nRep)
+                val elbowDeg = 175.0 + (45.0 - 175.0) * phase
+                val rad = Math.toRadians(elbowDeg)
+                val wx = tr.x[t][KP.L_ELB] + foreLen * sin(rad)
+                val wy = tr.y[t][KP.L_ELB] - foreLen * cos(rad)
+                tr.x[t][KP.L_WRI] = wx; tr.y[t][KP.L_WRI] = wy
+                tr.x[t][KP.R_WRI] = wx; tr.y[t][KP.R_WRI] = wy
+                t++
+            }
+        }
+        val res = WorkoutAnalyzer.analyze(tr, heightCm = 180.0, exerciseOverride = "curl")
+        assertTrue("Expected >= 2 reps, got ${res.reps.size}", res.reps.size >= 2)
+        val vl = res.summary.velocityLossPct
+        assertNotNull("Expected non-null velocityLossPct", vl)
+        assertTrue("Expected positive velocity drop for slowing reps, got $vl", vl!! > 10.0)
+    }
+
+    @Test
+    fun asymmetricDtwTemplateStoresTurningPointAndKeyDiffs() {
+        val fps = 30.0
+        val repLen = (4.0 * fps).toInt() // 1s up, 3s down
+        val upLen = (1.0 * fps).toInt()
+        val numReps = 3
+        val total = repLen * numReps
+        val pxPerCm = 3.0
+        val foreLen = 26.0 * pxPerCm
+        val tr = makeStandingTrack(frames = total, pxPerCm = pxPerCm, shoHalfWidthCm = 0.0)
+        for (r in 0 until numReps) {
+            for (k in 0 until repLen) {
+                val t = r * repLen + k
+                val phase = if (k < upLen) {
+                    0.5 - 0.5 * cos(PI * k / upLen)
+                } else {
+                    0.5 + 0.5 * cos(PI * (k - upLen) / (repLen - upLen))
+                }
+                val elbowDeg = 175.0 + (45.0 - 175.0) * phase
+                val rad = Math.toRadians(elbowDeg)
+                val wx = tr.x[t][KP.L_ELB] + foreLen * sin(rad)
+                val wy = tr.y[t][KP.L_ELB] - foreLen * cos(rad)
+                tr.x[t][KP.L_WRI] = wx; tr.y[t][KP.L_WRI] = wy
+                tr.x[t][KP.R_WRI] = wx; tr.y[t][KP.R_WRI] = wy
+            }
+        }
+        val tpl = TemplateExtractor.extract(tr, name = "Tempo Curl", heightCm = 180.0)
+        assertTrue("Expected early turning point (< 20) for 1s-up/3s-down curl, got ${tpl.turningPointIdx}", tpl.turningPointIdx < 20)
+        val rt = ReferenceTemplate.fromJson(tpl.toJson())
+        assertEquals(tpl.turningPointIdx, rt.turningPointIdx)
+
+        val dtwJson = DtwAligner.analyzeAgainstTemplate(tr, tpl, heightCm = 180.0).toJson()
+        val repsArr = dtwJson.getJSONArray("reps")
+        assertTrue(repsArr.length() >= 2)
+        assertTrue(repsArr.getJSONObject(0).getJSONArray("key_diffs").length() > 0)
+    }
+
+    @Test
+    fun rtmPoseDecodeSimccMatchesMmposeScoresAndCoords() {
+        val simccX = Array(17) { FloatArray(384) }
+        val simccY = Array(17) { FloatArray(512) }
+        // Joints 0..5 clearly visible (peaks 0.72 / 0.68 -> conf 0.68)
+        for (j in 0..5) {
+            simccX[j][192] = 0.72f // crop x = 96 (center of 192)
+            simccY[j][256] = 0.68f // crop y = 128 (center of 256)
+        }
+        // Joint 6 occluded (peaks 0.12 / 0.18 -> conf 0.12)
+        simccX[6][100] = 0.12f
+        simccY[6][100] = 0.18f
+
+        val pf = RtmPoseOnnxBackend.decodeSimcc(
+            simccX = simccX,
+            simccY = simccY,
+            boxLeft = 100f,
+            boxTop = 200f,
+            boxWidth = 384f,
+            boxHeight = 512f
+        )
+        assertTrue("Expected frame valid with 6 visible joints", pf.valid)
+        assertEquals(0.68, pf.conf[0], 1e-4)
+        assertEquals(100.0 + 192.0, pf.x[0], 1e-3)
+        assertEquals(200.0 + 256.0, pf.y[0], 1e-3)
+        assertEquals(0.12, pf.conf[6], 1e-4)
+        assertTrue("Expected occluded joint < 0.3", pf.conf[6] < 0.3)
     }
 }

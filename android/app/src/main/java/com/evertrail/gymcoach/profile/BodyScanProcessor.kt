@@ -64,10 +64,16 @@ object BodyScanProcessor {
     /**
      * Full-body 5s scan: stand facing front (2s) then turn sideways (2s), head to feet in frame.
      */
-    fun scanFromFullClip(raw: PoseTrack, heightCm: Double, minConf: Double = 0.3): BodyProfile {
+    fun scanFromFullClip(raw: PoseTrack, heightCm: Double, minConf: Double = 0.50): BodyProfile {
         val tr = CleaningAndAngles.clean(raw, minConf = minConf)
-        val chains = chainSeries(tr, minConf)
-        val validChains = chains.filter { it.isFinite() }
+        var activeConf = minConf
+        var chains = chainSeries(tr, activeConf)
+        var validChains = chains.filter { it.isFinite() }
+        if (validChains.size < 5 && minConf > 0.30) {
+            activeConf = 0.30
+            chains = chainSeries(tr, activeConf)
+            validChains = chains.filter { it.isFinite() }
+        }
         if (validChains.size < 5) {
             throw IllegalArgumentException(
                 "Need at least 5 frames with head-to-feet visible for a full body scan (found ${validChains.size}). " +
@@ -80,24 +86,24 @@ object BodyScanProcessor {
         val cmPerPx = (0.891 * heightCm) / chainPx
 
         val neckPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(tr, KP.NOSE, KP.L_SHO, KP.NOSE, KP.R_SHO, minConf), 75.0
+            bilateralSegSeries(tr, KP.NOSE, KP.L_SHO, KP.NOSE, KP.R_SHO, activeConf), 75.0
         )
         val torsoPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(tr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, minConf), 75.0
+            bilateralSegSeries(tr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, activeConf), 75.0
         )
         val upperArmPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(tr, KP.L_SHO, KP.L_ELB, KP.R_SHO, KP.R_ELB, minConf), 75.0
+            bilateralSegSeries(tr, KP.L_SHO, KP.L_ELB, KP.R_SHO, KP.R_ELB, activeConf), 75.0
         )
         val forearmPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(tr, KP.L_ELB, KP.L_WRI, KP.R_ELB, KP.R_WRI, minConf), 75.0
+            bilateralSegSeries(tr, KP.L_ELB, KP.L_WRI, KP.R_ELB, KP.R_WRI, activeConf), 75.0
         )
         val thighPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(tr, KP.L_HIP, KP.L_KNEE, KP.R_HIP, KP.R_KNEE, minConf), 75.0
+            bilateralSegSeries(tr, KP.L_HIP, KP.L_KNEE, KP.R_HIP, KP.R_KNEE, activeConf), 75.0
         )
         val shinPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(tr, KP.L_KNEE, KP.L_ANK, KP.R_KNEE, KP.R_ANK, minConf), 75.0
+            bilateralSegSeries(tr, KP.L_KNEE, KP.L_ANK, KP.R_KNEE, KP.R_ANK, activeConf), 75.0
         )
-        val shoWidthPx = CleaningAndAngles.nanPercentile(shoulderWidthSeries(tr, minConf), 90.0)
+        val shoWidthPx = CleaningAndAngles.nanPercentile(shoulderWidthSeries(tr, activeConf), 90.0)
 
         fun cm(px: Double, lo: Double, hi: Double, fallback: Double): Double =
             (if (px.isFinite()) px * cmPerPx else fallback).coerceIn(lo, hi)
@@ -123,41 +129,54 @@ object BodyScanProcessor {
         upperRaw: PoseTrack,
         lowerRaw: PoseTrack,
         heightCm: Double,
-        minConf: Double = 0.3
+        minConf: Double = 0.50
     ): BodyProfile {
         val uTr = CleaningAndAngles.clean(upperRaw, minConf = minConf)
         val lTr = CleaningAndAngles.clean(lowerRaw, minConf = minConf)
-
-        val torsoUpperPx = CleaningAndAngles.nanMedian(
-            bilateralSegSeries(uTr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, minConf)
+        var upperConf = minConf
+        var torsoUpperPx = CleaningAndAngles.nanMedian(
+            bilateralSegSeries(uTr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, upperConf)
         )
+        if ((!torsoUpperPx.isFinite() || torsoUpperPx <= 10.0) && minConf > 0.30) {
+            upperConf = 0.30
+            torsoUpperPx = CleaningAndAngles.nanMedian(
+                bilateralSegSeries(uTr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, upperConf)
+            )
+        }
         if (!torsoUpperPx.isFinite() || torsoUpperPx <= 10.0) {
             throw IllegalArgumentException("Could not measure torso in the upper-body clip. Keep shoulders and hips visible.")
         }
 
-        val torsoLowerPx = CleaningAndAngles.nanMedian(
-            bilateralSegSeries(lTr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, minConf)
+        var lowerConf = minConf
+        var torsoLowerPx = CleaningAndAngles.nanMedian(
+            bilateralSegSeries(lTr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, lowerConf)
         )
+        if ((!torsoLowerPx.isFinite() || torsoLowerPx <= 10.0) && minConf > 0.30) {
+            lowerConf = 0.30
+            torsoLowerPx = CleaningAndAngles.nanMedian(
+                bilateralSegSeries(lTr, KP.L_SHO, KP.L_HIP, KP.R_SHO, KP.R_HIP, lowerConf)
+            )
+        }
         if (!torsoLowerPx.isFinite() || torsoLowerPx <= 10.0) {
             throw IllegalArgumentException("Could not measure torso in the lower-body clip. Keep shoulders and hips visible.")
         }
 
         val neckPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(uTr, KP.NOSE, KP.L_SHO, KP.NOSE, KP.R_SHO, minConf), 75.0
+            bilateralSegSeries(uTr, KP.NOSE, KP.L_SHO, KP.NOSE, KP.R_SHO, upperConf), 75.0
         )
         val upperArmPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(uTr, KP.L_SHO, KP.L_ELB, KP.R_SHO, KP.R_ELB, minConf), 75.0
+            bilateralSegSeries(uTr, KP.L_SHO, KP.L_ELB, KP.R_SHO, KP.R_ELB, upperConf), 75.0
         )
         val forearmPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(uTr, KP.L_ELB, KP.L_WRI, KP.R_ELB, KP.R_WRI, minConf), 75.0
+            bilateralSegSeries(uTr, KP.L_ELB, KP.L_WRI, KP.R_ELB, KP.R_WRI, upperConf), 75.0
         )
-        val shoWidthPx = CleaningAndAngles.nanPercentile(shoulderWidthSeries(uTr, minConf), 90.0)
+        val shoWidthPx = CleaningAndAngles.nanPercentile(shoulderWidthSeries(uTr, upperConf), 90.0)
 
         val thighPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(lTr, KP.L_HIP, KP.L_KNEE, KP.R_HIP, KP.R_KNEE, minConf), 75.0
+            bilateralSegSeries(lTr, KP.L_HIP, KP.L_KNEE, KP.R_HIP, KP.R_KNEE, lowerConf), 75.0
         )
         val shinPx = CleaningAndAngles.nanPercentile(
-            bilateralSegSeries(lTr, KP.L_KNEE, KP.L_ANK, KP.R_KNEE, KP.R_ANK, minConf), 75.0
+            bilateralSegSeries(lTr, KP.L_KNEE, KP.L_ANK, KP.R_KNEE, KP.R_ANK, lowerConf), 75.0
         )
 
         val neckR = if (neckPx.isFinite()) neckPx / torsoUpperPx else 0.112 / 0.288

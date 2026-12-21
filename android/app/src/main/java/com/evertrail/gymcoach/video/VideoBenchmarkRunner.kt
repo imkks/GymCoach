@@ -23,6 +23,7 @@ import com.evertrail.gymcoach.reference.DtwAligner
 import com.evertrail.gymcoach.reference.DtwAnalysisResult
 import com.evertrail.gymcoach.reference.ReferenceTemplate
 import com.evertrail.gymcoach.trainer.PoseTrack
+import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.trainer.VideoMeta
 import com.evertrail.gymcoach.trainer.WorkoutAnalyzer
 import com.evertrail.gymcoach.trainer.WorkoutResult
@@ -166,6 +167,7 @@ object VideoBenchmarkRunner {
         accelMode: AccelMode,
         maxDimension: Int,
         keepSnapshots: Boolean,
+        targetMaxFps: Double = 30.0,
         onProgress: (String, Float) -> Unit
     ): ExtractResult {
         val appContext = context.applicationContext
@@ -242,15 +244,15 @@ object VideoBenchmarkRunner {
                     } else 30.0
 
                     val rawSampleCount = when {
-                        durationSec > 0.05 -> (durationSec * min(sourceFps, 30.0)).roundToInt().coerceAtLeast(1)
+                        durationSec > 0.05 -> (durationSec * min(sourceFps, targetMaxFps)).roundToInt().coerceAtLeast(1)
                         totalFramesMeta != null && totalFramesMeta > 0 -> totalFramesMeta
                         else -> 300
                     }
                     val totalToProcess = rawSampleCount.coerceAtMost(MAX_SAMPLED_FRAMES)
                     val effectiveFps = if (durationSec > 0.05) {
-                        (totalToProcess / durationSec).coerceIn(1.0, 30.0)
+                        (totalToProcess / durationSec).coerceIn(1.0, targetMaxFps)
                     } else {
-                        min(sourceFps, 30.0)
+                        min(sourceFps, targetMaxFps)
                     }
                     val maxTimeUs = if (durationMs > 20L) (durationMs - 10L) * 1000L else Long.MAX_VALUE
                     var actualFps = effectiveFps
@@ -258,7 +260,9 @@ object VideoBenchmarkRunner {
 
                     var usedBatched = false
                     if (totalFramesMeta != null && totalFramesMeta > 0) {
-                        val baseStep = if (sourceFps > 45.0) (sourceFps / 30.0).roundToInt().coerceAtLeast(1) else 1
+                        val baseStep = if (sourceFps > targetMaxFps * 1.4) {
+                            (sourceFps / targetMaxFps).roundToInt().coerceAtLeast(1)
+                        } else 1
                         val step = max(baseStep, ceil(totalFramesMeta.toDouble() / MAX_SAMPLED_FRAMES).toInt())
                         if (step <= 4) {
                             val expectedCount = max(1, (totalFramesMeta + step - 1) / step)
@@ -471,11 +475,14 @@ object VideoBenchmarkRunner {
         maxDimension: Int = 720,
         overridesJson: String? = null,
         profile: BodyProfile? = null,
+        targetMaxFps: Double = 30.0,
+        trainingStyle: TrainingStyle = TrainingStyle.BALANCED,
         onProgress: (String, Float) -> Unit
     ): WorkoutRunOutput {
         val tStart = System.nanoTime()
         val ext = extractInternal(
-            context, videoUri, backendKind, accelMode, maxDimension, keepSnapshots = true, onProgress = onProgress
+            context, videoUri, backendKind, accelMode, maxDimension, keepSnapshots = true,
+            targetMaxFps = targetMaxFps, onProgress = onProgress
         )
         postProgress(onProgress, "Running rep counting & form scoring...", 0.97f)
         return withContext(Dispatchers.Default) {
@@ -485,7 +492,8 @@ object VideoBenchmarkRunner {
                 heightCm = heightCm,
                 exerciseOverride = exercise,
                 overridesJson = overridesJson,
-                profile = profile
+                profile = profile,
+                trainingStyle = trainingStyle
             )
             val jsonStr = result.toJson().toString(2)
             val mathNs = System.nanoTime() - tm0

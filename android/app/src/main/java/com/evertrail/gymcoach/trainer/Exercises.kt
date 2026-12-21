@@ -24,8 +24,8 @@ object Exercises {
             fixHi = "Lift a bit faster: {v1} s up, aim for {lo1} to {hi1}"),
         CheckSpec("squeeze", "Squeeze at top", "top_hold_s", "ge", "mid", 0.5, good = 0.6, bad = 0.2,
             fix = "Squeeze at the top: hold {v1} s, aim for {good1}"),
-        CheckSpec("lower_time", "Lowering time", "lower_s", "ge", "end", 1.5, good = 2.0, bad = 1.0,
-            fix = "Lower slower: {v1} s down, aim for {good0} s")
+        CheckSpec("lower_time", "Lowering time", "lower_s", "ge", "end", 0.75, good = 1.6, bad = 0.7,
+            fix = "Lower slower: {v1} s down, aim for {good1} s")
     )
 
     val SQUAT = listOf(
@@ -35,6 +35,10 @@ object Exercises {
             fix = "Keep your chest up: torso leaned {v0} deg, keep it under {good0}"),
         CheckSpec("knee_bend", "Knee bend", "knee_min_deg", "le", "mid", 1.0, good = 100.0, bad = 140.0,
             fix = "Bend your knees more: {v0} deg at the bottom, aim for {good0}"),
+        CheckSpec("lockout", "Full lockout", "knee_max_deg", "ge", "end", 1.0, good = 165.0, bad = 145.0,
+            fix = "Stand all the way up at the top: knees at {v0} deg, aim for {good0}+"),
+        CheckSpec("heels_planted", "Heels planted", "heel_rise_cm", "le", "mid", 1.0, good = 2.5, bad = 7.0,
+            fix = "Keep your heels planted: they rose {v1} cm, keep under {good1}"),
         CheckSpec("descent", "Controlled descent", "lower_s", "ge", "mid", 1.0, good = 1.5, bad = 0.6,
             fix = "Lower slower: {v1} s down, aim for {good1} s"),
         CheckSpec("ascent", "Ascent time", "lift_s", "range", "end", 0.5, range = doubleArrayOf(0.3, 0.6, 2.5, 4.0),
@@ -60,8 +64,10 @@ object Exercises {
             fix = "Go lower: elbows at {v0} deg, aim for {good0} or less"),
         CheckSpec("lockout", "Full lockout", "elbow_max_deg", "ge", "start", 1.0, good = 165.0, bad = 145.0,
             fix = "Fully straighten your arms at the top: {v0} deg, aim for {good0}+"),
-        CheckSpec("body_line", "Straight body line", "body_line_min_deg", "ge", "end", 2.0, good = 165.0, bad = 145.0,
-            fix = "Keep your body in one line: hips off by {d0} deg"),
+        CheckSpec("body_line", "Straight body line", "body_line_signed_deg", "range", "end", 2.0,
+            range = doubleArrayOf(-25.0, -12.0, 12.0, 25.0),
+            fixLo = "Lower your hips (piking {v0} deg): keep your body in one straight line",
+            fixHi = "Brace your core (hips sagging {v0} deg): keep your body in one straight line"),
         CheckSpec("descent", "Controlled descent", "lower_s", "ge", "mid", 1.0, good = 1.0, bad = 0.4,
             fix = "Lower slower: {v1} s down, aim for {good1} s"),
         CheckSpec("press_time", "Press time", "lift_s", "range", "end", 0.5, range = doubleArrayOf(0.2, 0.5, 2.0, 3.5),
@@ -88,6 +94,8 @@ object Exercises {
     val DEADLIFT = listOf(
         CheckSpec("lockout", "Full lockout", "hip_angle_max_deg", "ge", "mid", 1.5, good = 170.0, bad = 150.0,
             fix = "Stand all the way up: hips open to {v0} deg, aim for {good0}+"),
+        CheckSpec("hinge_depth", "Hinge depth", "hip_angle_min_deg", "le", "start", 1.0, good = 105.0, bad = 140.0,
+            fix = "Hinge deeper at the hips: min hip angle {v0} deg, aim for {good0} or less"),
         CheckSpec("hips_shoot", "Hips and chest rise together", "hip_rise_lead_s", "le", "mid", 2.0, good = 0.15, bad = 0.5,
             fix = "Your hips shot up {v2} s before your shoulders: push the floor away, keep it under {good2} s"),
         CheckSpec("straight_arms", "Arms stay straight", "elbow_min_deg", "ge", "end", 1.0, good = 165.0, bad = 140.0,
@@ -129,7 +137,7 @@ object Exercises {
         CheckSpec("lift_time", "Pull time", "lift_s", "range", "mid", 0.5, range = doubleArrayOf(0.3, 0.7, 3.0, 5.0),
             fixLo = "Pull under control: {v1} s, aim for {lo1} to {hi1}",
             fixHi = "Pull a bit faster: {v1} s, aim for {lo1} to {hi1}"),
-        CheckSpec("lower_time", "Controlled lowering", "lower_s", "ge", "end", 1.5, good = 1.5, bad = 0.7,
+        CheckSpec("lower_time", "Controlled lowering", "lower_s", "ge", "end", 0.75, good = 1.5, bad = 0.7,
             fix = "Lower slower: {v1} s down, aim for {good1} s")
     )
 
@@ -161,8 +169,10 @@ object Exercises {
         CheckSpec("lift_time", "Raise time", "lift_s", "range", "mid", 0.5, range = doubleArrayOf(0.3, 0.8, 2.5, 4.0),
             fixLo = "Raise under control: {v1} s, aim for {lo1} to {hi1}",
             fixHi = "Raise a bit faster: {v1} s, aim for {lo1} to {hi1}"),
-        CheckSpec("lower_time", "Controlled lowering", "lower_s", "ge", "end", 1.0, good = 2.0, bad = 1.0,
-            fix = "Lower slower: {v1} s down, aim for {good0} s")
+        CheckSpec("symmetry", "Left/right symmetry", "wrist_symmetry_cm", "le", "mid", 1.0, good = 5.0, bad = 14.0,
+            fix = "Keep both arms level: left/right differed by {v0} cm, keep under {good0}"),
+        CheckSpec("lower_time", "Controlled lowering", "lower_s", "ge", "end", 0.75, good = 1.6, bad = 0.7,
+            fix = "Lower slower: {v1} s down, aim for {good1} s")
     )
 
     private val UPPER_REQ = listOf("sho", "elb", "wri", "hip")
@@ -237,8 +247,55 @@ object Exercises {
     }
 
     /**
-     * Adjust squat/lunge torso-lean thresholds based on the user's femur/torso ratio.
-     * Long-femur lifters naturally lean farther forward to keep the bar over mid-foot.
+     * Adjust tempo targets and weights to match the user's training style.
+     */
+    fun applyTrainingStyle(
+        presets: Map<String, ExercisePreset>,
+        style: TrainingStyle
+    ): Map<String, ExercisePreset> {
+        if (style == TrainingStyle.BALANCED) return presets
+        val tempoMetrics = setOf("lift_s", "lower_s", "top_hold_s")
+        val out = LinkedHashMap<String, ExercisePreset>(presets.size)
+        presets.forEach { (key, preset) ->
+            val updatedItems = preset.items.map { item ->
+                if (item.metric !in tempoMetrics) {
+                    item
+                } else {
+                    when (style) {
+                        TrainingStyle.CONTROLLED -> {
+                            val newWeight = item.weight * 1.25
+                            if (item.metric == "lower_s" && item.kind == "ge") {
+                                item.copy(good = item.good + 0.4, bad = item.bad + 0.2, weight = newWeight)
+                            } else {
+                                item.copy(weight = newWeight)
+                            }
+                        }
+                        TrainingStyle.EXPLOSIVE -> {
+                            val newWeight = item.weight * 0.4
+                            when {
+                                item.metric == "lower_s" && item.kind == "ge" ->
+                                    item.copy(good = item.good * 0.65, bad = item.bad * 0.60, weight = newWeight)
+                                item.metric == "lift_s" && item.kind == "range" && item.range != null && item.range.size == 4 -> {
+                                    val r = item.range.copyOf()
+                                    r[0] = minOf(r[0], 0.15)
+                                    r[1] = minOf(r[1], 0.35)
+                                    item.copy(range = r, weight = newWeight)
+                                }
+                                else -> item.copy(weight = newWeight)
+                            }
+                        }
+                        TrainingStyle.BALANCED -> item
+                    }
+                }
+            }
+            out[key] = preset.copy(items = updatedItems)
+        }
+        return out
+    }
+
+    /**
+     * Adjust squat/lunge torso-lean thresholds, deadlift bar drift, and upper-body minRangeCm
+     * based on the user's saved BodyProfile segment proportions.
      */
     fun adjustForProfile(
         presets: Map<String, ExercisePreset>,
@@ -247,12 +304,11 @@ object Exercises {
         if (profile == null) return presets to emptyList()
         val ratio = profile.thighToTorso
         val delta = (ratio - 0.85).coerceIn(-0.15, 0.25)
-        if (abs(delta) < 0.03) return presets to emptyList()
 
         val out = LinkedHashMap<String, ExercisePreset>(presets)
         val notes = ArrayList<String>()
 
-        fun shiftItem(exKey: String, itemId: String, shiftDeg: Double, label: String) {
+        fun shiftItem(exKey: String, itemId: String, shiftDeg: Double, label: String, unit: String = "°") {
             val preset = out[exKey] ?: return
             val updatedItems = preset.items.map { it ->
                 if (it.id == itemId) it.copy(good = it.good + shiftDeg, bad = it.bad + shiftDeg) else it
@@ -262,16 +318,42 @@ object Exercises {
             notes.add(
                 String.format(
                     Locale.US,
-                    "%s adjusted %s%d° for femur/torso ratio %.2f",
-                    label, signStr, shiftDeg.roundToInt(), ratio
+                    "%s adjusted %s%d%s for femur/torso ratio %.2f",
+                    label, signStr, shiftDeg.roundToInt(), unit, ratio
                 )
             )
         }
 
-        val squatShift = (delta * 40.0).coerceIn(-5.0, 12.0)
-        shiftItem("squat", "torso", squatShift, "Squat torso lean threshold")
-        val lungeShift = (delta * 20.0).coerceIn(-3.0, 6.0)
-        shiftItem("lunge", "upright", lungeShift, "Lunge torso lean threshold")
+        if (abs(delta) >= 0.03) {
+            val squatShift = (delta * 40.0).coerceIn(-5.0, 12.0)
+            shiftItem("squat", "torso", squatShift, "Squat torso lean threshold")
+            val lungeShift = (delta * 20.0).coerceIn(-3.0, 6.0)
+            shiftItem("lunge", "upright", lungeShift, "Lunge torso lean threshold")
+            if (delta > 0.0) {
+                val dlShift = (delta * 16.0).coerceIn(0.0, 4.0)
+                if (dlShift >= 0.5) {
+                    shiftItem("deadlift", "bar_close", dlShift, "Deadlift bar-close tolerance", unit = " cm")
+                }
+            }
+        }
+
+        val armLen = profile.upperArmCm + profile.forearmCm
+        if (armLen.isFinite() && armLen > 20.0) {
+            val armScale = (armLen / 59.0).coerceIn(0.80, 1.25)
+            if (abs(armScale - 1.0) >= 0.05) {
+                for (exKey in listOf("curl", "press", "lateral_raise")) {
+                    val p = out[exKey] ?: continue
+                    out[exKey] = p.copy(minRangeCm = p.minRangeCm * armScale)
+                }
+                notes.add(
+                    String.format(
+                        Locale.US,
+                        "Upper-body rep range scaled %.0f%% for arm length %.0f cm",
+                        armScale * 100.0, armLen
+                    )
+                )
+            }
+        }
 
         return out to notes
     }

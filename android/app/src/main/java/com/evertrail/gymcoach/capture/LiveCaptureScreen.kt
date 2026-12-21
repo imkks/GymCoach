@@ -66,6 +66,7 @@ import com.evertrail.gymcoach.pose.RtmPoseOnnxBackend
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.trainer.Exercises
 import com.evertrail.gymcoach.trainer.KP
+import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
@@ -127,6 +128,7 @@ fun LiveCaptureScreen(
     accelMode: AccelMode,
     profile: BodyProfile?,
     overridesJson: String?,
+    trainingStyle: TrainingStyle = TrainingStyle.BALANCED,
     onExerciseChange: (String) -> Unit,
     onSetFinished: (WorkoutRunOutput) -> Unit,
     onBack: () -> Unit
@@ -370,7 +372,8 @@ fun LiveCaptureScreen(
                         backendLabel = backendKind.label,
                         activeAccel = activeAccelName.ifBlank { accelMode.label },
                         profile = curProfile,
-                        overridesJson = overridesJson
+                        overridesJson = overridesJson,
+                        trainingStyle = trainingStyle
                     )
                 }
                 onSetFinished(out)
