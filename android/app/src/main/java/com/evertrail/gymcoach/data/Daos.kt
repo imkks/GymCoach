@@ -18,6 +18,10 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercises WHERE id = :id AND deletedAt IS NULL")
     suspend fun getById(id: String): ExerciseEntity?
 
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM exercises ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<ExerciseEntity>
+
     @Query("UPDATE exercises SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
@@ -25,6 +29,7 @@ interface ExerciseDao {
 @Dao
 interface WorkoutDao {
     @Upsert suspend fun upsert(workout: WorkoutEntity)
+    @Upsert suspend fun upsertAll(workouts: List<WorkoutEntity>)
 
     @Query("SELECT * FROM workouts WHERE deletedAt IS NULL ORDER BY startedAt DESC")
     fun observeAll(): Flow<List<WorkoutEntity>>
@@ -52,6 +57,10 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE id = :id AND deletedAt IS NULL")
     suspend fun getById(id: String): WorkoutEntity?
 
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM workouts ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<WorkoutEntity>
+
     @Query("UPDATE workouts SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
@@ -59,6 +68,7 @@ interface WorkoutDao {
 @Dao
 interface RoutineDao {
     @Upsert suspend fun upsert(routine: RoutineEntity)
+    @Upsert suspend fun upsertAll(routines: List<RoutineEntity>)
 
     @Query("SELECT * FROM routines WHERE deletedAt IS NULL ORDER BY orderIndex, name")
     fun observeAll(): Flow<List<RoutineEntity>>
@@ -68,6 +78,10 @@ interface RoutineDao {
 
     @Query("SELECT COUNT(*) FROM routines WHERE isTemplate = 1 AND deletedAt IS NULL")
     suspend fun templateCount(): Int
+
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM routines ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<RoutineEntity>
 
     @Query("UPDATE routines SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
@@ -90,6 +104,10 @@ interface RoutineExerciseDao {
     )
     suspend fun getForRoutine(routineId: String): List<RoutineExerciseEntity>
 
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM routine_exercises ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<RoutineExerciseEntity>
+
     @Query("UPDATE routine_exercises SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 
@@ -102,6 +120,11 @@ interface RoutineExerciseDao {
 @Dao
 interface WorkoutExerciseDao {
     @Upsert suspend fun upsert(workoutExercise: WorkoutExerciseEntity)
+    @Upsert suspend fun upsertAll(workoutExercises: List<WorkoutExerciseEntity>)
+
+    /** All non-deleted workout exercises (progress joins). */
+    @Query("SELECT * FROM workout_exercises WHERE deletedAt IS NULL ORDER BY orderIndex")
+    fun observeAll(): Flow<List<WorkoutExerciseEntity>>
 
     @Query(
         "SELECT * FROM workout_exercises WHERE workoutId = :workoutId " +
@@ -118,6 +141,10 @@ interface WorkoutExerciseDao {
     @Query("SELECT * FROM workout_exercises WHERE id = :id AND deletedAt IS NULL")
     suspend fun getById(id: String): WorkoutExerciseEntity?
 
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM workout_exercises ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<WorkoutExerciseEntity>
+
     @Query("UPDATE workout_exercises SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
@@ -125,6 +152,11 @@ interface WorkoutExerciseDao {
 @Dao
 interface SetEntryDao {
     @Upsert suspend fun upsert(setEntry: SetEntryEntity)
+    @Upsert suspend fun upsertAll(setEntries: List<SetEntryEntity>)
+
+    /** All non-deleted sets (progress joins). */
+    @Query("SELECT * FROM set_entries WHERE deletedAt IS NULL ORDER BY orderIndex")
+    fun observeAll(): Flow<List<SetEntryEntity>>
 
     @Query(
         "SELECT * FROM set_entries WHERE workoutExerciseId = :workoutExerciseId " +
@@ -176,6 +208,10 @@ interface SetEntryDao {
     )
     suspend fun getCompletedForWorkout(workoutId: String): List<SetEntryEntity>
 
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM set_entries ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<SetEntryEntity>
+
     @Query("UPDATE set_entries SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
@@ -183,6 +219,7 @@ interface SetEntryDao {
 @Dao
 interface FormAnalysisDao {
     @Upsert suspend fun upsert(analysis: FormAnalysisEntity)
+    @Upsert suspend fun upsertAll(analyses: List<FormAnalysisEntity>)
 
     @Query("SELECT * FROM form_analyses WHERE deletedAt IS NULL ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<FormAnalysisEntity>>
@@ -199,6 +236,10 @@ interface FormAnalysisDao {
     )
     fun observeForExerciseId(exerciseId: String): Flow<List<FormAnalysisEntity>>
 
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM form_analyses ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<FormAnalysisEntity>
+
     @Query("UPDATE form_analyses SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
@@ -206,6 +247,7 @@ interface FormAnalysisDao {
 @Dao
 interface BodyMetricDao {
     @Upsert suspend fun upsert(metric: BodyMetricEntity)
+    @Upsert suspend fun upsertAll(metrics: List<BodyMetricEntity>)
 
     @Query(
         "SELECT * FROM body_metrics WHERE deletedAt IS NULL " +
@@ -218,6 +260,10 @@ interface BodyMetricDao {
             "ORDER BY recordedAt DESC"
     )
     fun observeForType(type: String): Flow<List<BodyMetricEntity>>
+
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM body_metrics ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<BodyMetricEntity>
 
     @Query("UPDATE body_metrics SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)

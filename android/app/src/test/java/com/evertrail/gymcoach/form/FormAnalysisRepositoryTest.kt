@@ -31,6 +31,13 @@ class FormAnalysisRepositoryTest {
             upserted += analysis
         }
 
+        override suspend fun upsertAll(analyses: List<FormAnalysisEntity>) {
+            upserted += analyses
+        }
+
+        override suspend fun getAllIncludingDeleted(): List<FormAnalysisEntity> =
+            upserted.toList()
+
         override fun observeAll(): Flow<List<FormAnalysisEntity>> = flowOf(upserted)
         override fun observeForExercise(exerciseKey: String): Flow<List<FormAnalysisEntity>> =
             flowOf(upserted.filter { it.exerciseKey == exerciseKey })

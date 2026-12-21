@@ -32,6 +32,10 @@ import com.evertrail.gymcoach.capture.LiveBodyScanScreen
 import com.evertrail.gymcoach.feature.body.BodyMetricsViewModel
 import com.evertrail.gymcoach.feature.library.LibraryViewModel
 import com.evertrail.gymcoach.feature.train.TrainViewModel
+import com.evertrail.gymcoach.data.transfer.ExportImport
+import com.evertrail.gymcoach.data.transfer.TransferRepository
+import com.evertrail.gymcoach.feature.progress.ProgressViewModel
+import com.evertrail.gymcoach.feature.today.TodayViewModel
 import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
 import com.evertrail.gymcoach.capture.LiveCaptureScreen
 import com.evertrail.gymcoach.data.FormAnalysisRepository
@@ -59,6 +63,8 @@ import com.evertrail.gymcoach.ui.screens.ExerciseDetailScreen
 import com.evertrail.gymcoach.ui.screens.ExerciseLibraryScreen
 import com.evertrail.gymcoach.ui.screens.FormHistoryScreen
 import com.evertrail.gymcoach.ui.screens.ProfileEngineLabScreen
+import com.evertrail.gymcoach.ui.screens.ProgressScreen
+import com.evertrail.gymcoach.ui.screens.TodayScreen
 import com.evertrail.gymcoach.ui.screens.SetAnalysisScreen
 import com.evertrail.gymcoach.ui.theme.GymCoachTheme
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -66,9 +72,13 @@ import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.video.VideoBenchmarkRunner
 import com.evertrail.gymcoach.video.WorkoutRunOutput
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class AppRoute {
+    TODAY,
+    PROGRESS,
     HOME,
     LIBRARY,
     EXERCISE_DETAIL,
@@ -150,8 +160,15 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     var pendingFormLink by remember { mutableStateOf<PendingFormLink?>(null) }
     var showFormHistory by remember { mutableStateOf(false) }
 
+    // Progress + Today (Batch 5): aggregation, streaks, export/import.
+    val todayViewModel: TodayViewModel = viewModel(factory = TodayViewModel.factory(context))
+    val progressViewModel: ProgressViewModel =
+        viewModel(factory = ProgressViewModel.factory(context))
+    var transferStatus by remember { mutableStateOf<String?>(null) }
+    val transferRepository = remember { TransferRepository.create(context) }
+
     // Navigation state
-    var selectedTab by remember { mutableStateOf(AppTab.HOME) }
+    var selectedTab by remember { mutableStateOf(AppTab.TODAY) }
     var activeAnalysisId by remember { mutableStateOf<Long?>(null) }
     var showBodyScan by remember { mutableStateOf(false) }
     var showCalculators by remember { mutableStateOf(false) }
@@ -310,7 +327,81 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || activeAnalysisId != null || selectedTab == AppTab.LIVE || libraryState.selectedExercise != null) {
+    // Export/import (Batch 5): user picks the file; data never leaves the
+    // device except into the document they chose.
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            transferStatus = "Exporting…"
+            scope.launch {
+                transferStatus = try {
+                    val json = withContext(Dispatchers.IO) {
+                        ExportImport.toJson(transferRepository.exportBundle())
+                    }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open the selected file")
+                    }
+                    "Exported JSON backup."
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    "Export failed: ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            transferStatus = "Exporting…"
+            scope.launch {
+                transferStatus = try {
+                    val csv = withContext(Dispatchers.IO) {
+                        ExportImport.workoutsCsv(transferRepository.exportBundle())
+                    }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(csv.toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open the selected file")
+                    }
+                    "Exported workout CSV."
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    "Export failed: ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            transferStatus = "Importing…"
+            scope.launch {
+                transferStatus = try {
+                    val result = withContext(Dispatchers.IO) {
+                        val text = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Could not open the selected file")
+                        transferRepository.importBundle(ExportImport.fromJson(text))
+                    }
+                    "Import done: ${result.inserted} added, ${result.updated} updated, " +
+                        "${result.skipped} unchanged."
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    "Import failed: ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
         when {
             showLiveBodyScan -> showLiveBodyScan = false
             showCalculators -> showCalculators = false
@@ -333,6 +424,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     showActiveWorkout = true
                 }
             }
+            selectedTab == AppTab.CUSTOM -> selectedTab = AppTab.HOME
         }
     }
 
@@ -348,15 +440,18 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         selectedTab == AppTab.LIBRARY && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
         selectedTab == AppTab.LIBRARY -> AppRoute.LIBRARY
         selectedTab == AppTab.TRAIN -> AppRoute.TRAIN
+        selectedTab == AppTab.TODAY -> AppRoute.TODAY
+        selectedTab == AppTab.PROGRESS -> AppRoute.PROGRESS
         selectedTab == AppTab.LIVE -> AppRoute.LIVE
         selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
         selectedTab == AppTab.PROFILE -> AppRoute.PROFILE
         else -> AppRoute.HOME
     }
-    val showBottomBar = currentRoute == AppRoute.HOME ||
+    val showBottomBar = currentRoute == AppRoute.TODAY ||
+        currentRoute == AppRoute.HOME ||
         currentRoute == AppRoute.LIBRARY ||
         currentRoute == AppRoute.TRAIN ||
-        currentRoute == AppRoute.CUSTOM ||
+        currentRoute == AppRoute.PROGRESS ||
         currentRoute == AppRoute.PROFILE
 
     Scaffold(
@@ -737,6 +832,48 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         BodyMetricsScreen(viewModel = bodyMetricsViewModel)
                     }
 
+                    AppRoute.TODAY -> {
+                        TodayScreen(
+                            viewModel = todayViewModel,
+                            onStartEmpty = {
+                                activeWorkoutViewModel.startEmpty()
+                                showActiveWorkout = true
+                            },
+                            onStartRoutine = { routine ->
+                                activeWorkoutViewModel.startFromRoutine(routine)
+                                showActiveWorkout = true
+                            },
+                            onResumeActive = { showActiveWorkout = true },
+                            onOpenTrain = { selectedTab = AppTab.TRAIN },
+                            onOpenProgress = { selectedTab = AppTab.PROGRESS },
+                            onOpenLiveCoach = { selectedTab = AppTab.HOME },
+                            onOpenCalculators = { showCalculators = true },
+                            onOpenBodyMetrics = { showBodyMetrics = true },
+                            onExportJson = {
+                                runCatching { exportJsonLauncher.launch("gymcoach-export.json") }
+                                    .onFailure { transferStatus = "Could not open file picker: ${it.message}" }
+                            },
+                            onExportCsv = {
+                                runCatching { exportCsvLauncher.launch("gymcoach-workouts.csv") }
+                                    .onFailure { transferStatus = "Could not open file picker: ${it.message}" }
+                            },
+                            onImport = {
+                                runCatching {
+                                    importLauncher.launch(
+                                        arrayOf("application/json", "text/plain", "*/*")
+                                    )
+                                }.onFailure {
+                                    transferStatus = "Could not open file picker: ${it.message}"
+                                }
+                            },
+                            transferStatus = transferStatus
+                        )
+                    }
+
+                    AppRoute.PROGRESS -> {
+                        ProgressScreen(viewModel = progressViewModel)
+                    }
+
                     AppRoute.HOME -> {
                         CoachHomeScreen(
                             bodyProfile = bodyProfile,
@@ -759,7 +896,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             hasLastVideo = lastVideoUri != null,
                             onRerunLastVideo = { lastVideoUri?.let { runVideoAnalysis(it) } },
                             onOpenBodyScan = { showBodyScan = true },
-                            onOpenSet = { id -> activeAnalysisId = id }
+                            onOpenSet = { id -> activeAnalysisId = id },
+                            onOpenCustom = { selectedTab = AppTab.CUSTOM }
                         )
                     }
                 }

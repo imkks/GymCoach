@@ -48,6 +48,7 @@ fun CoachHomeScreen(
     onAnalyzeVideo: () -> Unit,
     onOpenBodyScan: () -> Unit,
     onOpenSet: (Long) -> Unit,
+    onOpenCustom: () -> Unit = {},
     modifier: Modifier = Modifier,
     hasLastVideo: Boolean = false,
     onRerunLastVideo: () -> Unit = {}
@@ -162,6 +163,13 @@ fun CoachHomeScreen(
                 text = if (analyzing) "Analyzing Video..." else "Analyze Gym Video",
                 icon = GymIcons.VideoLibrary,
                 onClick = onAnalyzeVideo,
+                enabled = !analyzing,
+                modifier = Modifier.fillMaxWidth()
+            )
+            GymSecondaryButton(
+                text = "Custom Exercise (DTW)",
+                icon = GymIcons.CustomTune,
+                onClick = onOpenCustom,
                 enabled = !analyzing,
                 modifier = Modifier.fillMaxWidth()
             )

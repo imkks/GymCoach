@@ -329,4 +329,21 @@ object GymIcons {
             moveTo(20.5f, 12f); verticalLineTo(14.5f)
         }
     }
+
+    val Calendar: ImageVector by lazy {
+        strokeIcon("Calendar") {
+            moveTo(4f, 6f); horizontalLineTo(20f); verticalLineTo(20f)
+            horizontalLineTo(4f); close()
+            moveTo(4f, 10.5f); horizontalLineTo(20f)
+            moveTo(8f, 3.5f); verticalLineTo(8f)
+            moveTo(16f, 3.5f); verticalLineTo(8f)
+        }
+    }
+
+    val Chart: ImageVector by lazy {
+        strokeIcon("Chart") {
+            moveTo(4f, 4f); verticalLineTo(20f); horizontalLineTo(20f)
+            moveTo(7.5f, 16f); lineTo(11f, 11.5f); lineTo(14f, 13.5f); lineTo(18f, 8f)
+        }
+    }
 }
