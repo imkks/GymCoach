@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.evertrail.gymcoach.capture.LiveBodyScanScreen
+import com.evertrail.gymcoach.feature.library.LibraryViewModel
 import com.evertrail.gymcoach.capture.LiveCaptureScreen
 import com.evertrail.gymcoach.llm.LlmCoachClient
 import com.evertrail.gymcoach.pose.AccelMode
@@ -44,6 +45,8 @@ import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.screens.BodyScanScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
+import com.evertrail.gymcoach.ui.screens.ExerciseDetailScreen
+import com.evertrail.gymcoach.ui.screens.ExerciseLibraryScreen
 import com.evertrail.gymcoach.ui.screens.ProfileEngineLabScreen
 import com.evertrail.gymcoach.ui.screens.SetAnalysisScreen
 import com.evertrail.gymcoach.ui.theme.GymCoachTheme
@@ -56,6 +59,8 @@ import kotlinx.coroutines.launch
 
 private enum class AppRoute {
     HOME,
+    LIBRARY,
+    EXERCISE_DETAIL,
     LIVE,
     CUSTOM,
     PROFILE,
@@ -96,6 +101,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
 
     val hasEnvKey = remember { BuildConfig.DEEPSEEK_API_KEY.isNotBlank() }
     var deepseekKey by remember { mutableStateOf(BuildConfig.DEEPSEEK_API_KEY) }
+
+    // Exercise library (Batch 1): seeded catalog, favorites, custom exercises.
+    val libraryViewModel: LibraryViewModel =
+        viewModel(factory = LibraryViewModel.factory(context))
+    val libraryState by libraryViewModel.state.collectAsStateWithLifecycle()
 
     // Navigation state
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
@@ -225,11 +235,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || activeAnalysisId != null || selectedTab == AppTab.LIVE) {
+    BackHandler(enabled = showLiveBodyScan || showBodyScan || activeAnalysisId != null || selectedTab == AppTab.LIVE || libraryState.selectedExercise != null) {
         when {
             showLiveBodyScan -> showLiveBodyScan = false
             showBodyScan -> showBodyScan = false
             activeAnalysisId != null -> activeAnalysisId = null
+            libraryState.selectedExercise != null -> libraryViewModel.selectExercise(null)
             selectedTab == AppTab.LIVE -> selectedTab = AppTab.HOME
         }
     }
@@ -239,12 +250,15 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         showLiveBodyScan -> AppRoute.LIVE_BODY_SCAN
         showBodyScan -> AppRoute.BODY_SCAN
         activeRecord != null -> AppRoute.SET_ANALYSIS
+        selectedTab == AppTab.LIBRARY && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
+        selectedTab == AppTab.LIBRARY -> AppRoute.LIBRARY
         selectedTab == AppTab.LIVE -> AppRoute.LIVE
         selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
         selectedTab == AppTab.PROFILE -> AppRoute.PROFILE
         else -> AppRoute.HOME
     }
     val showBottomBar = currentRoute == AppRoute.HOME ||
+        currentRoute == AppRoute.LIBRARY ||
         currentRoute == AppRoute.CUSTOM ||
         currentRoute == AppRoute.PROFILE
 
@@ -256,6 +270,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     selectedTab = selectedTab,
                     onSelectTab = { tab ->
                         activeAnalysisId = null
+                        libraryViewModel.selectExercise(null)
                         showBodyScan = false
                         showLiveBodyScan = false
                         selectedTab = tab
@@ -435,6 +450,40 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             },
                             onBack = { selectedTab = AppTab.HOME }
                         )
+                    }
+
+                    AppRoute.LIBRARY -> {
+                        ExerciseLibraryScreen(
+                            state = libraryState,
+                            onQueryChange = libraryViewModel::onQueryChange,
+                            onMuscleChange = libraryViewModel::onMuscleChange,
+                            onEquipmentChange = libraryViewModel::onEquipmentChange,
+                            onDifficultyChange = libraryViewModel::onDifficultyChange,
+                            onFavoritesOnlyChange = libraryViewModel::onFavoritesOnlyChange,
+                            onToggleFavorite = libraryViewModel::toggleFavorite,
+                            onOpenExercise = { libraryViewModel.selectExercise(it) },
+                            onCreateCustom = libraryViewModel::createCustom
+                        )
+                    }
+
+                    AppRoute.EXERCISE_DETAIL -> {
+                        libraryState.selectedExercise?.let { selected ->
+                            val alternativeSlugs = selected.alternatives
+                                .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                            ExerciseDetailScreen(
+                                exercise = selected,
+                                alternatives = libraryState.allExercises
+                                    .filter { it.slug in alternativeSlugs },
+                                onToggleFavorite = { libraryViewModel.toggleFavorite(selected.id) },
+                                onOpenAlternative = { libraryViewModel.selectExercise(it) },
+                                onBack = { libraryViewModel.selectExercise(null) },
+                                onStartFormCheck = { presetKey ->
+                                    viewModel.setExercise(presetKey)
+                                    libraryViewModel.selectExercise(null)
+                                    selectedTab = AppTab.LIVE
+                                }
+                            )
+                        }
                     }
 
                     AppRoute.CUSTOM -> {

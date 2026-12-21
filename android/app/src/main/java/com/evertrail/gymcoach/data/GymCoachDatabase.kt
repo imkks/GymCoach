@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -14,7 +16,7 @@ import androidx.room.RoomDatabase
         FormAnalysisEntity::class,
         BodyMetricEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class GymCoachDatabase : RoomDatabase() {
@@ -26,6 +28,21 @@ abstract class GymCoachDatabase : RoomDatabase() {
     abstract fun bodyMetricDao(): BodyMetricDao
 
     companion object {
+        /** v2: catalog fields on exercises (Batch 1). */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exercises ADD COLUMN slug TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN aliases TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN cues TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN commonMistakes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN alternatives TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN defaultRestSec INTEGER NOT NULL DEFAULT 90")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN incrementKg REAL NOT NULL DEFAULT 2.5")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN catalogVersion INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_exercises_slug ON exercises (slug)")
+            }
+        }
+
         @Volatile
         private var instance: GymCoachDatabase? = null
 
@@ -35,7 +52,7 @@ abstract class GymCoachDatabase : RoomDatabase() {
                     context.applicationContext,
                     GymCoachDatabase::class.java,
                     "gymcoach.db"
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }
