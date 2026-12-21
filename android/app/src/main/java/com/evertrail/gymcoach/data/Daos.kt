@@ -193,6 +193,12 @@ interface FormAnalysisDao {
     )
     fun observeForExercise(exerciseKey: String): Flow<List<FormAnalysisEntity>>
 
+    @Query(
+        "SELECT * FROM form_analyses WHERE exerciseId = :exerciseId " +
+            "AND deletedAt IS NULL ORDER BY createdAt DESC"
+    )
+    fun observeForExerciseId(exerciseId: String): Flow<List<FormAnalysisEntity>>
+
     @Query("UPDATE form_analyses SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }

@@ -141,6 +141,7 @@ fun TrainScreen(
                         }
                     },
                     onDelete = { viewModel.deleteWorkout(workout.id) },
+                    formScores = state.formScores,
                     modifier = modifier
                 )
             }
