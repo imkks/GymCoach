@@ -58,6 +58,7 @@ import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 
@@ -66,7 +67,8 @@ import com.evertrail.gymcoach.ui.theme.GymMono
  * (weight / reps / type / completed), add/remove sets and exercises,
  * duplicate and delete. Stateless; [TrainScreen] wires the callbacks.
  * Weight/reps fields commit on focus loss so typing is never fought by
- * database re-emissions.
+ * database re-emissions. [formScores] maps a set entry id to its latest
+ * form score (Batch 4), shown as a badge on that set row.
  */
 @Composable
 fun WorkoutDetailScreen(
@@ -83,6 +85,7 @@ fun WorkoutDetailScreen(
     onRemoveExercise: (String) -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    formScores: Map<String, Int> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
@@ -247,6 +250,7 @@ fun WorkoutDetailScreen(
                             ?.takeIf { it.isNotBlank() }
                     ).joinToString(" • "),
                     sets = withSets.sets,
+                    formScores = formScores,
                     onUpdateSet = onUpdateSet,
                     onAddSet = { onAddSet(withSets.workoutExercise.id) },
                     onDeleteSet = onDeleteSet,
@@ -346,6 +350,7 @@ private fun WorkoutExerciseCard(
     exerciseName: String,
     exerciseSubtitle: String,
     sets: List<SetEntryEntity>,
+    formScores: Map<String, Int>,
     onUpdateSet: (SetEntryEntity) -> Unit,
     onAddSet: () -> Unit,
     onDeleteSet: (String) -> Unit,
@@ -426,6 +431,7 @@ private fun WorkoutExerciseCard(
                 SetRow(
                     set = set,
                     exerciseName = exerciseName,
+                    formScore = formScores[set.id],
                     onUpdateSet = onUpdateSet,
                     onDeleteSet = { onDeleteSet(set.id) }
                 )
@@ -457,6 +463,7 @@ private fun SetColumnLabel(text: String, modifier: Modifier = Modifier) {
 private fun SetRow(
     set: SetEntryEntity,
     exerciseName: String,
+    formScore: Int?,
     onUpdateSet: (SetEntryEntity) -> Unit,
     onDeleteSet: () -> Unit
 ) {
@@ -487,133 +494,168 @@ private fun SetRow(
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Set type: tap to cycle warmup -> working -> drop -> failure.
-        val (typeLabel, typeBg, typeFg) = detailSetTypeStyle(set.setType)
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .height(52.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(typeBg)
-                .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-                .clickable { onUpdateSet(set.copy(setType = nextSetType(set.setType))) }
-                .semantics {
-                    contentDescription =
-                        "$exerciseName set type ${set.setType}, tap to change"
-                },
-            contentAlignment = Alignment.Center
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = typeLabel,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = typeFg,
-                maxLines = 1
-            )
-        }
-
-        OutlinedTextField(
-            value = weightText,
-            onValueChange = { weightText = it },
-            placeholder = { Text("0", textAlign = TextAlign.Center) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = libraryTextFieldColors(),
-            textStyle = GymMono.Medium.copy(textAlign = TextAlign.Center),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Decimal,
-                imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-            modifier = Modifier
-                .width(76.dp)
-                .heightIn(min = 52.dp)
-                .onFocusChanged { focusState ->
-                    val wasFocused = weightFocused
-                    weightFocused = focusState.isFocused
-                    if (wasFocused && !focusState.isFocused) commitWeight()
-                }
-                .semantics { contentDescription = "$exerciseName weight in kilograms" }
-        )
-
-        OutlinedTextField(
-            value = repsText,
-            onValueChange = { repsText = it },
-            placeholder = { Text("0", textAlign = TextAlign.Center) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = libraryTextFieldColors(),
-            textStyle = GymMono.Medium.copy(textAlign = TextAlign.Center),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
-                imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-            modifier = Modifier
-                .width(56.dp)
-                .heightIn(min = 52.dp)
-                .onFocusChanged { focusState ->
-                    val wasFocused = repsFocused
-                    repsFocused = focusState.isFocused
-                    if (wasFocused && !focusState.isFocused) commitReps()
-                }
-                .semantics { contentDescription = "$exerciseName reps" }
-        )
-
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(if (completed) GymColors.Primary else GymColors.SurfaceContainerHigh)
-                .border(
-                    1.dp,
-                    if (completed) GymColors.Primary else GymColors.OutlineVariant,
-                    CircleShape
+            // Set type: tap to cycle warmup -> working -> drop -> failure.
+            val (typeLabel, typeBg, typeFg) = detailSetTypeStyle(set.setType)
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(typeBg)
+                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                    .clickable { onUpdateSet(set.copy(setType = nextSetType(set.setType))) }
+                    .semantics {
+                        contentDescription =
+                            "$exerciseName set type ${set.setType}, tap to change"
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = typeLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = typeFg,
+                    maxLines = 1
                 )
-                .clickable {
-                    onUpdateSet(
-                        set.copy(
-                            completedAt = if (completed) null
-                            else System.currentTimeMillis()
-                        )
-                    )
-                }
-                .semantics {
-                    contentDescription = if (completed) {
-                        "Mark $exerciseName set not completed"
-                    } else {
-                        "Mark $exerciseName set completed"
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = GymIcons.CheckCircle,
-                contentDescription = null,
-                tint = if (completed) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+            }
 
-        Box(
-            modifier = Modifier
-                .width(36.dp)
-                .height(52.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDeleteSet)
-                .semantics { contentDescription = "Delete $exerciseName set" },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "✕",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.Error
+            OutlinedTextField(
+                value = weightText,
+                onValueChange = { weightText = it },
+                placeholder = { Text("0", textAlign = TextAlign.Center) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = libraryTextFieldColors(),
+                textStyle = GymMono.Medium.copy(textAlign = TextAlign.Center),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .width(76.dp)
+                    .heightIn(min = 52.dp)
+                    .onFocusChanged { focusState ->
+                        val wasFocused = weightFocused
+                        weightFocused = focusState.isFocused
+                        if (wasFocused && !focusState.isFocused) commitWeight()
+                    }
+                    .semantics { contentDescription = "$exerciseName weight in kilograms" }
             )
+
+            OutlinedTextField(
+                value = repsText,
+                onValueChange = { repsText = it },
+                placeholder = { Text("0", textAlign = TextAlign.Center) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = libraryTextFieldColors(),
+                textStyle = GymMono.Medium.copy(textAlign = TextAlign.Center),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .width(56.dp)
+                    .heightIn(min = 52.dp)
+                    .onFocusChanged { focusState ->
+                        val wasFocused = repsFocused
+                        repsFocused = focusState.isFocused
+                        if (wasFocused && !focusState.isFocused) commitReps()
+                    }
+                    .semantics { contentDescription = "$exerciseName reps" }
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(if (completed) GymColors.Primary else GymColors.SurfaceContainerHigh)
+                    .border(
+                        1.dp,
+                        if (completed) GymColors.Primary else GymColors.OutlineVariant,
+                        CircleShape
+                    )
+                    .clickable {
+                        onUpdateSet(
+                            set.copy(
+                                completedAt = if (completed) null
+                                else System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    .semantics {
+                        contentDescription = if (completed) {
+                            "Mark $exerciseName set not completed"
+                        } else {
+                            "Mark $exerciseName set completed"
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = GymIcons.CheckCircle,
+                    contentDescription = null,
+                    tint = if (completed) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(52.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDeleteSet)
+                    .semantics { contentDescription = "Delete $exerciseName set" },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "✕",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.Error
+                )
+            }
         }
+        if (formScore != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                DetailFormScoreBadge(score = formScore, exerciseName = exerciseName)
+            }
+        }
+    }
+}
+
+/** Latest form score for a set, e.g. "Form 82", tinted by score band. */
+@Composable
+private fun DetailFormScoreBadge(score: Int, exerciseName: String) {
+    val accent = scoreAccentColor(score)
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(GymColors.SurfaceContainerHigh)
+            .border(1.dp, accent, CircleShape)
+            .semantics {
+                contentDescription = "Form score $score for $exerciseName set"
+            }
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = "Form $score",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold
+            ),
+            color = accent,
+            maxLines = 1
+        )
     }
 }
 

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.ExerciseRepository
+import com.evertrail.gymcoach.data.FormAnalysisRepository
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.RoutineExerciseEntity
 import com.evertrail.gymcoach.data.RoutineRepository
@@ -12,6 +13,7 @@ import com.evertrail.gymcoach.data.SetEntryEntity
 import com.evertrail.gymcoach.data.WorkoutEntity
 import com.evertrail.gymcoach.data.WorkoutExerciseEntity
 import com.evertrail.gymcoach.data.WorkoutRepository
+import com.evertrail.gymcoach.domain.FormHistory
 import com.evertrail.gymcoach.domain.LoggingMath
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,6 +72,8 @@ data class TrainUiState(
     val selectedWorkoutId: String? = null,
     val selectedWorkout: WorkoutEntity? = null,
     val selectedWorkoutExercises: List<WorkoutExerciseWithSets> = emptyList(),
+    /** Latest form score per set entry id (Batch 4); empty until loaded. */
+    val formScores: Map<String, Int> = emptyMap(),
     val errorMessage: String? = null
 ) {
     val templates: List<RoutineSummary> get() = routines.filter { it.routine.isTemplate }
@@ -90,6 +94,7 @@ class TrainViewModel(application: Application) : AndroidViewModel(application) {
     private val exerciseRepository = ExerciseRepository.create(application)
     private val routineRepository = RoutineRepository.create(application)
     private val workoutRepository = WorkoutRepository.create(application)
+    private val formAnalysisRepository = FormAnalysisRepository.create(application)
 
     private val _state = MutableStateFlow(TrainUiState())
     val state: StateFlow<TrainUiState> = _state.asStateFlow()
@@ -203,6 +208,23 @@ class TrainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             workoutRepository.activeWorkout.collect { active ->
                 _state.update { it.copy(activeWorkout = active) }
+            }
+        }
+
+        // Form scores (Batch 4): latest score per set entry, for badges
+        // on the workout-detail set rows. Ancillary to logging, so a
+        // failure here leaves the scores empty instead of breaking Train.
+        viewModelScope.launch {
+            try {
+                formAnalysisRepository.observeAll().collect { analyses ->
+                    _state.update {
+                        it.copy(formScores = FormHistory.latestScoreBySet(analyses))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep whatever scores (if any) were already loaded.
             }
         }
 

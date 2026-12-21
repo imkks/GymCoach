@@ -65,6 +65,7 @@ import com.evertrail.gymcoach.feature.workout.RestTimerState
 import com.evertrail.gymcoach.feature.workout.WorkoutSummaryUi
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
+import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -81,12 +82,25 @@ import java.util.Locale
  * (or process death) restores the workout.
  *
  * [onFinished] fires after the post-finish summary is dismissed.
+ *
+ * Form-check integration (Batch 4): [formScores] maps a set entry id to
+ * its latest form score, shown as a badge on that set row. Tier A
+ * exercises offer a "Check form" action that launches either the live
+ * camera or the upload flow via [onLaunchLiveFormCheck] /
+ * [onLaunchUploadFormCheck] with (exerciseId, targetSetEntryId,
+ * presetKey); the target set is the first incomplete set, else the last
+ * set, else null when the exercise has no sets yet.
  */
 @Composable
 fun ActiveWorkoutScreen(
     viewModel: ActiveWorkoutViewModel,
     onFinished: () -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    formScores: Map<String, Int> = emptyMap(),
+    onLaunchLiveFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit =
+        { _, _, _ -> },
+    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit =
+        { _, _, _ -> }
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showPicker by rememberSaveable { mutableStateOf(false) }
@@ -129,7 +143,10 @@ fun ActiveWorkoutScreen(
                 onAddExercise = { showPicker = true },
                 onRemoveExercise = { pendingRemove = it },
                 onDiscard = { showDiscardConfirm = true },
-                onOpenLibrary = onOpenLibrary
+                onOpenLibrary = onOpenLibrary,
+                formScores = formScores,
+                onLaunchLiveFormCheck = onLaunchLiveFormCheck,
+                onLaunchUploadFormCheck = onLaunchUploadFormCheck
             )
         }
     }
@@ -386,7 +403,10 @@ private fun ActiveWorkoutContent(
     onAddExercise: () -> Unit,
     onRemoveExercise: (ActiveExerciseUi) -> Unit,
     onDiscard: () -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    formScores: Map<String, Int>,
+    onLaunchLiveFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit,
+    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit
 ) {
     val workout = state.workout ?: return
     // Stable A/B/C labels for superset groups, in order of appearance.
@@ -490,7 +510,10 @@ private fun ActiveWorkoutContent(
                     supersetLabel = active.workoutExercise.supersetGroupId
                         ?.let { supersetLabels[it] },
                     viewModel = viewModel,
-                    onRemove = { onRemoveExercise(active) }
+                    onRemove = { onRemoveExercise(active) },
+                    formScores = formScores,
+                    onLaunchLiveFormCheck = onLaunchLiveFormCheck,
+                    onLaunchUploadFormCheck = onLaunchUploadFormCheck
                 )
             }
             item(key = "add-exercise") {
@@ -604,9 +627,17 @@ private fun ExerciseLogCard(
     active: ActiveExerciseUi,
     supersetLabel: String?,
     viewModel: ActiveWorkoutViewModel,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    formScores: Map<String, Int>,
+    onLaunchLiveFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit,
+    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit
 ) {
     val exercise = active.exercise
+    var showFormChoice by rememberSaveable { mutableStateOf(false) }
+    // Full form scoring needs a Tier A exercise with a trainer preset;
+    // anything else gets an honest unavailable note, never a fake score.
+    val formPresetKey = exercise?.formPresetKey?.takeIf { it.isNotBlank() }
+    val formCheckAvailable = exercise?.formTier == "A" && formPresetKey != null
     GymCard(contentPadding = PaddingValues(14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -697,6 +728,26 @@ private fun ExerciseLogCard(
             )
         }
 
+        if (formCheckAvailable) {
+            GymSecondaryButton(
+                text = "Check form",
+                icon = GymIcons.Videocam,
+                onClick = { showFormChoice = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (exercise != null) {
+            Text(
+                text = if (exercise.formTier == "B") {
+                    "Form AI not available for this exercise yet — " +
+                        "rep-count coming; log only for now."
+                } else {
+                    "Form AI not available for this exercise yet — log only."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+
         // Column headers, aligned with the set rows below.
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -715,6 +766,7 @@ private fun ExerciseLogCard(
             SetRow(
                 set = set,
                 exerciseName = active.displayName,
+                formScore = formScores[set.id],
                 onCycleType = { viewModel.cycleSetType(set) },
                 onWeightChange = { viewModel.updateWeight(set, it) },
                 onRepsChange = { viewModel.updateReps(set, it) },
@@ -729,6 +781,96 @@ private fun ExerciseLogCard(
             icon = GymIcons.Add,
             onClick = { viewModel.addSet(active.workoutExercise.id) },
             modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    if (showFormChoice && exercise != null && formPresetKey != null) {
+        // Attach the analysis to the set being worked on: the first
+        // incomplete set, else the last set, else no set yet.
+        val targetSetId = (active.sets.firstOrNull { it.completedAt == null }
+            ?: active.sets.lastOrNull())?.id
+        AlertDialog(
+            onDismissRequest = { showFormChoice = false },
+            containerColor = GymColors.SurfaceContainer,
+            title = {
+                Text(
+                    text = "Check form",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = GymColors.OnSurface
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Score your ${active.displayName} form with " +
+                            "the camera, live or from a recorded video." +
+                            if (targetSetId != null) {
+                                " The score is saved against this set."
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                    GymPrimaryButton(
+                        text = "Live camera",
+                        icon = GymIcons.Videocam,
+                        onClick = {
+                            showFormChoice = false
+                            onLaunchLiveFormCheck(
+                                exercise.id,
+                                targetSetId,
+                                formPresetKey
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    GymSecondaryButton(
+                        text = "Upload video",
+                        icon = GymIcons.VideoLibrary,
+                        onClick = {
+                            showFormChoice = false
+                            onLaunchUploadFormCheck(
+                                exercise.id,
+                                targetSetId,
+                                formPresetKey
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                GymSecondaryButton(
+                    text = "Cancel",
+                    onClick = { showFormChoice = false }
+                )
+            }
+        )
+    }
+}
+
+/** Latest form score for a set, e.g. "Form 82", tinted by score band. */
+@Composable
+private fun FormScoreBadge(score: Int, exerciseName: String) {
+    val accent = scoreAccentColor(score)
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(GymColors.SurfaceContainerHigh)
+            .border(1.dp, accent, CircleShape)
+            .semantics {
+                contentDescription = "Form score $score for $exerciseName set"
+            }
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = "Form $score",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold
+            ),
+            color = accent,
+            maxLines = 1
         )
     }
 }
@@ -752,6 +894,7 @@ private fun SetColumnHeader(label: String, modifier: Modifier = Modifier) {
 private fun SetRow(
     set: SetEntryEntity,
     exerciseName: String,
+    formScore: Int?,
     onCycleType: () -> Unit,
     onWeightChange: (Double?) -> Unit,
     onRepsChange: (Int?) -> Unit,
@@ -760,102 +903,112 @@ private fun SetRow(
     onDelete: () -> Unit
 ) {
     val completed = set.completedAt != null
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (completed) {
-                    GymColors.SuccessContainer.copy(alpha = 0.55f)
-                } else {
-                    Color.Transparent
-                }
-            )
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        SetTypeChip(
-            setType = set.setType,
-            onClick = onCycleType,
-            modifier = Modifier.width(60.dp)
-        )
-        SetNumberField(
-            resetKey = "${set.id}-weight",
-            initialText = set.weightKg?.let { formatNumber(it) } ?: "",
-            placeholder = "kg",
-            decimal = true,
-            contentDescription = "Weight in kg for $exerciseName set",
-            onCommit = { text -> onWeightChange(text.toDoubleOrNull()) },
-            modifier = Modifier.weight(1.1f)
-        )
-        SetNumberField(
-            resetKey = "${set.id}-reps",
-            initialText = set.reps?.toString() ?: "",
-            placeholder = "reps",
-            decimal = false,
-            contentDescription = "Reps for $exerciseName set",
-            onCommit = { text -> onRepsChange(text.toIntOrNull()) },
-            modifier = Modifier.weight(0.9f)
-        )
-        SetNumberField(
-            resetKey = "${set.id}-rpe",
-            initialText = set.rpe?.let { formatNumber(it) } ?: "",
-            placeholder = "RPE",
-            decimal = true,
-            contentDescription = "RPE for $exerciseName set",
-            onCommit = { text -> onRpeChange(text.toDoubleOrNull()) },
-            modifier = Modifier.weight(0.9f)
-        )
-        Box(
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
             modifier = Modifier
-                .size(52.dp)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(
-                    if (completed) GymColors.Primary else GymColors.SurfaceContainerHigh
-                )
-                .border(
-                    1.dp,
-                    if (completed) GymColors.Primary else GymColors.OutlineVariant,
-                    RoundedCornerShape(12.dp)
-                )
-                .clickable(onClick = onToggleComplete)
-                .semantics {
-                    contentDescription = if (completed) {
-                        "Mark $exerciseName set not done"
+                    if (completed) {
+                        GymColors.SuccessContainer.copy(alpha = 0.55f)
                     } else {
-                        "Mark $exerciseName set done"
+                        Color.Transparent
                     }
-                },
-            contentAlignment = Alignment.Center
+                )
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "✓",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (completed) {
-                    GymColors.OnPrimary
-                } else {
-                    GymColors.OnSurfaceVariant
-                }
+            SetTypeChip(
+                setType = set.setType,
+                onClick = onCycleType,
+                modifier = Modifier.width(60.dp)
             )
+            SetNumberField(
+                resetKey = "${set.id}-weight",
+                initialText = set.weightKg?.let { formatNumber(it) } ?: "",
+                placeholder = "kg",
+                decimal = true,
+                contentDescription = "Weight in kg for $exerciseName set",
+                onCommit = { text -> onWeightChange(text.toDoubleOrNull()) },
+                modifier = Modifier.weight(1.1f)
+            )
+            SetNumberField(
+                resetKey = "${set.id}-reps",
+                initialText = set.reps?.toString() ?: "",
+                placeholder = "reps",
+                decimal = false,
+                contentDescription = "Reps for $exerciseName set",
+                onCommit = { text -> onRepsChange(text.toIntOrNull()) },
+                modifier = Modifier.weight(0.9f)
+            )
+            SetNumberField(
+                resetKey = "${set.id}-rpe",
+                initialText = set.rpe?.let { formatNumber(it) } ?: "",
+                placeholder = "RPE",
+                decimal = true,
+                contentDescription = "RPE for $exerciseName set",
+                onCommit = { text -> onRpeChange(text.toDoubleOrNull()) },
+                modifier = Modifier.weight(0.9f)
+            )
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (completed) GymColors.Primary else GymColors.SurfaceContainerHigh
+                    )
+                    .border(
+                        1.dp,
+                        if (completed) GymColors.Primary else GymColors.OutlineVariant,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable(onClick = onToggleComplete)
+                    .semantics {
+                        contentDescription = if (completed) {
+                            "Mark $exerciseName set not done"
+                        } else {
+                            "Mark $exerciseName set done"
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "✓",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (completed) {
+                        GymColors.OnPrimary
+                    } else {
+                        GymColors.OnSurfaceVariant
+                    }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDelete)
+                    .semantics {
+                        contentDescription = "Delete $exerciseName set"
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = GymIcons.Delete,
+                    contentDescription = null,
+                    tint = GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDelete)
-                .semantics {
-                    contentDescription = "Delete $exerciseName set"
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = GymIcons.Delete,
-                contentDescription = null,
-                tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
+        if (formScore != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                FormScoreBadge(score = formScore, exerciseName = exerciseName)
+            }
         }
     }
 }
