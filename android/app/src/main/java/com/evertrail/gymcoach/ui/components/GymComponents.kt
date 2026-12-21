@@ -51,13 +51,22 @@ val SKELETON_BONES: List<Pair<Int, Int>> = listOf(
 )
 
 enum class AppTab(val label: String, val icon: ImageVector) {
-    HOME("Home", GymIcons.Home),
+    TODAY("Today", GymIcons.Calendar),
+    HOME("Coach", GymIcons.Home),
     LIBRARY("Exercises", GymIcons.Dumbbell),
     TRAIN("Train", GymIcons.Bolt),
+    PROGRESS("Progress", GymIcons.Chart),
     LIVE("Live", GymIcons.Videocam),
     CUSTOM("Custom", GymIcons.CustomTune),
     PROFILE("Profile", GymIcons.Profile)
 }
+
+/** Tabs shown in the bottom bar (Batch 5 IA). LIVE/CUSTOM stay routable
+ *  via the Coach tab so the bar stays at six thumb-friendly targets. */
+val BOTTOM_BAR_TABS: List<AppTab> = listOf(
+    AppTab.TODAY, AppTab.TRAIN, AppTab.LIBRARY,
+    AppTab.PROGRESS, AppTab.HOME, AppTab.PROFILE
+)
 
 object ExerciseDisplayNames {
     fun labelFor(key: String): String = when (key) {
@@ -583,7 +592,7 @@ fun GymBottomNavBar(
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppTab.entries.forEach { tab ->
+            BOTTOM_BAR_TABS.forEach { tab ->
                 val active = tab == selectedTab
                 val tint = if (active) GymColors.Primary else GymColors.OnSurfaceVariant
                 val interaction = remember { MutableInteractionSource() }
