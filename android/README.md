@@ -21,7 +21,7 @@ cd android
 ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
 ./gradlew testReleaseUnitTest assembleRelease --no-daemon
 ```
-*(Optional: export `DEEPSEEK_API_KEY` or put it in `android/local.properties` to bake it into `BuildConfig`.)*
+*(Optional, debug builds only: export `DEEPSEEK_API_KEY` or put it in `android/local.properties` to bake it into the debug `BuildConfig`. Release builds always ship with an empty key — production LLM access goes through a backend proxy, never a key in the APK.)*
 
 ## Release Signing Environment Variables
 Set these locally or as GitHub Secrets for signed releases:
@@ -29,7 +29,7 @@ Set these locally or as GitHub Secrets for signed releases:
 - `KEYSTORE_PASSWORD` (CI secret: `ANDROID_KEYSTORE_PASSWORD`)
 - `KEY_ALIAS` (CI secret: `ANDROID_KEY_ALIAS`)
 - `KEY_PASSWORD` (CI secret: `ANDROID_KEY_PASSWORD`)
-- Optional: `DEEPSEEK_API_KEY`
+- Optional (debug only): `DEEPSEEK_API_KEY`
 
 ## GitHub Actions Workflows
 - [`.github/workflows/android-debug.yml`](../.github/workflows/android-debug.yml) — runs on **PRs targeting `main`** (and manual dispatch): unit tests, Android Lint, debug APK build (API 36), uploads APK & reports.

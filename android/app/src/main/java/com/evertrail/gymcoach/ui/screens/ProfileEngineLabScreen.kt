@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.evertrail.gymcoach.BuildConfig
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.profile.BodyProfile
@@ -60,6 +61,9 @@ fun ProfileEngineLabScreen(
     onClearBenchmarks: () -> Unit = {},
     onDeepSeekKeyChange: (String) -> Unit,
     onOverridesChange: (String) -> Unit,
+    // Engine Lab controls (pose backend, accelerator, benchmarks, API key,
+    // threshold overrides) are developer tools: debug builds only.
+    showEngineLab: Boolean = BuildConfig.DEBUG,
     modifier: Modifier = Modifier
 ) {
     var showOverrides by remember { mutableStateOf(false) }
@@ -88,12 +92,16 @@ fun ProfileEngineLabScreen(
         // Header
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "Profile & Engine Lab",
+                text = if (showEngineLab) "Profile & Engine Lab" else "Profile",
                 style = MaterialTheme.typography.headlineLarge,
                 color = GymColors.OnSurface
             )
             Text(
-                text = "Body calibration, on-device pose runtimes, and coach diagnostics",
+                text = if (showEngineLab) {
+                    "Body calibration, on-device pose runtimes, and coach diagnostics"
+                } else {
+                    "Body calibration and training preferences"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
@@ -159,6 +167,7 @@ fun ProfileEngineLabScreen(
             }
         }
 
+        if (showEngineLab) {
         // On-Device Pose Engine Picker
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -282,6 +291,8 @@ fun ProfileEngineLabScreen(
             }
         }
 
+        } // end Engine Lab: pose engine + accelerator
+
         // Training Style Control
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -374,6 +385,7 @@ fun ProfileEngineLabScreen(
             }
         }
 
+        if (showEngineLab) {
         // Benchmark Comparison (Same Video) Table
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -525,7 +537,7 @@ fun ProfileEngineLabScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "Tip: set DEEPSEEK_API_KEY in local.properties or env to bake it into BuildConfig.",
+                        text = "Tip: set DEEPSEEK_API_KEY in local.properties or env to bake it into the debug BuildConfig (never shipped in release).",
                         style = MaterialTheme.typography.labelSmall,
                         color = GymColors.OnSurfaceVariant
                     )
@@ -619,6 +631,7 @@ fun ProfileEngineLabScreen(
                 }
             }
         }
+        } // end Engine Lab: benchmarks, API key, overrides
     }
 }
 

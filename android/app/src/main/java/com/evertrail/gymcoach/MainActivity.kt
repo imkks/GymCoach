@@ -26,19 +26,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.evertrail.gymcoach.capture.LiveBodyScanScreen
 import com.evertrail.gymcoach.capture.LiveCaptureScreen
 import com.evertrail.gymcoach.llm.LlmCoachClient
 import com.evertrail.gymcoach.pose.AccelMode
-import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.pose.MediaPipePoseBackend
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodyProfileStore
 import com.evertrail.gymcoach.profile.BodyScanProcessor
 import com.evertrail.gymcoach.reference.CustomExerciseScreen
-import com.evertrail.gymcoach.trainer.AnalysisQuality
 import com.evertrail.gymcoach.trainer.Exercises
-import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
@@ -81,9 +80,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun GymCoachApp() {
+fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // Persisted app/engine settings (Batch 0: DataStore via ViewModel).
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val exercise = settings.exercise
+    val backend = settings.backend
+    val accel = settings.accel
+    val trainingStyle = settings.trainingStyle
+    val analysisQuality = settings.analysisQuality
+    val overridesText = settings.overridesText
+    val heightText = settings.heightText
 
     val hasEnvKey = remember { BuildConfig.DEEPSEEK_API_KEY.isNotBlank() }
     var deepseekKey by remember { mutableStateOf(BuildConfig.DEEPSEEK_API_KEY) }
@@ -96,7 +105,6 @@ fun GymCoachApp() {
 
     // Body profile & scan state
     var bodyProfile by remember { mutableStateOf<BodyProfile?>(null) }
-    var heightText by remember { mutableStateOf("178") }
     var splitScanMode by remember { mutableStateOf(false) }
     var scanFullUri by remember { mutableStateOf<Uri?>(null) }
     var scanUpperUri by remember { mutableStateOf<Uri?>(null) }
@@ -104,13 +112,8 @@ fun GymCoachApp() {
     var scanRunning by remember { mutableStateOf(false) }
     var scanStatus by remember { mutableStateOf("") }
 
-    // Workout & engine settings state (CPU XNNPACK is crash-free across all arm64 devices)
-    var exercise by remember { mutableStateOf("auto") }
-    var backend by remember { mutableStateOf(BackendKind.MEDIAPIPE_FULL) }
-    var accel by remember { mutableStateOf(AccelMode.CPU) }
-    var trainingStyle by remember { mutableStateOf(TrainingStyle.BALANCED) }
-    var analysisQuality by remember { mutableStateOf(AnalysisQuality.BALANCED) }
-    var overridesText by remember { mutableStateOf("") }
+    // Workout & engine settings now live in GymCoachViewModel (persisted).
+    // CPU XNNPACK default is crash-free across all arm64 devices.
 
     // Video analysis state
     var lastVideoUri by remember { mutableStateOf<Uri?>(null) }
@@ -131,7 +134,7 @@ fun GymCoachApp() {
         val loaded = BodyProfileStore.load(context)
         if (loaded != null) {
             bodyProfile = loaded
-            heightText = loaded.heightCm.toInt().toString()
+            viewModel.applyProfileHeight(loaded.heightCm)
         }
     }
 
@@ -318,7 +321,7 @@ fun GymCoachApp() {
                             scanLowerUri = scanLowerUri,
                             scanRunning = scanRunning,
                             scanStatus = scanStatus,
-                            onHeightChange = { heightText = it },
+                            onHeightChange = { viewModel.setHeightText(it) },
                             onModeChange = { splitScanMode = it },
                             onStartLiveScan = { showLiveBodyScan = true },
                             onPickFullClip = {
@@ -425,7 +428,7 @@ fun GymCoachApp() {
                             profile = bodyProfile,
                             overridesJson = overridesText.takeIf { it.isNotBlank() },
                             trainingStyle = trainingStyle,
-                            onExerciseChange = { exercise = it },
+                            onExerciseChange = { viewModel.setExercise(it) },
                             onSetFinished = { res ->
                                 selectedTab = AppTab.HOME
                                 recordOutput(res, sourceLabel = "Live")
@@ -457,18 +460,18 @@ fun GymCoachApp() {
                             overridesText = overridesText,
                             lastJsonBytes = recentSets.firstOrNull()?.output?.jsonString?.toByteArray()?.size,
                             onOpenBodyScan = { showBodyScan = true },
-                            onBackendChange = { backend = it },
+                            onBackendChange = { viewModel.setBackend(it) },
                             onAccelChange = { mode ->
                                 if (mode == AccelMode.GPU) {
                                     MediaPipePoseBackend.resetGpuGuard(context)
                                 }
-                                accel = mode
+                                viewModel.setAccel(mode)
                             },
-                            onTrainingStyleChange = { trainingStyle = it },
-                            onAnalysisQualityChange = { analysisQuality = it },
+                            onTrainingStyleChange = { viewModel.setTrainingStyle(it) },
+                            onAnalysisQualityChange = { viewModel.setAnalysisQuality(it) },
                             onClearBenchmarks = { benchmarkHistory.clear() },
                             onDeepSeekKeyChange = { deepseekKey = it },
-                            onOverridesChange = { overridesText = it }
+                            onOverridesChange = { viewModel.setOverridesText(it) }
                         )
                     }
 
@@ -482,7 +485,7 @@ fun GymCoachApp() {
                             analyzeProgress = analyzeProgress,
                             analyzeStatus = analyzeStatus,
                             analyzeError = analyzeError,
-                            onSelectExercise = { exercise = it },
+                            onSelectExercise = { viewModel.setExercise(it) },
                             onStartLiveCoaching = { selectedTab = AppTab.LIVE },
                             onAnalyzeVideo = {
                                 try {
