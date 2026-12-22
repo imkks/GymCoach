@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -48,7 +49,8 @@ import com.evertrail.gymcoach.ui.theme.onContainerColor
  * - Emerald/amber/crimson ([GymStatus]) appear ONLY for biomechanical
  *   verdicts. Set types and exercise tiers use volt/neutrals.
  * - Interactive elements are at least [GymTokens.Size.MinTouchTarget].
- * - Numbers are tabular; labels are monospace telemetry style.
+ * - Numbers are tabular. Telemetry (mono uppercase) is reserved for live
+ *   numeric readouts; section titles and stat labels are plain quiet text.
  * - No fixed heights around text: minimums only, so font scaling grows
  *   the layout instead of clipping it.
  */
@@ -77,7 +79,7 @@ fun TelemetryLabel(
 }
 
 /**
- * Section header: telemetry label plus an optional trailing action with a
+ * Section header: plain title text plus an optional trailing action with a
  * full 48dp target. The title is exposed as a heading for screen readers.
  */
 @Composable
@@ -92,8 +94,12 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        TelemetryLabel(
+        Text(
             text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = GymTokens.Palette.OnSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f, fill = false)
                 .semantics { heading() }
@@ -110,7 +116,7 @@ fun SectionHeader(
             ) {
                 Text(
                     text = actionLabel,
-                    style = GymTokens.Type.TelemetryLabel,
+                    style = MaterialTheme.typography.labelLarge,
                     color = GymTokens.Palette.Volt,
                     maxLines = 1
                 )
@@ -151,7 +157,13 @@ fun StatBlock(
         },
         verticalArrangement = Arrangement.spacedBy(GymTokens.Spacing.Xxs)
     ) {
-        TelemetryLabel(text = label)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = GymTokens.Palette.OnSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = value,
@@ -204,7 +216,7 @@ fun TierBadge(
     modifier: Modifier = Modifier
 ) {
     val tier = FormTier.parse(formTier)
-    val (background, foreground, border) = when (tier) {
+    val (background, foreground, _) = when (tier) {
         FormTier.A -> Triple(
             GymTokens.Palette.Volt,
             GymTokens.Palette.OnVolt,
@@ -225,7 +237,6 @@ fun TierBadge(
         modifier = modifier
             .clip(GymTokens.Shape.Pill)
             .background(background)
-            .border(1.dp, border, GymTokens.Shape.Pill)
             .semantics { contentDescription = tier.description }
             .padding(
                 horizontal = GymTokens.Spacing.Md - 2.dp,
@@ -376,7 +387,6 @@ fun StatusChip(
         modifier = modifier
             .clip(GymTokens.Shape.Pill)
             .background(status.containerColor)
-            .border(1.dp, status.color, GymTokens.Shape.Pill)
             .semantics {
                 contentDescription = when (status) {
                     GymStatus.GOOD -> "Good: $label"

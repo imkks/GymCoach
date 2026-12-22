@@ -77,7 +77,7 @@ val BOTTOM_BAR_TABS: List<AppTab> = listOf(
 
 object ExerciseDisplayNames {
     fun labelFor(key: String): String = when (key) {
-        "auto" -> "Auto"
+        "auto" -> "Auto-detect"
         "squat" -> "Squat"
         "squat_front" -> "Squat (Front)"
         "deadlift" -> "Deadlift / RDL"
@@ -93,11 +93,13 @@ object ExerciseDisplayNames {
     }
 }
 
+/** Borderless by default (surface tone + spacing separate sections).
+ *  Pass [borderColor] only for a selected/active state or a true warning. */
 @Composable
 fun GymCard(
     modifier: Modifier = Modifier,
     containerColor: Color = GymColors.SurfaceContainer,
-    borderColor: Color = GymColors.OutlineVariant,
+    borderColor: Color = Color.Transparent,
     onClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit
@@ -112,7 +114,7 @@ fun GymCard(
         modifier = baseModifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -184,7 +186,7 @@ fun GymSecondaryButton(
             disabledContainerColor = GymColors.SurfaceContainerLow,
             disabledContentColor = GymColors.OnSurfaceVariant.copy(alpha = 0.45f)
         ),
-        border = BorderStroke(1.dp, GymColors.OutlineVariant),
+        border = BorderStroke(1.dp, Color.Transparent),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
     ) {
         if (icon != null) {
@@ -223,11 +225,7 @@ fun GymPillChip(
         selected -> GymColors.OnPrimary
         else -> GymColors.OnSurface
     }
-    val targetBorder = when {
-        !enabled -> GymColors.OutlineVariant
-        selected -> GymColors.Primary
-        else -> GymColors.OutlineVariant
-    }
+    val targetBorder = if (selected && enabled) GymColors.Primary else Color.Transparent
     val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
     val bg by animateColorAsState(targetValue = targetBg, animationSpec = animSpec, label = "chipBg")
     val fg by animateColorAsState(targetValue = targetFg, animationSpec = animSpec, label = "chipFg")
@@ -272,7 +270,7 @@ fun GymIconCircleButton(
     size: Dp = 48.dp,
     containerColor: Color = GymColors.SurfaceContainerHigh,
     iconTint: Color = GymColors.OnSurface,
-    borderColor: Color = GymColors.OutlineVariant
+    borderColor: Color = Color.Transparent
 ) {
     Box(
         modifier = modifier
@@ -395,7 +393,7 @@ fun SkeletonAlignmentCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Skeleton Alignment Scrubber",
+                text = "Replay",
                 style = MaterialTheme.typography.labelLarge,
                 color = GymColors.OnSurface
             )
@@ -549,7 +547,12 @@ fun StatusBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .border(
+                1.dp,
+                if (tone == BannerTone.WARNING || tone == BannerTone.ERROR) border
+                else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = if (title != null) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -565,7 +568,7 @@ fun StatusBanner(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (title != null) {
                 Text(
-                    text = title.uppercase(),
+                    text = title,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp

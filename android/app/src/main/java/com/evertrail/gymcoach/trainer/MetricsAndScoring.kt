@@ -37,6 +37,19 @@ data class Series(
     val shoTilt: DoubleArray
 )
 
+/**
+ * Auto-ID could not name the lift in the clip. Typed (not a raw
+ * IllegalArgumentException string) so the UI can offer a friendly
+ * pick-the-exercise fallback and re-run on the same video instead of
+ * surfacing an exception name to the user.
+ */
+class ExerciseNotIdentifiedException(
+    val identWhy: String,
+    val presetKeys: List<String>
+) : IllegalArgumentException(
+    "Could not auto-detect the exercise ($identWhy). Pick the exercise to analyze this video."
+)
+
 object WorkoutAnalyzer {
     private const val PASS = 0.7
     private const val JOINT_VISIBLE_MIN_FRAC = 0.5
@@ -64,8 +77,15 @@ object WorkoutAnalyzer {
         val presets = Exercises.applyTrainingStyle(profiledPresets, trainingStyle)
         val (identName, identWhy) = CalibrateAndIdentify.identifyExercise(tr)
         val name = exerciseOverride?.takeIf { it.isNotBlank() && it != "auto" } ?: identName
-        val preset = presets[name]
-            ?: throw IllegalArgumentException("Could not identify exercise ($identWhy). Select one of: ${presets.keys.sorted()}")
+        val preset = presets[name] ?: run {
+            val override = exerciseOverride?.takeIf { it.isNotBlank() && it != "auto" }
+            if (override == null) {
+                throw ExerciseNotIdentifiedException(identWhy, presets.keys.sorted())
+            }
+            throw IllegalArgumentException(
+                "Unknown exercise '$override'. Select one of: ${presets.keys.sorted()}"
+            )
+        }
 
         val calib = CalibrateAndIdentify.calibrate(tr, heightCm, minConf, profile)
         var outliersFixed = 0
