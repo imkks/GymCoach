@@ -50,6 +50,46 @@ enum class AnalysisQuality(val label: String, val maxDimension: Int, val maxFps:
     HIGH("1080p High", 1080, 30.0)
 }
 
+/**
+ * Analysis scope chosen on the Analyze-a-video setup screen. The scope
+ * is part of the result, not just the request: a [RANGE_TEMPO] or
+ * [COUNT_REPS] result must never carry a full form score or form cue,
+ * in the UI model or in the JSON sent to the AI coach. Null scope =
+ * legacy/auto-detect run with no user selection (unchanged behavior).
+ *
+ * [FULL] is only offered where the exercise's audit gate is A
+ * (cue-ready); callers downgrade it before/at analysis when the
+ * selected view's evidence does not support it, and the effective
+ * scope is what [WorkoutResult.analysisType] records.
+ */
+object AnalysisTypes {
+    const val FULL = "full"
+    const val RANGE_TEMPO = "range_tempo"
+    const val COUNT_REPS = "count_reps"
+
+    /** Normalized scope, or null for legacy/unknown (no scoping). */
+    fun normalize(value: String?): String? = when (value?.trim()?.lowercase()) {
+        FULL -> FULL
+        RANGE_TEMPO -> RANGE_TEMPO
+        COUNT_REPS -> COUNT_REPS
+        else -> null
+    }
+}
+
+/** Camera views the setup screen can declare. */
+object CameraViews {
+    const val SIDE = "side"
+    const val FRONT = "front"
+    const val DIAGONAL = "diagonal"
+
+    fun normalize(value: String?): String? = when (value?.trim()?.lowercase()) {
+        SIDE -> SIDE
+        FRONT -> FRONT
+        DIAGONAL -> DIAGONAL
+        else -> null
+    }
+}
+
 /** 2D pixel keypoints [T][17], optional 3D world landmarks [T][17] in meters, and confidence [T][17]. */
 class PoseTrack(
     val meta: VideoMeta,
@@ -175,7 +215,21 @@ data class WorkoutResult(
     val cameraYawErrorDeg: Double? = null,
     val profileUsed: Boolean = false,
     val sanitizedOutliers: Int = 0,
-    val anatomyAdjustments: List<String> = emptyList()
+    val anatomyAdjustments: List<String> = emptyList(),
+    /**
+     * Effective analysis scope ([AnalysisTypes]) after any honest
+     * downgrade; null for legacy/auto-detect runs. Scoped runs have
+     * their score/cues withheld in [summary]/[reps] to match.
+     */
+    val analysisType: String? = null,
+    /** Scope the user asked for, when it differs from [analysisType]. */
+    val requestedAnalysisType: String? = null,
+    /** Camera view the user declared ([CameraViews]); [view] is detected. */
+    val selectedView: String? = null,
+    /** Bundled standard record used, for standards-comparison runs. */
+    val standardId: String? = null,
+    /** Audit gate letter ("A"/"B"/"C") of [standardId], when used. */
+    val standardGate: String? = null
 ) {
     /** Compact ~2-5 KB JSON ready to send to an LLM, matching engine/trainer/run.py to_json(). */
     fun toJson(): JSONObject {
@@ -248,6 +302,14 @@ data class WorkoutResult(
         return JSONObject().apply {
             put("exercise", exercise)
             put("camera_view", view)
+            // Scope travels with the measurements so no consumer (UI,
+            // persistence, LLM coach) can present a range/tempo or
+            // rep-count run as a full form check.
+            put("analysis_type", analysisType ?: JSONObject.NULL)
+            put("requested_analysis_type", requestedAnalysisType ?: JSONObject.NULL)
+            put("selected_view", selectedView ?: JSONObject.NULL)
+            put("standard_id", standardId ?: JSONObject.NULL)
+            put("standard_gate", standardGate ?: JSONObject.NULL)
             put("angle_mode", angleMode)
             put("camera_yaw_error_deg", clean(cameraYawErrorDeg))
             put("profile_used", profileUsed)

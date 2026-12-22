@@ -1,13 +1,14 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,9 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,174 +34,230 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.evertrail.gymcoach.domain.ProgressMath
 import com.evertrail.gymcoach.feature.progress.ProgressUiState
 import com.evertrail.gymcoach.feature.progress.ProgressViewModel
 import com.evertrail.gymcoach.ui.components.EmptyState
-import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
-import com.evertrail.gymcoach.ui.components.GymPillChip
-import com.evertrail.gymcoach.ui.components.LineChart
+import com.evertrail.gymcoach.ui.components.GymMenuAction
+import com.evertrail.gymcoach.ui.components.GymOverflowButton
 import com.evertrail.gymcoach.ui.components.MuscleBarChart
 import com.evertrail.gymcoach.ui.components.SectionHeader
-import com.evertrail.gymcoach.ui.components.StatBlock
-import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymTokens
+import com.evertrail.gymcoach.ui.theme.tabular
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
- * Progress tab: one chart card (strength / form / bodyweight switcher),
- * weekly sets per muscle vs the 10–20 target, a grouped PR list, and a
- * single expandable consistency line for streak facts. All derivation
- * lives in [ProgressViewModel] / [ProgressMath]; this screen only renders
- * [ProgressUiState]. Weights in kg.
+ * Progress tab (clutter-free final): fixed header (profile + overflow),
+ * sticky exercise selector + range segmented control under it, then
+ * scrolling content — one key figure, a neutral chart whose only volt
+ * element is the latest point, and flat stat rows separated by
+ * hairlines (no cards). All derivation lives in [ProgressViewModel] /
+ * [ProgressMath]; the range filter is a local view filter over the
+ * real series. Weights in kg.
  */
 @Composable
 fun ProgressScreen(
     viewModel: ProgressViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenProfile: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var chartMode by rememberSaveable { mutableStateOf(ProgressChart.STRENGTH) }
+    var rangeChoice by rememberSaveable { mutableStateOf<ProgressRange?>(null) }
 
-    LazyColumn(
+    // Bodyweight is always offered (quiet line when unlogged),
+    // strength needs finished workouts, form needs analyses.
+    val availableCharts = buildList {
+        if (state.hasFinishedWorkouts) add(ProgressChart.STRENGTH)
+        if (state.formScores.isNotEmpty()) add(ProgressChart.FORM)
+        add(ProgressChart.BODYWEIGHT)
+    }
+    val effectiveChart = if (chartMode in availableCharts) {
+        chartMode
+    } else {
+        availableCharts.first()
+    }
+    val hasChart = state.hasFinishedWorkouts || state.formScores.isNotEmpty() ||
+        state.bodyweight.isNotEmpty()
+
+    // Default to 3M like the final design, but fall back to All when
+    // nothing was logged in that window so the chart is never empty
+    // by default. An explicit user choice always wins.
+    val range = rangeChoice ?: if (
+        state.series.any { it.timestamp >= rangeCutoff(ProgressRange.THREE_MONTHS) } ||
+        state.formScores.any { it.timestamp >= rangeCutoff(ProgressRange.THREE_MONTHS) } ||
+        state.bodyweight.any { it.timestamp >= rangeCutoff(ProgressRange.THREE_MONTHS) }
+    ) {
+        ProgressRange.THREE_MONTHS
+    } else {
+        ProgressRange.ALL
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(GymColors.Background)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(
-            start = GymTokens.Spacing.ScreenPadding,
-            end = GymTokens.Spacing.ScreenPadding,
-            top = 20.dp,
-            bottom = 24.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .statusBarsPadding()
     ) {
-        item(key = "header") {
-            Text(
-                text = "Progress",
-                style = MaterialTheme.typography.headlineLarge,
-                color = GymColors.OnSurface
-            )
-        }
+        ProgressHeader(
+            availableCharts = availableCharts,
+            selectedChart = effectiveChart,
+            onSelectChart = { chartMode = it },
+            metric = state.metric,
+            showMetricActions = effectiveChart == ProgressChart.STRENGTH &&
+                state.exercisesWithData.isNotEmpty(),
+            onSelectMetric = viewModel::selectMetric,
+            onOpenProfile = onOpenProfile
+        )
 
-        if (state.hasFinishedWorkouts) {
-            item(key = "consistency") { ConsistencyLine(state) }
-        }
-
-        state.errorMessage?.let { message ->
-            item(key = "error") {
-                GymCard(
-                    containerColor = GymColors.SurfaceContainerLow,
-                    borderColor = GymColors.Error,
-                    contentPadding = PaddingValues(16.dp)
+        if (hasChart && !state.isLoading) {
+            // Sticky under the header: selector + range stay put
+            // while the figures and rows scroll beneath them.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = GymTokens.Spacing.ScreenPadding)
+            ) {
+                if (effectiveChart == ProgressChart.STRENGTH &&
+                    state.exercisesWithData.isNotEmpty()
                 ) {
-                    Text(
-                        text = "Couldn't load progress",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurface
-                    )
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurface
+                    ExerciseSelector(
+                        state = state,
+                        onSelectExercise = viewModel::selectExercise
                     )
                 }
+                QuietSegmentedControl(
+                    options = ProgressRange.entries.map { it.label },
+                    selectedIndex = ProgressRange.entries.indexOf(range),
+                    onSelect = { rangeChoice = ProgressRange.entries[it] },
+                    contentDescription = "Time range"
+                )
+                Spacer(Modifier.height(8.dp))
             }
         }
 
-        if (state.isLoading && !state.hasAnyData) {
-            item(key = "loading") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CircularProgressIndicator(color = GymColors.Primary)
-                    Text(
-                        text = "Loading progress…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                }
-            }
-        } else {
-            if (!state.hasFinishedWorkouts) {
-                item(key = "empty") {
-                    EmptyState(
-                        title = "No finished workouts yet",
-                        body = "Log and finish a workout in Train, and your strength " +
-                            "trends, weekly muscle volume, streaks and personal " +
-                            "records will show up here.",
-                        icon = GymIcons.Chart
-                    )
-                }
-            }
-
-            // One chart card; the switcher picks which series it shows.
-            // Bodyweight is always offered (quiet line when unlogged),
-            // strength needs finished workouts, form needs analyses.
-            val availableCharts = buildList {
-                if (state.hasFinishedWorkouts) add(ProgressChart.STRENGTH)
-                if (state.formScores.isNotEmpty()) add(ProgressChart.FORM)
-                add(ProgressChart.BODYWEIGHT)
-            }
-            val effectiveChart = if (chartMode in availableCharts) {
-                chartMode
-            } else {
-                availableCharts.first()
-            }
-            if (state.hasFinishedWorkouts || state.formScores.isNotEmpty() ||
-                state.bodyweight.isNotEmpty()
-            ) item(key = "chart") {
-                GymCard(contentPadding = PaddingValues(16.dp)) {
-                    ChartSwitcher(
-                        available = availableCharts,
-                        selected = effectiveChart,
-                        onSelect = { chartMode = it }
-                    )
-                    when (effectiveChart) {
-                        ProgressChart.STRENGTH -> ExerciseProgressContent(
-                            state = state,
-                            onSelectExercise = viewModel::selectExercise,
-                            onSelectMetric = viewModel::selectMetric
-                        )
-                        ProgressChart.FORM -> FormScoreContent(state)
-                        ProgressChart.BODYWEIGHT -> BodyweightContent(state)
-                    }
-                }
-            }
-
-            if (state.hasFinishedWorkouts) {
-                item(key = "weekly") { WeeklyMuscleCard(state) }
-                item(key = "prs-header") {
-                    ProgressSectionHeader(title = "PR board")
-                }
-                if (state.prs.isEmpty()) {
-                    item(key = "prs-empty") {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(
+                start = GymTokens.Spacing.ScreenPadding,
+                end = GymTokens.Spacing.ScreenPadding,
+                top = 8.dp,
+                bottom = 24.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            state.errorMessage?.let { message ->
+                item(key = "error") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "No PRs yet — complete a working set with " +
-                                "weight and reps to set your first records.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Couldn't load progress",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = GymColors.OnSurface
+                        )
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnSurfaceVariant
                         )
                     }
-                } else {
+                }
+            }
+
+            if (state.isLoading && !state.hasAnyData) {
+                item(key = "loading") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = GymColors.OnSurfaceVariant)
+                        Text(
+                            text = "Loading progress…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                if (!state.hasFinishedWorkouts) {
+                    item(key = "empty") {
+                        EmptyState(
+                            title = "No finished workouts yet",
+                            body = "Log and finish a workout in Train, and your strength " +
+                                "trends, weekly muscle volume, streaks and personal " +
+                                "records will show up here.",
+                            icon = GymIcons.Chart
+                        )
+                    }
+                }
+
+                if (hasChart) {
+                    item(key = "chart") {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            if (availableCharts.size > 1) {
+                                QuietSegmentedControl(
+                                    options = availableCharts.map { it.label },
+                                    selectedIndex = availableCharts.indexOf(effectiveChart),
+                                    onSelect = { chartMode = availableCharts[it] },
+                                    contentDescription = "Chart"
+                                )
+                            }
+                            when (effectiveChart) {
+                                ProgressChart.STRENGTH -> ExerciseProgressContent(
+                                    state = state,
+                                    range = range,
+                                    onSelectMetric = viewModel::selectMetric
+                                )
+                                ProgressChart.FORM -> FormScoreContent(state, range)
+                                ProgressChart.BODYWEIGHT -> BodyweightContent(state, range)
+                            }
+                        }
+                    }
+                }
+
+                if (state.hasFinishedWorkouts) {
+                    item(key = "weekly") { WeeklyMuscleSection(state) }
                     item(key = "prs") {
-                        GymCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                            state.prs.forEachIndexed { index, entry ->
-                                if (index > 0) {
-                                    HorizontalDivider(color = GymColors.OutlineVariant)
+                        Column {
+                            SectionHeader(title = "Personal records")
+                            if (state.prs.isEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "No personal records yet — complete a working " +
+                                        "set with weight and reps to set your first records.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GymColors.OnSurfaceVariant
+                                )
+                            } else {
+                                state.prs.forEach { entry ->
+                                    HorizontalDivider(color = GymColors.Hairline)
+                                    PrRow(entry)
                                 }
-                                PrRow(entry)
+                                HorizontalDivider(color = GymColors.Hairline)
                             }
                         }
                     }
@@ -212,37 +271,157 @@ private enum class ProgressChart(val label: String) {
     STRENGTH("Strength"), FORM("Form"), BODYWEIGHT("Bodyweight")
 }
 
+/** Local view filter over the real series; [days] null means all time. */
+private enum class ProgressRange(val label: String, val days: Int?, val phrase: String?) {
+    ONE_MONTH("1M", 30, "in 1 month"),
+    THREE_MONTHS("3M", 90, "in 3 months"),
+    SIX_MONTHS("6M", 180, "in 6 months"),
+    ALL("All", null, null)
+}
+
+private fun rangeCutoff(range: ProgressRange): Long {
+    val days = range.days ?: return Long.MIN_VALUE
+    return System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
+}
+
+private fun List<ProgressMath.SeriesPoint>.inRange(
+    range: ProgressRange
+): List<ProgressMath.SeriesPoint> {
+    val cutoff = rangeCutoff(range)
+    return filter { it.value.isFinite() && it.timestamp >= cutoff }
+        .sortedBy { it.timestamp }
+}
+
 @Composable
-private fun ChartSwitcher(
-    available: List<ProgressChart>,
-    selected: ProgressChart,
-    onSelect: (ProgressChart) -> Unit
+private fun ProgressHeader(
+    availableCharts: List<ProgressChart>,
+    selectedChart: ProgressChart,
+    onSelectChart: (ProgressChart) -> Unit,
+    metric: ProgressMath.ExerciseMetric,
+    showMetricActions: Boolean,
+    onSelectMetric: (ProgressMath.ExerciseMetric) -> Unit,
+    onOpenProfile: () -> Unit
 ) {
-    if (available.size < 2) return
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(
+                start = GymTokens.Spacing.ScreenPadding,
+                end = GymTokens.Spacing.ScreenPadding,
+                top = 12.dp,
+                bottom = 4.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Progress",
+            style = MaterialTheme.typography.headlineLarge,
+            color = GymColors.OnSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(GymTokens.Size.MinTouchTarget)
+                .clip(CircleShape)
+                .clickable(onClick = onOpenProfile)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Profile"
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = GymIcons.Profile,
+                contentDescription = null,
+                tint = GymColors.OnSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+        val actions = buildList {
+            availableCharts.forEach { chart ->
+                add(
+                    GymMenuAction(
+                        label = "${chart.label} chart",
+                        subtitle = if (chart == selectedChart) "Selected" else null,
+                        onClick = { onSelectChart(chart) }
+                    )
+                )
+            }
+            if (showMetricActions) {
+                ProgressMath.ExerciseMetric.entries.forEach { option ->
+                    add(
+                        GymMenuAction(
+                            label = metricLabel(option),
+                            subtitle = if (option == metric) {
+                                "Selected metric"
+                            } else {
+                                "Metric"
+                            },
+                            onClick = { onSelectMetric(option) }
+                        )
+                    )
+                }
+            }
+        }
+        GymOverflowButton(
+            contentDescription = "Progress options",
+            actions = actions,
+            containerColor = GymColors.Background
+        )
+    }
+}
+
+/**
+ * Quiet segmented control: neutral track, raised selected segment.
+ * Volt stays rationed to the latest chart point on this screen.
+ */
+@Composable
+private fun QuietSegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(GymColors.SurfaceContainerHigh)
-            .padding(4.dp),
+            .background(GymColors.SurfaceContainer)
+            .padding(4.dp)
+            .semantics { this.contentDescription = contentDescription },
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        available.forEach { chart ->
-            val isSelected = chart == selected
+        options.forEachIndexed { index, label ->
+            val isSelected = index == selectedIndex
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (isSelected) GymColors.Primary else GymColors.SurfaceContainerHigh)
-                    .clickable { onSelect(chart) }
                     .heightIn(min = GymTokens.Size.MinTouchTarget)
-                    .padding(vertical = 9.dp),
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (isSelected) {
+                            GymColors.Raised
+                        } else {
+                            GymColors.SurfaceContainer
+                        }
+                    )
+                    .clickable { onSelect(index) }
+                    .semantics {
+                        role = Role.Tab
+                        selected = isSelected
+                    }
+                    .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = chart.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isSelected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.tabular(),
+                    color = if (isSelected) {
+                        GymColors.OnSurface
+                    } else {
+                        GymColors.OnSurfaceVariant
+                    },
                     maxLines = 1
                 )
             }
@@ -250,9 +429,419 @@ private fun ChartSwitcher(
     }
 }
 
+/** Flat exercise selector row: name + chevron, no filled field. */
+@Composable
+private fun ExerciseSelector(
+    state: ProgressUiState,
+    onSelectExercise: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val selectedName = state.exercisesWithData
+        .firstOrNull { it.id == state.selectedExerciseId }?.name
+        ?: state.exercisesWithData.firstOrNull()?.name
+        ?: "Exercise"
+    Box(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = true }
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Exercise: $selectedName. Change exercise"
+                }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = selectedName,
+                style = MaterialTheme.typography.titleLarge,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = GymIcons.ChevronDown,
+                contentDescription = null,
+                tint = GymColors.OnSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            state.exercisesWithData.forEach { exercise ->
+                DropdownMenuItem(
+                    text = { Text(exercise.name) },
+                    onClick = {
+                        expanded = false
+                        onSelectExercise(exercise.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
 /**
- * The one home for streak facts on this screen: a quiet line that expands
- * to longest streak and recent workout counts.
+ * The one key figure: large tabular value in neutral, delta in muted
+ * underneath. No volt here — the chart's latest point carries it.
+ */
+@Composable
+private fun KeyFigure(
+    label: String,
+    value: String,
+    unit: String,
+    deltaText: String?,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = buildString {
+                append(label)
+                append(": ")
+                append(value)
+                append(' ')
+                append(unit)
+                if (deltaText != null) {
+                    append(". ")
+                    append(deltaText)
+                }
+            }
+        },
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = GymColors.OnSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.displayLarge.copy(
+                    fontSize = 44.sp,
+                    lineHeight = 48.sp
+                ),
+                color = GymColors.OnSurface,
+                maxLines = 1
+            )
+            Spacer(Modifier.size(6.dp))
+            Text(
+                text = unit,
+                style = MaterialTheme.typography.bodyLarge,
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+        }
+        if (deltaText != null) {
+            Text(
+                text = deltaText,
+                style = MaterialTheme.typography.bodyMedium.tabular(),
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun deltaText(
+    points: List<ProgressMath.SeriesPoint>,
+    range: ProgressRange,
+    unit: String
+): String? {
+    if (points.size < 2) return null
+    val delta = points.last().value - points.first().value
+    val signed = formatSignedKg(delta)
+    return if (range.phrase != null) {
+        "$signed $unit ${range.phrase}"
+    } else {
+        "$signed $unit since ${formatProgressDate(points.first().timestamp)}"
+    }
+}
+
+/**
+ * Neutral line chart: hairline gridlines, neutral line and history
+ * points, volt only on the latest point. First/last dates below;
+ * the last reads "Today" when it is today.
+ */
+@Composable
+private fun NeutralLineChart(
+    points: List<ProgressMath.SeriesPoint>,
+    emptyText: String,
+    valueLabel: (Double) -> String,
+    modifier: Modifier = Modifier
+) {
+    val sorted = points.filter { it.value.isFinite() }.sortedBy { it.timestamp }
+    if (sorted.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 120.dp)
+                .semantics { contentDescription = emptyText },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = emptyText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+        return
+    }
+
+    val rawMin = sorted.minOf { it.value }
+    val rawMax = sorted.maxOf { it.value }
+    val pad = if (rawMax - rawMin < 1e-9) max(1.0, abs(rawMax) * 0.05) else 0.0
+    val axisMin = rawMin - pad
+    val axisMax = rawMax + pad
+    val axisMid = (axisMin + axisMax) / 2.0
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .semantics {
+                    contentDescription = "Line chart, ${sorted.size} points, " +
+                        "from ${valueLabel(sorted.first().value)} to " +
+                        valueLabel(sorted.last().value)
+                }
+        ) {
+            val padLeft = 4.dp.toPx()
+            val padRight = 10.dp.toPx()
+            val padTop = 10.dp.toPx()
+            val padBottom = 10.dp.toPx()
+            val plotWidth = (size.width - padLeft - padRight).coerceAtLeast(1f)
+            val plotHeight = (size.height - padTop - padBottom).coerceAtLeast(1f)
+            val valueRange = (axisMax - axisMin).takeIf { it > 0.0 && it.isFinite() } ?: 1.0
+            val firstTime = sorted.first().timestamp
+            val timeRange = sorted.last().timestamp - firstTime
+
+            fun xFor(index: Int, point: ProgressMath.SeriesPoint): Float = when {
+                sorted.size == 1 -> padLeft + plotWidth / 2f
+                timeRange > 0L -> padLeft + plotWidth *
+                    ((point.timestamp - firstTime).toFloat() / timeRange.toFloat())
+                else -> padLeft + plotWidth * (index.toFloat() / (sorted.size - 1))
+            }
+
+            fun yFor(value: Double): Float =
+                padTop + plotHeight * (1f - ((value - axisMin) / valueRange).toFloat())
+
+            listOf(axisMin, axisMid, axisMax).forEach { value ->
+                val y = yFor(value)
+                drawLine(
+                    color = GymColors.Hairline,
+                    start = Offset(padLeft, y),
+                    end = Offset(padLeft + plotWidth, y),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+
+            val coords = sorted.mapIndexed { index, point ->
+                Offset(xFor(index, point), yFor(point.value))
+            }
+            if (coords.size > 1) {
+                val line = Path().apply {
+                    moveTo(coords.first().x, coords.first().y)
+                    coords.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                drawPath(
+                    path = line,
+                    color = GymColors.OnSurfaceVariant,
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
+            coords.forEachIndexed { index, center ->
+                if (index == coords.lastIndex) {
+                    drawCircle(
+                        color = GymColors.Background,
+                        radius = 7.dp.toPx(),
+                        center = center
+                    )
+                    drawCircle(
+                        color = GymColors.Primary,
+                        radius = 5.dp.toPx(),
+                        center = center
+                    )
+                } else if (coords.size <= 40) {
+                    drawCircle(
+                        color = GymColors.Muted,
+                        radius = 2.dp.toPx(),
+                        center = center
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatProgressDate(sorted.first().timestamp),
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = if (isToday(sorted.last().timestamp)) {
+                    "Today"
+                } else {
+                    formatProgressDate(sorted.last().timestamp)
+                },
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExerciseProgressContent(
+    state: ProgressUiState,
+    range: ProgressRange,
+    onSelectMetric: (ProgressMath.ExerciseMetric) -> Unit
+) {
+    if (state.exercisesWithData.isEmpty()) {
+        Text(
+            text = "No completed sets yet. Finish a workout with completed sets " +
+                "and each exercise you train will chart here.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = GymColors.OnSurfaceVariant
+        )
+        return
+    }
+    val points = state.series.inRange(range)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val latest = points.lastOrNull()
+        if (latest != null) {
+            KeyFigure(
+                label = "${metricLabel(state.metric)} · latest",
+                value = formatProgressKg(latest.value),
+                unit = "kg",
+                deltaText = deltaText(points, range, "kg")
+            )
+        }
+        NeutralLineChart(
+            points = points,
+            emptyText = if (state.series.isEmpty()) {
+                "No ${metricLabel(state.metric)} data for this exercise yet — " +
+                    "log a completed set with weight and reps."
+            } else {
+                "No ${metricLabel(state.metric)} data in this range. " +
+                    "Try a longer range."
+            },
+            valueLabel = { formatProgressKg(it) }
+        )
+        QuietSegmentedControl(
+            options = ProgressMath.ExerciseMetric.entries.map { metricLabel(it) },
+            selectedIndex = ProgressMath.ExerciseMetric.entries.indexOf(state.metric),
+            onSelect = { onSelectMetric(ProgressMath.ExerciseMetric.entries[it]) },
+            contentDescription = "Metric"
+        )
+    }
+}
+
+@Composable
+private fun BodyweightContent(state: ProgressUiState, range: ProgressRange) {
+    if (state.bodyweight.isEmpty()) {
+        Text(
+            text = "No bodyweight logged yet — log it in Profile / body " +
+                "metrics to see your trend here.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = GymColors.OnSurfaceVariant
+        )
+        return
+    }
+    val points = state.bodyweight.inRange(range)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        points.lastOrNull()?.let { latest ->
+            KeyFigure(
+                label = "Bodyweight · latest",
+                value = formatProgressKg(latest.value),
+                unit = "kg",
+                deltaText = deltaText(points, range, "kg")
+            )
+        }
+        NeutralLineChart(
+            points = points,
+            emptyText = "No bodyweight logged in this range. Try a longer range.",
+            valueLabel = { formatProgressKg(it) }
+        )
+    }
+}
+
+@Composable
+private fun FormScoreContent(state: ProgressUiState, range: ProgressRange) {
+    val points = state.formScores.inRange(range)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        points.lastOrNull()?.let { latest ->
+            KeyFigure(
+                label = "Form score · latest",
+                value = formatProgressKg(latest.value),
+                unit = "/ 100",
+                deltaText = deltaText(points, range, "pts")
+            )
+        }
+        NeutralLineChart(
+            points = points,
+            emptyText = if (state.formScores.isEmpty()) {
+                "No form analyses yet."
+            } else {
+                "No form analyses in this range. Try a longer range."
+            },
+            valueLabel = { formatProgressKg(it) }
+        )
+    }
+}
+
+/** Flat weekly section: header, muscle bars, consistency row. */
+@Composable
+private fun WeeklyMuscleSection(state: ProgressUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SectionHeader(title = "Weekly sets")
+            Text(
+                text = buildString {
+                    if (state.weekStartMillis > 0L) {
+                        append("Week of ${formatProgressDate(state.weekStartMillis)} · ")
+                    }
+                    append("Target 10–20 sets per muscle")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+        MuscleBarChart(
+            weeks = state.weeklyMuscles,
+            modifier = Modifier.fillMaxWidth()
+        )
+        HorizontalDivider(color = GymColors.Hairline)
+        ConsistencyLine(state)
+        HorizontalDivider(color = GymColors.Hairline)
+    }
+}
+
+/**
+ * The one home for streak facts on this screen: a flat row that
+ * expands to longest streak and recent workout counts.
  */
 @Composable
 private fun ConsistencyLine(state: ProgressUiState) {
@@ -264,214 +853,93 @@ private fun ConsistencyLine(state: ProgressUiState) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = GymTokens.Size.MinTouchTarget)
+                .clip(RoundedCornerShape(8.dp))
                 .clickable { expanded = !expanded }
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (expanded) {
+                        "Hide consistency details"
+                    } else {
+                        "Show consistency details"
+                    }
+                }
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
+                text = "Sessions and streak",
+                style = MaterialTheme.typography.bodyLarge,
+                color = GymColors.OnSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
                 text = if (current > 0) {
                     "$current-day streak"
                 } else {
-                    "Train today to start a streak"
+                    "No streak yet"
                 },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (current > 0) GymColors.Primary else GymColors.OnSurface,
-                modifier = Modifier.weight(1f)
+                style = MaterialTheme.typography.bodyMedium.tabular(),
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1
             )
             Icon(
                 imageVector = if (expanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
-                contentDescription = if (expanded) {
-                    "Hide consistency details"
-                } else {
-                    "Show consistency details"
-                },
+                contentDescription = null,
                 tint = GymColors.OnSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
         if (expanded) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ProgressStat(
-                    value = "${streak?.longestStreakDays ?: 0}",
-                    label = "Longest streak · " +
-                        plural(streak?.longestStreakDays ?: 0, "day"),
-                    modifier = Modifier.weight(1f)
-                )
-                ProgressStat(
-                    value = "${streak?.workoutsLast7Days ?: 0}",
-                    label = "Last 7 days · " +
-                        plural(streak?.workoutsLast7Days ?: 0, "workout"),
-                    modifier = Modifier.weight(1f)
-                )
-                ProgressStat(
-                    value = "${streak?.workoutsLast28Days ?: 0}",
-                    label = "Last 28 days · " +
-                        plural(streak?.workoutsLast28Days ?: 0, "workout") +
-                        " (${streak?.activeDaysLast28 ?: 0} active " +
-                        plural(streak?.activeDaysLast28 ?: 0, "day") + ")",
-                    modifier = Modifier.weight(1f)
+            FlatStatRow(
+                label = "Longest streak",
+                value = "${streak?.longestStreakDays ?: 0} " +
+                    plural(streak?.longestStreakDays ?: 0, "day")
+            )
+            FlatStatRow(
+                label = "Workouts, last 7 days",
+                value = "${streak?.workoutsLast7Days ?: 0}"
+            )
+            FlatStatRow(
+                label = "Workouts, last 28 days",
+                value = "${streak?.workoutsLast28Days ?: 0} " +
+                    "(${streak?.activeDaysLast28 ?: 0} active " +
+                    plural(streak?.activeDaysLast28 ?: 0, "day") + ")"
+            )
+            if (current == 0) {
+                Text(
+                    text = "Train today to start a streak.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
                 )
             }
         }
     }
 }
 
+/** Flat label/value row, tabular value right-aligned. */
 @Composable
-private fun ExerciseProgressContent(
-    state: ProgressUiState,
-    onSelectExercise: (String) -> Unit,
-    onSelectMetric: (ProgressMath.ExerciseMetric) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (state.exercisesWithData.isEmpty()) {
-            Text(
-                text = "No completed sets yet. Finish a workout with completed sets " +
-                    "and each exercise you train will chart here.",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
-            return@Column
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            state.exercisesWithData.forEach { exercise ->
-                GymPillChip(
-                    label = exercise.name,
-                    selected = exercise.id == state.selectedExerciseId,
-                    onClick = { onSelectExercise(exercise.id) }
-                )
-            }
-        }
-
-        MetricSegmentedControl(
-            selected = state.metric,
-            onSelect = onSelectMetric
-        )
-
-        val latest = state.series.lastOrNull()
-        if (latest != null) {
-            val first = state.series.first()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                StatBlock(
-                    label = metricLabel(state.metric),
-                    value = formatProgressKg(latest.value),
-                    unit = "kg",
-                    accentColor = GymColors.Primary,
-                    modifier = Modifier.weight(1f)
-                )
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = formatProgressDate(latest.timestamp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    if (state.series.size > 1) {
-                        val delta = latest.value - first.value
-                        Text(
-                            text = "${formatSignedKg(delta)} kg since " +
-                                formatProgressDate(first.timestamp),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (delta > 0.0) {
-                                GymColors.Primary
-                            } else {
-                                GymColors.OnSurfaceVariant
-                            },
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        ChartFrame {
-            LineChart(
-                points = state.series,
-                modifier = Modifier.fillMaxWidth().height(190.dp),
-            emptyText = "No ${metricLabel(state.metric)} data for this exercise yet — " +
-                "log a completed set with weight and reps.",
-                valueLabel = { formatProgressKg(it) }
-            )
-        }
-    }
-}
-
-/** Charts sit directly on the card — whitespace, not an inset frame. */
-@Composable
-private fun ChartFrame(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth()) { content() }
-}
-
-@Composable
-private fun MetricSegmentedControl(
-    selected: ProgressMath.ExerciseMetric,
-    onSelect: (ProgressMath.ExerciseMetric) -> Unit
-) {
+private fun FlatStatRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(GymColors.SurfaceContainerHigh)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        ProgressMath.ExerciseMetric.entries.forEach { metric ->
-            val isSelected = metric == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (isSelected) GymColors.Primary else GymColors.SurfaceContainerHigh)
-                    .clickable { onSelect(metric) }
-                    .heightIn(min = GymTokens.Size.MinTouchTarget)
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = metricLabel(metric),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isSelected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WeeklyMuscleCard(state: ProgressUiState) {
-    GymCard(contentPadding = PaddingValues(16.dp)) {
-        SectionHeader(title = "Weekly sets")
         Text(
-            text = buildString {
-                if (state.weekStartMillis > 0L) {
-                    append("Week of ${formatProgressDate(state.weekStartMillis)} • ")
-                }
-                append("Target 10–20 sets per muscle")
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.OnSurfaceVariant
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = GymColors.OnSurfaceVariant,
+            modifier = Modifier.weight(1f)
         )
-        MuscleBarChart(
-            weeks = state.weeklyMuscles,
-            modifier = Modifier.fillMaxWidth()
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.tabular()
+                .copy(fontWeight = FontWeight.Medium),
+            color = GymColors.OnSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -483,14 +951,23 @@ private fun PrRow(entry: ProgressMath.ExercisePrs) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
             .clickable { expanded = !expanded }
-            .padding(vertical = 12.dp),
+            .semantics {
+                role = Role.Button
+                contentDescription = if (expanded) {
+                    "Hide more records for ${entry.exerciseName}"
+                } else {
+                    "Show more records for ${entry.exerciseName}"
+                }
+            }
+            .padding(vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -498,7 +975,7 @@ private fun PrRow(entry: ProgressMath.ExercisePrs) {
             ) {
                 Text(
                     text = entry.exerciseName,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     color = GymColors.OnSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -508,216 +985,40 @@ private fun PrRow(entry: ProgressMath.ExercisePrs) {
                         (records.heaviestKg?.let { "${formatProgressKg(it)} kg" } ?: "—") +
                         " · Best e1RM " +
                         (records.bestE1rmKg?.let { "${formatProgressKg(it)} kg" } ?: "—"),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Text(
+                text = records.heaviestKg?.let { "${formatProgressKg(it)} kg" } ?: "—",
+                style = MaterialTheme.typography.bodyLarge.tabular()
+                    .copy(fontWeight = FontWeight.Medium),
+                color = GymColors.OnSurface,
+                maxLines = 1
+            )
             Icon(
                 imageVector = if (expanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
-                contentDescription = if (expanded) {
-                    "Hide more records for ${entry.exerciseName}"
-                } else {
-                    "Show more records for ${entry.exerciseName}"
-                },
+                contentDescription = null,
                 tint = GymColors.OnSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
         if (expanded) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PrStat(
-                    label = "Best set volume",
-                    value = records.bestVolumeSetKg?.let {
-                        "${formatProgressKg(it)} kg"
-                    } ?: "—",
-                    modifier = Modifier.weight(1f)
-                )
-                PrStat(
-                    label = "Most reps",
-                    value = records.mostRepsAtWeight?.let { (weightKg, reps) ->
-                        "$reps × ${formatProgressKg(weightKg)} kg"
-                    } ?: "—",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BodyweightContent(state: ProgressUiState) {
-    val latest = state.bodyweight.lastOrNull()
-    if (latest == null) {
-        Text(
-            text = "No bodyweight logged yet — log it in Profile / body " +
-                "metrics to see your trend here.",
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.OnSurfaceVariant
-        )
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            StatBlock(
-                label = "Latest",
-                value = formatProgressKg(latest.value),
-                unit = "kg",
-                modifier = Modifier.weight(1f)
+            FlatStatRow(
+                label = "Best set volume",
+                value = records.bestVolumeSetKg?.let {
+                    "${formatProgressKg(it)} kg"
+                } ?: "—"
             )
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = formatProgressDate(latest.timestamp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
-                )
-                if (state.bodyweight.size > 1) {
-                    val first = state.bodyweight.first()
-                    Text(
-                        text = "${formatSignedKg(latest.value - first.value)} kg since " +
-                            formatProgressDate(first.timestamp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        ChartFrame {
-            LineChart(
-                points = state.bodyweight,
-                modifier = Modifier.fillMaxWidth().height(170.dp),
-                lineColor = GymColors.Primary,
-                emptyText = "No bodyweight logged yet.",
-                valueLabel = { formatProgressKg(it) }
+            FlatStatRow(
+                label = "Most reps",
+                value = records.mostRepsAtWeight?.let { (weightKg, reps) ->
+                    "$reps × ${formatProgressKg(weightKg)} kg"
+                } ?: "—"
             )
         }
-    }
-}
-
-@Composable
-private fun FormScoreContent(state: ProgressUiState) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val latest = state.formScores.lastOrNull()
-        if (latest != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                StatBlock(
-                    label = "Latest score",
-                    value = formatProgressKg(latest.value),
-                    unit = "/ 100",
-                    accentColor = scoreAccentColor(latest.value.toInt()),
-                    modifier = Modifier.weight(1f)
-                )
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = formatProgressDate(latest.timestamp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    if (state.formScores.size > 1) {
-                        val first = state.formScores.first()
-                        val delta = latest.value - first.value
-                        Text(
-                            text = "${formatSignedKg(delta)} pts since " +
-                                formatProgressDate(first.timestamp),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (delta > 0.0) {
-                                GymColors.Primary
-                            } else {
-                                GymColors.OnSurfaceVariant
-                            },
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-        ChartFrame {
-            LineChart(
-                points = state.formScores,
-                modifier = Modifier.fillMaxWidth().height(170.dp),
-                emptyText = "No form analyses yet.",
-                valueLabel = { formatProgressKg(it) }
-            )
-        }
-    }
-}
-
-/** Section header: delegates to the design-system [SectionHeader]. */
-@Composable
-private fun ProgressSectionHeader(title: String) {
-    SectionHeader(
-        title = title,
-        modifier = Modifier.padding(top = 6.dp)
-    )
-}
-
-@Composable
-private fun ProgressStat(
-    value: String,
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.OnSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = GymTokens.Type.StatNumberCompact,
-            color = GymColors.OnSurface,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun PrStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.OnSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            color = GymColors.OnSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -725,6 +1026,13 @@ private fun metricLabel(metric: ProgressMath.ExerciseMetric): String = when (met
     ProgressMath.ExerciseMetric.E1RM -> "e1RM"
     ProgressMath.ExerciseMetric.TOP_SET -> "Top set"
     ProgressMath.ExerciseMetric.VOLUME -> "Volume"
+}
+
+private fun isToday(epochMillis: Long): Boolean {
+    val then = Calendar.getInstance().apply { timeInMillis = epochMillis }
+    val now = Calendar.getInstance()
+    return then.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+        then.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
 }
 
 /** 1240.0 -> "1,240"; 82.5 -> "82.5"; 80.0 -> "80". */

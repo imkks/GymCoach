@@ -79,7 +79,11 @@ data class DtwAnalysisResult(
     val traitComparisons: List<TraitComparison> = emptyList(),
     val rmsZScore: Double? = null,
     /** Generic angle-signal rep count with honesty gating; null when not computed. */
-    val repCount: RepCountResult? = null
+    val repCount: RepCountResult? = null,
+    /** Calibration used for the comparison (for WorkoutResult conversion). */
+    val calibration: com.evertrail.gymcoach.trainer.Calibration? = null,
+    /** Body side the features were extracted from ("l"/"r"). */
+    val side: String = ""
 ) {
     /** Emits JSON directly compatible with CoachValidator.validate() and LlmCoachClient.askDeepSeek(). */
     fun toJson(): JSONObject {
@@ -558,7 +562,9 @@ object DtwAligner {
             track = tr,
             traitComparisons = traitComparisons,
             rmsZScore = rmsZScore,
-            repCount = repCount
+            repCount = repCount,
+            calibration = calib,
+            side = side
         )
     }
 

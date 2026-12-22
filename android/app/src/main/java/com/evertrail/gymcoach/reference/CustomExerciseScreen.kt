@@ -33,7 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.evertrail.gymcoach.BuildConfig
 import com.evertrail.gymcoach.llm.LlmCoachClient
 import com.evertrail.gymcoach.llm.LlmCoachResponse
 import com.evertrail.gymcoach.pose.AccelMode
@@ -141,7 +141,7 @@ fun CustomExerciseScreen(
             .statusBarsPadding()
             .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 20.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Header with + New Template pill button
         Row(
@@ -154,19 +154,23 @@ fun CustomExerciseScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Custom Exercises",
+                    text = "Custom exercises",
                     style = MaterialTheme.typography.headlineLarge,
                     color = GymColors.OnSurface
                 )
                 Text(
-                    text = "Create & manage custom movements from 1 clean demo clip (DTW)",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Compare your sets with your own demo clip",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant
                 )
-                TelemetryLabel(text = "${templates.size} saved", color = GymTokens.Palette.Volt)
+                Text(
+                        text = "${templates.size} saved",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurfaceVariant
+                    )
             }
             GymPillChip(
-                label = if (showCreator) "Close" else "+ New Template",
+                label = if (showCreator) "Close" else "New exercise",
                 selected = true,
                 onClick = { showCreator = !showCreator }
             )
@@ -176,17 +180,17 @@ fun CustomExerciseScreen(
         GymCard(containerColor = GymColors.SurfaceContainerLow) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
                     imageVector = GymIcons.Lock,
                     contentDescription = null,
-                    tint = GymTokens.Palette.Volt,
+                    tint = GymColors.OnSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Custom exercises cannot claim Tier A scoring without a validated preset. DTW compares you to your own demo clip — we never fake a score.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Custom exercises compare you with your own demo clip. They do not get a full form-check score.",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant
                 )
             }
@@ -200,7 +204,6 @@ fun CustomExerciseScreen(
         ) {
             GymCard {
                 SectionHeader(title = "Create custom exercise")
-                TelemetryLabel(text = "Exercise name")
                 OutlinedTextField(
                     value = exName,
                     onValueChange = { exName = it },
@@ -226,7 +229,7 @@ fun CustomExerciseScreen(
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -239,7 +242,7 @@ fun CustomExerciseScreen(
                         Text(
                             text = String.format(Locale.US, "±%.0f°", toleranceDeg),
                             style = GymMono.Small,
-                            color = GymColors.Primary
+                            color = GymColors.OnSurface
                         )
                     }
                     Slider(
@@ -255,10 +258,10 @@ fun CustomExerciseScreen(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     GymSecondaryButton(
-                        text = if (refVideoUri == null) "Pick Demo Clip" else "Demo Clip ✓",
+                        text = if (refVideoUri == null) "Pick demo clip" else "Demo clip selected",
                         onClick = {
                             try {
                                 refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -270,7 +273,7 @@ fun CustomExerciseScreen(
                         modifier = Modifier.weight(1f)
                     )
                     GymPrimaryButton(
-                        text = if (refBusy) "Extracting..." else "Extract & Save",
+                        text = if (refBusy) "Extracting…" else "Extract and save",
                         onClick = {
                             val uri = refVideoUri ?: return@GymPrimaryButton
                             refBusy = true
@@ -308,14 +311,14 @@ fun CustomExerciseScreen(
                 }
                 Text(
                     text = refStatus,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant
                 )
             }
         }
 
         // Saved Templates Section
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionHeader(title = "Your custom exercises")
 
             if (templates.isEmpty()) {
@@ -323,10 +326,10 @@ fun CustomExerciseScreen(
                     title = "No custom templates yet",
                     body = "Use the form above to extract your first lift from a clean 2–5 rep demo video.",
                     icon = GymIcons.CustomTune,
-                    telemetryLabel = "DTW TEMPLATE"
+                    telemetryLabel = null
                 )
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     templates.forEach { tpl ->
                         val selected = selectedTemplate?.id == tpl.id
                         GymCard(
@@ -336,7 +339,7 @@ fun CustomExerciseScreen(
                                 llmResp = null
                             },
                             borderColor = if (selected) GymTokens.Palette.Volt else GymTokens.Palette.OutlineVariant,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -360,10 +363,10 @@ fun CustomExerciseScreen(
                                                 .clip(CircleShape)
                                                 .background(GymColors.SurfaceContainerHigh)
                                                 .border(1.dp, GymColors.OutlineVariant, CircleShape)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
                                             Text(
-                                                text = "DTW",
+                                                text = "Own demo",
                                                 style = GymMono.XSmall,
                                                 color = GymColors.OnSurfaceVariant
                                             )
@@ -379,7 +382,7 @@ fun CustomExerciseScreen(
                                     Icon(
                                         imageVector = GymIcons.CheckCircle,
                                         contentDescription = "Selected",
-                                        tint = GymTokens.Palette.Volt,
+                                        tint = GymColors.OnSurfaceVariant,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -414,7 +417,7 @@ fun CustomExerciseScreen(
                                 label = "Tolerance",
                                 value = String.format(Locale.US, "±%.0f°", tpl.toleranceDeg),
                                 isMono = true,
-                                valueColor = GymColors.Primary,
+                                valueColor = GymColors.OnSurface,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -451,7 +454,7 @@ fun CustomExerciseScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "Delete",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = GymColors.OnErrorContainer
                                 )
                             }
@@ -471,10 +474,10 @@ fun CustomExerciseScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     GymSecondaryButton(
-                        text = if (userVideoUri == null) "Pick Your Video" else "Your Video ✓",
+                        text = if (userVideoUri == null) "Pick your video" else "Your video selected",
                         onClick = {
                             try {
                                 userPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -486,7 +489,7 @@ fun CustomExerciseScreen(
                         modifier = Modifier.weight(1f)
                     )
                     GymPrimaryButton(
-                        text = if (cmpBusy) "Comparing..." else "Compare New Set",
+                        text = if (cmpBusy) "Comparing…" else "Compare new set",
                         icon = GymIcons.Videocam,
                         onClick = {
                             val uri = userVideoUri ?: return@GymPrimaryButton
@@ -503,14 +506,14 @@ fun CustomExerciseScreen(
                         trackColor = GymColors.SurfaceContainerHighest,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
+                            .height(4.dp)
                             .clip(CircleShape)
                     )
                 }
                 if (cmpStatus.isNotBlank()) {
                     Text(
                         text = cmpStatus,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant
                     )
                 }
@@ -532,9 +535,13 @@ fun CustomExerciseScreen(
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        TelemetryLabel(text = "DTW result", color = GymTokens.Palette.Volt)
+                        Text(
+                            text = "Comparison with your demo",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnSurfaceVariant
+                        )
                         Text(
                             text = dtw.template.name,
                             style = MaterialTheme.typography.headlineLarge,
@@ -545,6 +552,7 @@ fun CustomExerciseScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (BuildConfig.DEBUG) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -553,9 +561,9 @@ fun CustomExerciseScreen(
                                 .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("dtw_json", out.jsonString))
-                                    Toast.makeText(context, "Copied DTW JSON (${out.jsonString.length} chars)", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Copied JSON (${out.jsonString.length} chars)", Toast.LENGTH_SHORT).show()
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -573,6 +581,7 @@ fun CustomExerciseScreen(
                                     color = GymColors.OnSurfaceVariant
                                 )
                             }
+                        }
                         }
                         ScoreRing(score = dtw.setScore, size = 60.dp, strokeWidth = 5.dp)
                     }
@@ -631,7 +640,7 @@ fun CustomExerciseScreen(
                 }
                 if (!hasZTraits && representativeDiffs.isNotEmpty()) {
                     Text(
-                        text = "Phase-by-Phase Angle Diff",
+                        text = "Angle differences by phase",
                         style = MaterialTheme.typography.titleMedium,
                         color = GymColors.OnSurface
                     )
@@ -648,7 +657,7 @@ fun CustomExerciseScreen(
                                     .background(GymColors.SurfaceContainerLow)
                                     .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
                                     .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -664,7 +673,7 @@ fun CustomExerciseScreen(
                                             kd.userDeg,
                                             kd.refDeg
                                         ),
-                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        style = MaterialTheme.typography.bodyMedium.tabular(),
                                         color = GymColors.OnSurface
                                     )
                                     Text(
@@ -676,7 +685,7 @@ fun CustomExerciseScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(6.dp)
+                                        .height(4.dp)
                                         .clip(CircleShape)
                                         .background(GymColors.SurfaceContainerHighest)
                                 ) {
@@ -697,7 +706,7 @@ fun CustomExerciseScreen(
                 dtw.topRepeatedFix?.let {
                     StatusBanner(
                         text = it,
-                        title = "Fix First",
+                        title = "One fix first",
                         tone = BannerTone.WARNING,
                         icon = GymIcons.Warning
                     )
@@ -706,7 +715,7 @@ fun CustomExerciseScreen(
                 dtw.notMeasured.forEach { nm ->
                     Text(
                         text = "• Not measured: ${nm.label} (${nm.reason})",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant
                     )
                 }
@@ -720,13 +729,13 @@ fun CustomExerciseScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(GymColors.SurfaceContainerLow)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = String.format(
                                     Locale.US,
@@ -737,8 +746,8 @@ fun CustomExerciseScreen(
                                 color = GymColors.OnSurface
                             )
                             Text(
-                                text = r.topFix ?: "Within tolerance of reference!",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = r.topFix ?: "Within tolerance of your demo",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = if (r.topFix != null) GymColors.OnWarningContainer else GymColors.OnSuccessContainer
                             )
                         }
@@ -763,7 +772,7 @@ fun CustomExerciseScreen(
                 }
 
                 // DeepSeek AI Coach Integration + Stitch dual action row
-                if (deepseekKey.isBlank()) {
+                if (deepseekKey.isBlank() && BuildConfig.DEBUG) {
                     OutlinedTextField(
                         value = localKey,
                         onValueChange = { localKey = it },
@@ -776,11 +785,10 @@ fun CustomExerciseScreen(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     GymSecondaryButton(
-                        text = if (llmBusy) "Asking..." else "Ask AI Coach",
-                        icon = GymIcons.AiSparkle,
+                        text = if (llmBusy) "Asking…" else "Ask AI coach",
                         onClick = {
                             llmBusy = true
                             scope.launch {
@@ -795,7 +803,7 @@ fun CustomExerciseScreen(
                         modifier = Modifier.weight(1f)
                     )
                     GymPrimaryButton(
-                        text = if (cmpBusy) "Comparing..." else "Compare New Set",
+                        text = if (cmpBusy) "Comparing…" else "Compare new set",
                         icon = GymIcons.Videocam,
                         onClick = {
                             try {
@@ -812,7 +820,11 @@ fun CustomExerciseScreen(
                 llmResp?.let { resp ->
                     val ok = resp.validationProblems.isEmpty() && !resp.usedFallback
                     StatusBanner(
-                        text = if (ok) "✓ All numbers verified (${resp.latencyMs} ms)"
+                        text = if (ok && BuildConfig.DEBUG) {
+                            "All numbers verified (${resp.latencyMs} ms)"
+                        } else if (ok) {
+                            "All numbers verified"
+                        }
                         else resp.validationProblems.joinToString("; "),
                         tone = BannerTone.NEUTRAL,
                         icon = if (ok) GymIcons.CheckCircle else GymIcons.Warning
@@ -822,10 +834,10 @@ fun CustomExerciseScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurface
                     )
-                    resp.report.fixes.forEachIndexed { idx, fx ->
+                    resp.report.fixes.take(1).forEachIndexed { idx, fx ->
                         Text(
-                            text = "${idx + 1}. ${fx.title} — Cue: ${fx.cue}",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${fx.title} — Cue: ${fx.cue}",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnSurfaceVariant
                         )
                     }
@@ -850,11 +862,11 @@ private fun SpecCell(
     isMono: Boolean = false,
     valueColor: androidx.compose.ui.graphics.Color = GymColors.OnSurface
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        TelemetryLabel(text = label)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = GymColors.OnSurfaceVariant)
         Text(
             text = value,
-            style = if (isMono) GymMono.Small else MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            style = if (isMono) GymMono.Small else MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

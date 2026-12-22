@@ -61,6 +61,53 @@ object WorkoutAnalyzer {
         "nose" to setOf("nose_above_wrist_cm")
     )
 
+    /**
+     * Check ids that measure range of motion (endpoints/depth) or tempo
+     * only. A range-and-tempo analysis keeps exactly these; alignment /
+     * posture checks (torso, knees_track, body_line, no_swing, ...) are
+     * full-form claims and are withheld, listed as not measured.
+     */
+    private val RANGE_TEMPO_CHECK_IDS = setOf(
+        // Range endpoints / depth
+        "depth", "extension", "full_curl", "lockout", "hinge_depth",
+        "full_stretch", "dead_hang", "chin_over", "pull_high", "height",
+        "knee_bend", "start_rack",
+        // Tempo
+        "descent", "ascent", "lift_time", "lower_time", "press_time",
+        "squeeze"
+    )
+
+    /** Metric keys a range-and-tempo result may carry. */
+    private val RANGE_TEMPO_METRICS = setOf(
+        "lift_s", "lower_s", "top_hold_s", "bottom_hold_s", "rom_cm",
+        "peak_speed_ms", "avg_speed_ms",
+        "elbow_max_deg", "elbow_min_deg", "knee_min_deg", "knee_max_deg",
+        "knee_min_any_deg", "hip_angle_max_deg", "hip_angle_min_deg",
+        "hip_below_knee_cm", "wrist_above_shoulder_cm",
+        "nose_above_wrist_cm"
+    )
+
+    /**
+     * Preset variant for a declared camera view, when one exists
+     * (squat + front -> squat_front; squat_front + side -> squat).
+     * Diagonal has no preset variant: the base (side) preset is the
+     * closest and the mismatch is labelled in the result, never hidden.
+     */
+    internal fun presetForView(
+        name: String,
+        selectedView: String?,
+        presetKeys: Set<String>
+    ): String {
+        val view = CameraViews.normalize(selectedView) ?: return name
+        val candidate = when (view) {
+            CameraViews.FRONT -> "${name}_front"
+            CameraViews.SIDE, CameraViews.DIAGONAL ->
+                name.removeSuffix("_front")
+            else -> name
+        }
+        return if (candidate in presetKeys) candidate else name
+    }
+
     fun analyze(
         raw: PoseTrack,
         heightCm: Double,
@@ -68,7 +115,11 @@ object WorkoutAnalyzer {
         minConf: Double = 0.3,
         overridesJson: String? = null,
         profile: BodyProfile? = null,
-        trainingStyle: TrainingStyle = TrainingStyle.BALANCED
+        trainingStyle: TrainingStyle = TrainingStyle.BALANCED,
+        selectedView: String? = null,
+        analysisType: String? = null,
+        scopeNote: String? = null,
+        requestedAnalysisType: String? = null
     ): WorkoutResult {
         var tr = CleaningAndAngles.clean(raw, minConf = minConf)
         val side = CleaningAndAngles.pickSide(tr)
@@ -76,7 +127,21 @@ object WorkoutAnalyzer {
         val (profiledPresets, allAdjNotes) = Exercises.adjustForProfile(basePresets, profile)
         val presets = Exercises.applyTrainingStyle(profiledPresets, trainingStyle)
         val (identName, identWhy) = CalibrateAndIdentify.identifyExercise(tr)
-        val name = exerciseOverride?.takeIf { it.isNotBlank() && it != "auto" } ?: identName
+        val declaredView = CameraViews.normalize(selectedView)
+        // analysisType is the scope to run (callers may already have
+        // downgraded full -> range_tempo on gate evidence);
+        // requestedAnalysisType preserves what the user asked for.
+        val runScope = AnalysisTypes.normalize(analysisType)
+        val requestedScope = AnalysisTypes.normalize(requestedAnalysisType)
+            ?: runScope
+        // Declared view selects the matching preset variant where one
+        // exists; otherwise the closest preset runs and the result
+        // labels the declared view + mismatch (see warnings below).
+        val name = presetForView(
+            exerciseOverride?.takeIf { it.isNotBlank() && it != "auto" } ?: identName,
+            declaredView,
+            presets.keys
+        )
         val preset = presets[name] ?: run {
             val override = exerciseOverride?.takeIf { it.isNotBlank() && it != "auto" }
             if (override == null) {
@@ -154,17 +219,129 @@ object WorkoutAnalyzer {
         }
 
         val warnings = qualityWarnings(tr, minConf, side, view, preset, scored.size, calib, visFracs, yawErr)
+            .toMutableList()
         val relevantNotes = allAdjNotes.filter { note ->
             note.lowercase(Locale.US).startsWith(name.lowercase(Locale.US))
         }
+
+        // ---- Declared view + analysis scope (setup-screen selections) ----
+        // No selections (legacy/auto-detect/live): requestedScope and
+        // declaredView are null and everything below is a no-op, so the
+        // existing behavior is byte-for-byte the old result.
+        val viewMatchesPreset = declaredView == null || declaredView == preset.view
+        if (declaredView != null && !viewMatchesPreset) {
+            warnings.add(
+                0,
+                "You selected a $declaredView view. ${preset.label.lowercase()} " +
+                    "checks are filmed from the ${preset.view}, and no $declaredView " +
+                    "variant exists, so the closest (${preset.view}-view) checks ran. " +
+                    "Treat the result as $declaredView-view footage judged by " +
+                    "${preset.view}-view checks."
+            )
+        }
+        // A full form check needs the preset's own view; from any other
+        // declared view the honest scope is range and tempo.
+        var effectiveScope = runScope
+        if (runScope == AnalysisTypes.FULL && !viewMatchesPreset) {
+            effectiveScope = AnalysisTypes.RANGE_TEMPO
+            warnings.add(
+                0,
+                "Full form check needs a ${preset.view} view for " +
+                    "${preset.label.lowercase()}; this $declaredView-view clip was " +
+                    "scoped to range and tempo only — no full form score or cue."
+            )
+        }
+        scopeNote?.takeIf { it.isNotBlank() }?.let { warnings.add(0, it) }
+
+        val scopedReps: List<ScoredRep>
+        val summary: SetSummary
+        when (effectiveScope) {
+            AnalysisTypes.COUNT_REPS -> {
+                // Rep count only: every check value/score/cue withheld.
+                scopedReps = scored.map { r ->
+                    r.copy(
+                        metrics = emptyMap(),
+                        items = r.items.map {
+                            it.copy(value = null, score = null, passed = null, fix = null)
+                        },
+                        score = null, topFix = null, topItem = null
+                    )
+                }
+                summary = SetSummary(
+                    score = null, repeated = null, nReps = scopedReps.size,
+                    bestRep = null, worstRep = null, fixFirst = null
+                )
+                for (spec in preset.items) {
+                    if (notMeasured.none { it.id == spec.id }) {
+                        notMeasured.add(
+                            NotMeasuredItem(
+                                spec.id, spec.label,
+                                "Not checked — this was a rep-count-only analysis"
+                            )
+                        )
+                    }
+                }
+                warnings.add(
+                    0,
+                    "Rep count only: ${scopedReps.size} reps counted from the " +
+                        "${declaredView ?: view} view. No form score or cues were produced."
+                )
+            }
+            AnalysisTypes.RANGE_TEMPO -> {
+                // Range/tempo claims only: alignment/posture checks are
+                // withheld, and no headline or per-rep form score is
+                // presented. The fix-first cue, when present, comes
+                // from a kept range/tempo check only.
+                scopedReps = scored.map { r ->
+                    val kept = r.items.filter { it.id in RANGE_TEMPO_CHECK_IDS }
+                    val top = kept.filter { it.passed == false }
+                        .maxByOrNull { it.weight * (1.0 - (it.score ?: 0.0)) }
+                    r.copy(
+                        metrics = r.metrics.filterKeys { it in RANGE_TEMPO_METRICS },
+                        items = kept,
+                        score = null,
+                        topFix = top?.fix,
+                        topItem = top?.id
+                    )
+                }
+                summary = summarizeSet(scopedReps).copy(
+                    score = null, bestRep = null, worstRep = null,
+                    scoreTrendDelta = null
+                )
+                for (spec in preset.items) {
+                    if (spec.id !in RANGE_TEMPO_CHECK_IDS &&
+                        notMeasured.none { it.id == spec.id }
+                    ) {
+                        notMeasured.add(
+                            NotMeasuredItem(
+                                spec.id, spec.label,
+                                "Not checked — this was a range-and-tempo analysis, " +
+                                    "not a full form check"
+                            )
+                        )
+                    }
+                }
+                warnings.add(
+                    0,
+                    "Range and tempo only (${declaredView ?: view} view): depth, " +
+                        "range endpoints and pacing were checked; this is not a " +
+                        "full form check and no full form score is shown."
+                )
+            }
+            else -> {
+                scopedReps = scored
+                summary = summarizeSet(scored)
+            }
+        }
+
         return WorkoutResult(
             exercise = name,
             label = preset.label,
             view = view,
             side = side,
             calibration = calib,
-            reps = scored,
-            summary = summarizeSet(scored),
+            reps = scopedReps,
+            summary = summary,
             warnings = warnings,
             fps = fps,
             track = tr,
@@ -173,7 +350,11 @@ object WorkoutAnalyzer {
             cameraYawErrorDeg = if (yawErr.isFinite()) yawErr else null,
             profileUsed = profile != null,
             sanitizedOutliers = outliersFixed,
-            anatomyAdjustments = relevantNotes
+            anatomyAdjustments = relevantNotes,
+            analysisType = effectiveScope,
+            requestedAnalysisType = requestedScope
+                ?.takeIf { it != effectiveScope },
+            selectedView = declaredView
         )
     }
 

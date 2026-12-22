@@ -28,7 +28,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.evertrail.gymcoach.data.SetEntryEntity
 import com.evertrail.gymcoach.data.SettingsRepository
+import com.evertrail.gymcoach.data.UnitSystem
+import com.evertrail.gymcoach.data.WorkoutRepository
+import com.evertrail.gymcoach.data.catalog.ExerciseCatalog
+import com.evertrail.gymcoach.domain.LoggingMath
+import com.evertrail.gymcoach.domain.NextTarget
+import com.evertrail.gymcoach.reference.ExerciseCapabilities
+import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.ui.screens.ExerciseRecordRow
+import com.evertrail.gymcoach.ui.screens.ExerciseSessionRow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.evertrail.gymcoach.feature.adaptation.AdaptationViewModel
 import com.evertrail.gymcoach.feature.readiness.ReadinessViewModel
 import com.evertrail.gymcoach.feature.reminders.WorkoutReminders
@@ -66,6 +83,7 @@ import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.screens.ActiveWorkoutScreen
 import com.evertrail.gymcoach.ui.screens.BodyMetricsScreen
 import com.evertrail.gymcoach.ui.screens.BodyScanScreen
+import com.evertrail.gymcoach.ui.screens.CalculatorTool
 import com.evertrail.gymcoach.ui.screens.CalculatorsScreen
 import com.evertrail.gymcoach.ui.screens.TrainScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
@@ -74,9 +92,10 @@ import com.evertrail.gymcoach.ui.screens.ExerciseLibraryScreen
 import com.evertrail.gymcoach.ui.screens.FormHistoryScreen
 import com.evertrail.gymcoach.ui.screens.ProfileEngineLabScreen
 import com.evertrail.gymcoach.ui.screens.ProgressScreen
-import com.evertrail.gymcoach.ui.screens.TodayScreen
+import com.evertrail.gymcoach.ui.screens.TodaySection
 import com.evertrail.gymcoach.ui.screens.SetAnalysisScreen
 import com.evertrail.gymcoach.ui.screens.StandardsLibraryScreen
+import com.evertrail.gymcoach.ui.screens.VideoAnalysisSetupScreen
 import com.evertrail.gymcoach.ui.theme.GymCoachTheme
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMotion
@@ -88,7 +107,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class AppRoute {
-    TODAY,
     PROGRESS,
     HOME,
     LIBRARY,
@@ -104,7 +122,8 @@ private enum class AppRoute {
     BODY_METRICS,
     FORM_HISTORY,
     BODY_SCAN,
-    LIVE_BODY_SCAN
+    LIVE_BODY_SCAN,
+    VIDEO_ANALYSIS_SETUP
 }
 
 /**
@@ -116,6 +135,19 @@ private data class PendingFormLink(
     val exerciseId: String,
     val setEntryId: String?,
     val presetKey: String
+)
+
+/**
+ * Analyze-a-video selections (exercise / camera view / analysis type),
+ * carried from the setup screen through the picker into the pipeline
+ * so they actually drive the run: preset exercises go through
+ * WorkoutAnalyzer with view+scope, catalog exercises without a preset
+ * go through the standards comparison for their linked standard.
+ */
+private data class PendingVideoSelection(
+    val exerciseId: String,
+    val view: String,
+    val analysisType: String
 )
 
 class MainActivity : ComponentActivity() {
@@ -156,7 +188,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                 viewModel(factory = OnboardingViewModel.factory(context))
             OnboardingScreen(
                 viewModel = onboardingViewModel,
-                onFinish = { /* flow flips onboardingDone; Today suggests routine */ },
+                onFinish = { /* flow flips onboardingDone; Train suggests routine */ },
                 onSkip = { /* partial picks persisted; flow flips onboardingDone */ },
                 onRequestCamera = {
                     cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
@@ -198,13 +230,15 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     // Form <-> log link (Batch 4): persisted analyses are the source of
     // truth for badges/history; recentSets remains session UI only.
     val formAnalysisRepository = remember { FormAnalysisRepository.create(context) }
+    // Real set history for exercise-detail PRs / recent sessions.
+    val workoutRepository = remember { WorkoutRepository.create(context) }
     val formAnalyses by remember(formAnalysisRepository) { formAnalysisRepository.observeAll() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val formScores = remember(formAnalyses) { FormHistory.latestScoreBySet(formAnalyses) }
     var pendingFormLink by remember { mutableStateOf<PendingFormLink?>(null) }
     var showFormHistory by remember { mutableStateOf(false) }
 
-    // Progress + Today (Batch 5): aggregation, streaks, export/import.
+    // Progress + today hero (Batch 5): aggregation, streaks, export/import.
     val todayViewModel: TodayViewModel = viewModel(factory = TodayViewModel.factory(context))
     val progressViewModel: ProgressViewModel =
         viewModel(factory = ProgressViewModel.factory(context))
@@ -212,11 +246,24 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val transferRepository = remember { TransferRepository.create(context) }
 
     // Navigation state
-    var selectedTab by remember { mutableStateOf(AppTab.TODAY) }
+    var selectedTab by remember { mutableStateOf(AppTab.TRAIN) }
     var activeAnalysisId by remember { mutableStateOf<Long?>(null) }
     var showBodyScan by remember { mutableStateOf(false) }
     var showCalculators by remember { mutableStateOf(false) }
+    // Exercise library is an overlay entered from Train (no tab).
+    var showLibrary by remember { mutableStateOf(false) }
     var showBodyMetrics by remember { mutableStateOf(false) }
+    // Profile is not a tab (final design): it opens from the profile
+    // icon in the Train/Coach/Progress headers, over the current tab,
+    // with no tab selected in the bottom bar.
+    var showProfile by remember { mutableStateOf(false) }
+    // Analyze-a-video setup (exercise / camera view / analysis type
+    // chosen up front, incl. after auto-detect is unsure). Selections
+    // are carried into the existing video pipeline below.
+    var showVideoSetup by remember { mutableStateOf(false) }
+    var pendingVideoSelection by remember {
+        mutableStateOf<PendingVideoSelection?>(null)
+    }
     val bodyMetricsViewModel: BodyMetricsViewModel = viewModel()
 
     // Adaptation + readiness (Batch 7): deterministic targets tuned by
@@ -285,15 +332,20 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         sourceLabel: String,
         source: String,
         link: PendingFormLink? = null,
-        videoUri: String? = null
+        videoUri: String? = null,
+        exerciseIdOverride: String? = null
     ) {
         // Persist every analysis (Batch 4). Standalone checks resolve the
         // catalog exercise only when the preset maps to exactly one row
         // (deadlift/RDL share a preset, so those stay unlinked by id and
-        // are found via exerciseKey in form history).
-        val resolvedExerciseId = link?.exerciseId ?: libraryState.allExercises
-            .filter { it.formPresetKey == out.result.exercise }
-            .singleOrNull()?.id
+        // are found via exerciseKey in form history). A setup-screen
+        // selection names the catalog exercise explicitly, so it wins
+        // over preset inference (incl. standards-route results, whose
+        // exercise key is the catalog slug).
+        val resolvedExerciseId = link?.exerciseId ?: exerciseIdOverride
+            ?: libraryState.allExercises
+                .filter { it.formPresetKey == out.result.exercise }
+                .singleOrNull()?.id
         scope.launch {
             runCatching {
                 formAnalysisRepository.saveAnalysis(
@@ -348,7 +400,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     fun runVideoAnalysis(
         uri: Uri,
         link: PendingFormLink? = pendingFormLink,
-        exerciseOverride: String? = null
+        exerciseOverride: String? = null,
+        selection: PendingVideoSelection? = null
     ) {
         lastVideoUri = uri
         val h = heightText.toDoubleOrNull() ?: 178.0
@@ -357,26 +410,115 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         autoDetectWhy = null
         analyzeProgress = 0.02f
         analyzeStatus = "Preparing video analysis..."
+        val onProgress: (String, Float) -> Unit = { msg, p ->
+            analyzeStatus = msg
+            analyzeProgress = p
+        }
         scope.launch {
             try {
-                val res = VideoBenchmarkRunner.run(
-                    context = context,
-                    videoUri = uri,
-                    heightCm = h,
-                    exercise = exerciseOverride ?: exercise,
-                    backendKind = backend,
-                    accelMode = accel,
-                    maxDimension = analysisQuality.maxDimension,
-                    overridesJson = overridesText.takeIf { it.isNotBlank() },
-                    profile = bodyProfile,
-                    targetMaxFps = analysisQuality.maxFps,
-                    trainingStyle = trainingStyle,
-                    onProgress = { msg, p ->
-                        analyzeStatus = msg
-                        analyzeProgress = p
+                val res = if (selection == null) {
+                    // Legacy/auto-detect path: no selections, unchanged.
+                    VideoBenchmarkRunner.run(
+                        context = context,
+                        videoUri = uri,
+                        heightCm = h,
+                        exercise = exerciseOverride ?: exercise,
+                        backendKind = backend,
+                        accelMode = accel,
+                        maxDimension = analysisQuality.maxDimension,
+                        overridesJson = overridesText.takeIf { it.isNotBlank() },
+                        profile = bodyProfile,
+                        targetMaxFps = analysisQuality.maxFps,
+                        trainingStyle = trainingStyle,
+                        onProgress = onProgress
+                    )
+                } else {
+                    // Setup selections drive the run. The catalog row
+                    // decides the route: trainer preset -> analyzer
+                    // with declared view + scope; no preset -> the
+                    // linked standard's per-view record comparison.
+                    val catalog = libraryState.allExercises
+                        .firstOrNull { it.id == selection.exerciseId }
+                        ?: ExerciseCatalog.seedEntities(0L)
+                            .firstOrNull { it.id == selection.exerciseId }
+                        ?: throw IllegalArgumentException(
+                            "That exercise is no longer in the library. " +
+                                "Pick another exercise to analyze this video."
+                        )
+                    val preset = catalog.formPresetKey?.takeIf { it.isNotBlank() }
+                    if (preset != null) {
+                        // Full form check is gate-A only; the setup
+                        // screen already withholds it otherwise, and
+                        // this keeps that promise if selections ever
+                        // arrive from another entry point.
+                        val gate = ExerciseCapabilities
+                            .BEST_GATE_BY_CATALOG_SLUG[catalog.slug]
+                        val downgradeFull =
+                            selection.analysisType == AnalysisTypes.FULL &&
+                                gate != StandardGate.A_CUE_READY
+                        VideoBenchmarkRunner.run(
+                            context = context,
+                            videoUri = uri,
+                            heightCm = h,
+                            exercise = preset,
+                            backendKind = backend,
+                            accelMode = accel,
+                            maxDimension = analysisQuality.maxDimension,
+                            overridesJson = overridesText.takeIf { it.isNotBlank() },
+                            profile = bodyProfile,
+                            targetMaxFps = analysisQuality.maxFps,
+                            trainingStyle = trainingStyle,
+                            selectedView = selection.view,
+                            analysisType = if (downgradeFull) {
+                                AnalysisTypes.RANGE_TEMPO
+                            } else {
+                                selection.analysisType
+                            },
+                            requestedAnalysisType = selection.analysisType,
+                            scopeNote = if (downgradeFull) {
+                                "Full form check needs a gate-A reference; " +
+                                    "${catalog.name} does not have one, so this " +
+                                    "run was scoped to range and tempo only — " +
+                                    "no full form score or cue."
+                            } else {
+                                null
+                            },
+                            onProgress = onProgress
+                        )
+                    } else {
+                        val standardBaseId = ExerciseCapabilities
+                            .standardBaseIdForSlug(catalog.slug)
+                            ?: throw IllegalArgumentException(
+                                "Camera analysis isn't available for " +
+                                    "${catalog.name} yet — it has no reference " +
+                                    "standard. Log the set instead."
+                            )
+                        VideoBenchmarkRunner.runStandardComparison(
+                            context = context,
+                            videoUri = uri,
+                            heightCm = h,
+                            catalogSlug = catalog.slug,
+                            exerciseLabel = catalog.name,
+                            standardBaseId = standardBaseId,
+                            selectedView = selection.view,
+                            analysisType = selection.analysisType,
+                            backendKind = backend,
+                            accelMode = accel,
+                            maxDimension = analysisQuality.maxDimension,
+                            profile = bodyProfile,
+                            targetMaxFps = analysisQuality.maxFps,
+                            onProgress = onProgress
+                        )
                     }
+                }
+                recordOutput(
+                    res,
+                    sourceLabel = "Video",
+                    source = "upload",
+                    link = link,
+                    videoUri = uri.toString(),
+                    exerciseIdOverride = selection?.exerciseId
                 )
-                recordOutput(res, sourceLabel = "Video", source = "upload", link = link, videoUri = uri.toString())
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: ExerciseNotIdentifiedException) {
@@ -393,12 +535,47 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     }
 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        // Setup selections are consumed exactly once, picked or not,
+        // so a cancelled picker can never leak them into a later run.
+        val selection = pendingVideoSelection
+        pendingVideoSelection = null
         if (uri != null) {
-            runVideoAnalysis(uri)
+            runVideoAnalysis(uri, selection = selection)
         } else if (pendingFormLink != null) {
             // Picker cancelled mid-workout: go back to the workout.
             pendingFormLink = null
             showActiveWorkout = true
+        }
+    }
+
+    /**
+     * Exercise-detail "Start with this exercise": add to the active
+     * workout when one is running (no duplicate if already there),
+     * otherwise start an empty workout through the existing ViewModel
+     * path and add the exercise once it exists.
+     */
+    fun startWorkoutWithExercise(exerciseId: String) {
+        pendingFormLink = null
+        libraryViewModel.selectExercise(null)
+        showLibrary = false
+        showProfile = false
+        selectedTab = AppTab.TRAIN
+        showActiveWorkout = true
+        scope.launch {
+            if (activeWorkoutViewModel.state.value.workout == null) {
+                activeWorkoutViewModel.startEmpty()
+                withTimeoutOrNull(5_000L) {
+                    activeWorkoutViewModel.state.first { it.workout != null }
+                }
+            }
+            val current = activeWorkoutViewModel.state.value
+            if (current.workout != null &&
+                current.exercises.none {
+                    it.workoutExercise.exerciseId == exerciseId
+                }
+            ) {
+                activeWorkoutViewModel.addExercise(exerciseId)
+            }
         }
     }
 
@@ -495,8 +672,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || showStandards || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
+    BackHandler(enabled = showVideoSetup || showProfile || showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || showStandards || showLibrary || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
         when {
+            showVideoSetup -> showVideoSetup = false
+            showProfile -> showProfile = false
             showStandards -> showStandards = false
             showLiveBodyScan -> showLiveBodyScan = false
             showCalculators -> showCalculators = false
@@ -512,6 +691,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
             showActiveWorkout -> showActiveWorkout = false
             showBodyScan -> showBodyScan = false
             libraryState.selectedExercise != null -> libraryViewModel.selectExercise(null)
+            showLibrary -> showLibrary = false
             selectedTab == AppTab.LIVE -> {
                 selectedTab = AppTab.HOME
                 if (pendingFormLink != null) {
@@ -525,6 +705,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
 
     val activeRecord = activeAnalysisId?.let { id -> recentSets.firstOrNull { it.id == id } }
     val currentRoute = when {
+        showVideoSetup -> AppRoute.VIDEO_ANALYSIS_SETUP
+        showProfile -> AppRoute.PROFILE
         showLiveBodyScan -> AppRoute.LIVE_BODY_SCAN
         showBodyScan -> AppRoute.BODY_SCAN
         showCalculators -> AppRoute.CALCULATORS
@@ -533,18 +715,17 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         showStandards -> AppRoute.STANDARDS
         activeRecord != null -> AppRoute.SET_ANALYSIS
         showFormHistory && libraryState.selectedExercise != null -> AppRoute.FORM_HISTORY
-        selectedTab == AppTab.LIBRARY && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
-        selectedTab == AppTab.LIBRARY -> AppRoute.LIBRARY
+        showLibrary && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
+        showLibrary -> AppRoute.LIBRARY
         selectedTab == AppTab.TRAIN -> AppRoute.TRAIN
-        selectedTab == AppTab.TODAY -> AppRoute.TODAY
         selectedTab == AppTab.PROGRESS -> AppRoute.PROGRESS
         selectedTab == AppTab.LIVE -> AppRoute.LIVE
         selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
-        selectedTab == AppTab.PROFILE -> AppRoute.PROFILE
         else -> AppRoute.HOME
     }
-    val showBottomBar = currentRoute == AppRoute.TODAY ||
-        currentRoute == AppRoute.HOME ||
+    // Library keeps the bottom bar (and dock) since it sits under
+    // Train; exercise detail has its own sticky action bar instead.
+    val showBottomBar = currentRoute == AppRoute.HOME ||
         currentRoute == AppRoute.LIBRARY ||
         currentRoute == AppRoute.TRAIN ||
         currentRoute == AppRoute.PROGRESS ||
@@ -569,7 +750,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         )
                     }
                     GymBottomNavBar(
-                    selectedTab = selectedTab,
+                    // Profile shows the bar with nothing selected.
+                    selectedTab = if (currentRoute == AppRoute.PROFILE) {
+                        null
+                    } else {
+                        selectedTab
+                    },
                     onSelectTab = { tab ->
                         activeAnalysisId = null
                         libraryViewModel.selectExercise(null)
@@ -580,6 +766,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         showActiveWorkout = false
                         showFormHistory = false
                         showStandards = false
+                        showLibrary = false
+                        showProfile = false
+                        showVideoSetup = false
                         pendingFormLink = null
                         selectedTab = tab
                     }
@@ -736,13 +925,31 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 },
                                 onOpenProfileLab = {
                                     activeAnalysisId = null
-                                    selectedTab = AppTab.PROFILE
+                                    showProfile = true
                                 },
                                 onBack = {
                                     activeAnalysisId = null
                                     if (pendingFormLink != null) {
                                         pendingFormLink = null
                                         showActiveWorkout = true
+                                    }
+                                },
+                                // Check another set goes to the live
+                                // form-check entry for preset lifts;
+                                // standards-route results (no live
+                                // preset) reopen the analyze-a-video
+                                // setup instead of dead-ending at back.
+                                onCheckAnotherSet = {
+                                    val presetKey = rec.output.result.exercise
+                                        .takeIf { it in Exercises.PRESETS }
+                                    activeAnalysisId = null
+                                    pendingFormLink = null
+                                    if (presetKey != null) {
+                                        viewModel.setExercise(presetKey)
+                                        selectedTab = AppTab.LIVE
+                                    } else {
+                                        selectedTab = AppTab.HOME
+                                        showVideoSetup = true
                                     }
                                 }
                             )
@@ -788,7 +995,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onFavoritesOnlyChange = libraryViewModel::onFavoritesOnlyChange,
                             onToggleFavorite = libraryViewModel::toggleFavorite,
                             onOpenExercise = { libraryViewModel.selectExercise(it) },
-                            onCreateCustom = libraryViewModel::createCustom
+                            onCreateCustom = libraryViewModel::createCustom,
+                            onBack = { showLibrary = false }
                         )
                     }
 
@@ -796,6 +1004,25 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         libraryState.selectedExercise?.let { selected ->
                             val alternativeSlugs = selected.alternatives
                                 .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                            // Real completed-set history (finished
+                            // workouts only) for PRs / recent sessions;
+                            // empty until the exercise has been logged.
+                            val exerciseHistory by produceState(
+                                initialValue = emptyList<SetEntryEntity>(),
+                                selected.id
+                            ) {
+                                value = runCatching {
+                                    workoutRepository
+                                        .completedSetsForExercise(selected.id)
+                                }.getOrDefault(emptyList())
+                            }
+                            val (personalRecords, recentSessions) =
+                                remember(exerciseHistory, settings.units) {
+                                    exerciseHistoryRows(
+                                        exerciseHistory,
+                                        settings.units
+                                    )
+                                }
                             ExerciseDetailScreen(
                                 exercise = selected,
                                 alternatives = libraryState.allExercises
@@ -806,6 +1033,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 onStartFormCheck = { presetKey ->
                                     viewModel.setExercise(presetKey)
                                     libraryViewModel.selectExercise(null)
+                                    showLibrary = false
                                     selectedTab = AppTab.LIVE
                                 },
                                 onOpenStandardCheck = { standardBaseId ->
@@ -820,7 +1048,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                                 it.exerciseKey == selected.formPresetKey)
                                     }
                                 ),
-                                onOpenFormHistory = { showFormHistory = true }
+                                onOpenFormHistory = { showFormHistory = true },
+                                onStartWithExercise = {
+                                    startWorkoutWithExercise(selected.id)
+                                },
+                                personalRecords = personalRecords,
+                                recentSessions = recentSessions
                             )
                         }
                     }
@@ -846,6 +1079,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                         viewModel.setExercise(presetKey)
                                         showFormHistory = false
                                         libraryViewModel.selectExercise(null)
+                                        showLibrary = false
                                         selectedTab = AppTab.LIVE
                                     }
                                 }
@@ -856,9 +1090,36 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     AppRoute.TRAIN -> {
                         TrainScreen(
                             viewModel = trainViewModel,
-                            onStartRoutine = { showActiveWorkout = true },
+                            onStartRoutine = { routine ->
+                                activeWorkoutViewModel.startFromRoutine(
+                                    routine,
+                                    adaptationTargetsById
+                                )
+                                showActiveWorkout = true
+                            },
                             onResumeActive = { showActiveWorkout = true },
-                            hasActiveWorkout = trainState.activeWorkout != null
+                            hasActiveWorkout = trainState.activeWorkout != null,
+                            onOpenLibrary = { showLibrary = true },
+                            onOpenProfile = { showProfile = true },
+                            onStartEmpty = {
+                                activeWorkoutViewModel.startEmpty()
+                                showActiveWorkout = true
+                            },
+                            todayContent = {
+                                TodaySection(
+                                    viewModel = todayViewModel,
+                                    targets = adaptationTargets,
+                                    deloadActive = deloadActive,
+                                    onToggleDeload = adaptationViewModel::toggleDeload,
+                                    showNextTargets = true,
+                                    readinessContent = {
+                                        ReadinessCard(
+                                            state = readinessState,
+                                            onSave = readinessViewModel::save
+                                        )
+                                    }
+                                )
+                            }
                         )
                     }
 
@@ -867,17 +1128,19 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             viewModel = activeWorkoutViewModel,
                             onFinished = {
                                 showActiveWorkout = false
+                                showLibrary = false
                                 selectedTab = AppTab.TRAIN
                             },
                             onOpenLibrary = {
                                 showActiveWorkout = false
-                                selectedTab = AppTab.LIBRARY
+                                showLibrary = true
                             },
                             formScores = formScores,
                             onLaunchLiveFormCheck = { exerciseId, setEntryId, presetKey ->
                                 pendingFormLink = PendingFormLink(exerciseId, setEntryId, presetKey)
                                 viewModel.setExercise(presetKey)
                                 showActiveWorkout = false
+                                showLibrary = false
                                 selectedTab = AppTab.LIVE
                             },
                             onLaunchStandardCheck = { standardBaseId ->
@@ -889,6 +1152,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 pendingFormLink = PendingFormLink(exerciseId, setEntryId, presetKey)
                                 viewModel.setExercise(presetKey)
                                 showActiveWorkout = false
+                                showLibrary = false
                                 selectedTab = AppTab.HOME
                                 try {
                                     videoPicker.launch(
@@ -945,6 +1209,50 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenCalculators = { showCalculators = true },
                             onOpenBodyMetrics = { showBodyMetrics = true },
+                            onBack = { showProfile = false },
+                            units = settings.units,
+                            onUnitsChange = { units ->
+                                scope.launch {
+                                    settingsRepository.update {
+                                        it.copy(units = units)
+                                    }
+                                }
+                            },
+                            onExportJson = {
+                                runCatching {
+                                    exportJsonLauncher.launch(
+                                        "gymcoach-export.json"
+                                    )
+                                }.onFailure {
+                                    transferStatus =
+                                        "Could not open file picker: ${it.message}"
+                                }
+                            },
+                            onExportCsv = {
+                                runCatching {
+                                    exportCsvLauncher.launch(
+                                        "gymcoach-workouts.csv"
+                                    )
+                                }.onFailure {
+                                    transferStatus =
+                                        "Could not open file picker: ${it.message}"
+                                }
+                            },
+                            onImport = {
+                                runCatching {
+                                    importLauncher.launch(
+                                        arrayOf(
+                                            "application/json",
+                                            "text/plain",
+                                            "*/*"
+                                        )
+                                    )
+                                }.onFailure {
+                                    transferStatus =
+                                        "Could not open file picker: ${it.message}"
+                                }
+                            },
+                            transferStatus = transferStatus,
                             onBackendChange = { viewModel.setBackend(it) },
                             onAccelChange = { mode ->
                                 if (mode == AccelMode.GPU) {
@@ -980,63 +1288,60 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     }
 
                     AppRoute.CALCULATORS -> {
-                        CalculatorsScreen()
+                        CalculatorsScreen(
+                            initialTool = CalculatorTool.ONE_RM,
+                            allowedTools = setOf(CalculatorTool.ONE_RM)
+                        )
                     }
 
                     AppRoute.BODY_METRICS -> {
                         BodyMetricsScreen(viewModel = bodyMetricsViewModel)
                     }
 
-                    AppRoute.TODAY -> {
-                        TodayScreen(
-                            viewModel = todayViewModel,
-                            onStartEmpty = {
-                                activeWorkoutViewModel.startEmpty()
-                                showActiveWorkout = true
-                            },
-                            onStartRoutine = { routine ->
-                                activeWorkoutViewModel.startFromRoutine(routine, adaptationTargetsById)
-                                showActiveWorkout = true
-                            },
-                            onResumeActive = { showActiveWorkout = true },
-                            onOpenTrain = { selectedTab = AppTab.TRAIN },
-                            onOpenProgress = { selectedTab = AppTab.PROGRESS },
-                            onOpenLiveCoach = { selectedTab = AppTab.HOME },
-                            onOpenCalculators = { showCalculators = true },
-                            onOpenBodyMetrics = { showBodyMetrics = true },
-                            onExportJson = {
-                                runCatching { exportJsonLauncher.launch("gymcoach-export.json") }
-                                    .onFailure { transferStatus = "Could not open file picker: ${it.message}" }
-                            },
-                            onExportCsv = {
-                                runCatching { exportCsvLauncher.launch("gymcoach-workouts.csv") }
-                                    .onFailure { transferStatus = "Could not open file picker: ${it.message}" }
-                            },
-                            onImport = {
-                                runCatching {
-                                    importLauncher.launch(
-                                        arrayOf("application/json", "text/plain", "*/*")
-                                    )
-                                }.onFailure {
-                                    transferStatus = "Could not open file picker: ${it.message}"
-                                }
-                            },
-                            transferStatus = transferStatus,
-                            targets = adaptationTargets,
-                            deloadActive = deloadActive,
-                            onToggleDeload = adaptationViewModel::toggleDeload,
-                            showNextTargets = true,
-                            readinessContent = {
-                                ReadinessCard(
-                                    state = readinessState,
-                                    onSave = readinessViewModel::save
-                                )
-                            }
+                    AppRoute.PROGRESS -> {
+                        ProgressScreen(
+                            viewModel = progressViewModel,
+                            onOpenProfile = { showProfile = true }
                         )
                     }
 
-                    AppRoute.PROGRESS -> {
-                        ProgressScreen(viewModel = progressViewModel)
+                    AppRoute.VIDEO_ANALYSIS_SETUP -> {
+                        VideoAnalysisSetupScreen(
+                            onBack = { showVideoSetup = false },
+                            onAnalyze = { exerciseId, view, analysisType ->
+                                // Selections are carried through the
+                                // picker into runVideoAnalysis, which
+                                // routes preset exercises to the
+                                // analyzer (view variant + scope) and
+                                // non-preset catalog exercises to their
+                                // linked standard's per-view record.
+                                pendingVideoSelection = PendingVideoSelection(
+                                    exerciseId = exerciseId,
+                                    view = view,
+                                    analysisType = analysisType
+                                )
+                                // Keep the persisted live/coach exercise
+                                // in sync for preset lifts.
+                                libraryState.allExercises
+                                    .firstOrNull { it.id == exerciseId }
+                                    ?.formPresetKey
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { viewModel.setExercise(it) }
+                                showVideoSetup = false
+                                selectedTab = AppTab.HOME
+                                try {
+                                    videoPicker.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.VideoOnly
+                                        )
+                                    )
+                                } catch (t: Throwable) {
+                                    analyzeError =
+                                        "Could not open video picker: ${t.message}"
+                                    pendingVideoSelection = null
+                                }
+                            }
+                        )
                     }
 
                     AppRoute.HOME -> {
@@ -1056,16 +1361,40 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                     runVideoAnalysis(it, exerciseOverride = key)
                                 }
                             },
-                            onSelectExercise = { viewModel.setExercise(it) },
-                            onStartLiveCoaching = { selectedTab = AppTab.LIVE },
-                            onAnalyzeVideo = {
-                                try {
-                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                } catch (t: Throwable) {
-                                    analyzeError = "Could not open video picker: ${t.message}"
+                            // Auto-detect failure setup selections
+                            // re-run the same video with exercise +
+                            // view + analysis type driving the run.
+                            onVideoSetupSelection = { exerciseId, view, analysisType ->
+                                lastVideoUri?.let {
+                                    runVideoAnalysis(
+                                        it,
+                                        selection = PendingVideoSelection(
+                                            exerciseId = exerciseId,
+                                            view = view,
+                                            analysisType = analysisType
+                                        )
+                                    )
                                 }
                             },
+                            // Real next-session targets from the
+                            // adaptation engine; empty hides the
+                            // section on Coach.
+                            nextTargets = adaptationTargets.map { target ->
+                                target.exerciseName to
+                                    formatTargetPrescription(
+                                        target,
+                                        settings.units
+                                    )
+                            },
+                            onSelectExercise = { viewModel.setExercise(it) },
+                            onStartLiveCoaching = { selectedTab = AppTab.LIVE },
+                            onOpenProfile = { showProfile = true },
+                            // Analyze a video goes through the setup
+                            // screen first (exercise / view / type),
+                            // then the picker + existing pipeline.
+                            onAnalyzeVideo = { showVideoSetup = true },
                             hasLastVideo = lastVideoUri != null,
+                            onOpenLibrary = { showLibrary = true },
                             onRerunLastVideo = { lastVideoUri?.let { runVideoAnalysis(it) } },
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id },
@@ -1080,4 +1409,171 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
             }
         }
     }
+}
+
+/** Weight in the user's display units; storage stays kg. */
+private fun formatDisplayWeight(kg: Double, units: UnitSystem): String {
+    val value = if (units == UnitSystem.LB) kg * 2.20462 else kg
+    val label = if (units == UnitSystem.LB) "lb" else "kg"
+    val rounded = (value * 10).toInt() / 10.0
+    val text = if (rounded == rounded.toLong().toDouble()) {
+        rounded.toLong().toString()
+    } else {
+        String.format(Locale.US, "%.1f", rounded)
+    }
+    return "$text $label"
+}
+
+/**
+ * Coach "Next targets" prescription, same shape as NextTargetsCard:
+ * "62.5 kg × 8–12 reps · 3 sets (+2.5 kg)"; bodyweight omits load.
+ */
+private fun formatTargetPrescription(
+    target: NextTarget,
+    units: UnitSystem
+): String {
+    val reps = if (target.targetRepsMin == target.targetRepsMax) {
+        "${target.targetRepsMin} reps"
+    } else {
+        "${target.targetRepsMin}–${target.targetRepsMax} reps"
+    }
+    val sets = if (target.targetSets == 1) {
+        "1 set"
+    } else {
+        "${target.targetSets} sets"
+    }
+    val weight = target.targetWeightKg
+    val base = if (weight != null && weight > 0.0) {
+        "${formatDisplayWeight(weight, units)} × $reps · $sets"
+    } else {
+        "$reps · $sets"
+    }
+    val delta = target.weightDeltaKg
+    return if (weight != null && abs(delta) >= 0.05) {
+        val sign = if (delta > 0.0) "+" else "−"
+        "$base ($sign${formatDisplayWeight(abs(delta), units)})"
+    } else {
+        base
+    }
+}
+
+private fun formatHistoryDate(epochMillis: Long): String =
+    SimpleDateFormat("EEE, d MMM", Locale.US).format(Date(epochMillis))
+
+/**
+ * Exercise-detail rows from real completed-set history (finished
+ * workouts only, via WorkoutRepository.completedSetsForExercise).
+ * PRs come from [LoggingMath.computePrs] — warmups never count, and
+ * every row is omitted when its record does not exist, so an
+ * unlogged exercise honestly shows neither section. Recent sessions
+ * group sets by workout-exercise, newest first, top set as the value.
+ */
+private fun exerciseHistoryRows(
+    sets: List<SetEntryEntity>,
+    units: UnitSystem
+): Pair<List<ExerciseRecordRow>, List<ExerciseSessionRow>> {
+    if (sets.isEmpty()) return emptyList<ExerciseRecordRow>() to emptyList()
+    val prs = LoggingMath.computePrs(sets)
+    val eligible = sets.filter {
+        it.completedAt != null && it.deletedAt == null &&
+            it.setType in LoggingMath.PR_SET_TYPES &&
+            (it.weightKg ?: 0.0) > 0.0 && (it.reps ?: 0) > 0
+    }
+    fun detailFor(set: SetEntryEntity?): String? =
+        set?.completedAt?.let { formatHistoryDate(it) }
+
+    val records = buildList {
+        prs.heaviestKg?.let { heaviest ->
+            val achieving = eligible
+                .filter { it.weightKg == heaviest }
+                .maxByOrNull { it.completedAt ?: 0L }
+            add(
+                ExerciseRecordRow(
+                    label = "Heaviest",
+                    detail = listOfNotNull(
+                        achieving?.reps?.let { "$it reps" },
+                        detailFor(achieving)
+                    ).joinToString(" · ").takeIf { it.isNotBlank() },
+                    value = formatDisplayWeight(heaviest, units)
+                )
+            )
+        }
+        prs.bestE1rmKg?.let { e1rm ->
+            val achieving = eligible.maxByOrNull {
+                LoggingMath.e1rmEpley(it.weightKg, it.reps) ?: 0.0
+            }
+            add(
+                ExerciseRecordRow(
+                    label = "Best estimated 1RM",
+                    detail = detailFor(achieving),
+                    value = formatDisplayWeight(e1rm, units)
+                )
+            )
+        }
+        prs.mostRepsAtWeight?.let { (weight, reps) ->
+            val achieving = eligible
+                .filter { it.weightKg == weight && it.reps == reps }
+                .maxByOrNull { it.completedAt ?: 0L }
+            add(
+                ExerciseRecordRow(
+                    label = "Most reps",
+                    detail = listOfNotNull(
+                        "at ${formatDisplayWeight(weight, units)}",
+                        detailFor(achieving)
+                    ).joinToString(" · "),
+                    value = "$reps reps"
+                )
+            )
+        }
+        prs.bestVolumeSetKg?.let { volume ->
+            val achieving = eligible.maxByOrNull {
+                (it.weightKg ?: 0.0) * (it.reps ?: 0)
+            }
+            add(
+                ExerciseRecordRow(
+                    label = "Best set volume",
+                    detail = detailFor(achieving),
+                    value = formatDisplayWeight(volume, units)
+                )
+            )
+        }
+    }
+
+    val sessions = sets
+        .filter { it.completedAt != null && it.deletedAt == null }
+        .groupBy { it.workoutExerciseId }
+        .values
+        .map { sessionSets ->
+            val date = sessionSets.maxOf { it.completedAt ?: 0L }
+            val top = sessionSets.maxWithOrNull(
+                compareBy<SetEntryEntity> { it.weightKg ?: 0.0 }
+                    .thenBy { it.reps ?: 0 }
+                    .thenBy { it.durationSec ?: 0 }
+            )
+            val topText = when {
+                top == null -> ""
+                (top.weightKg ?: 0.0) > 0.0 && (top.reps ?: 0) > 0 ->
+                    "${formatDisplayWeight(top.weightKg!!, units)} × ${top.reps}"
+                (top.reps ?: 0) > 0 -> "${top.reps} reps"
+                (top.durationSec ?: 0) > 0 -> "${top.durationSec}s"
+                (top.distanceM ?: 0.0) > 0.0 ->
+                    String.format(Locale.US, "%.0f m", top.distanceM)
+                else -> ""
+            }
+            val value = if (sessionSets.size > 1 && topText.isNotBlank()) {
+                "$topText · ${sessionSets.size} sets"
+            } else {
+                topText
+            }
+            date to ExerciseSessionRow(
+                label = formatHistoryDate(date),
+                value = value
+            )
+        }
+        .filter { it.second.value.isNotBlank() }
+        .sortedByDescending { it.first }
+        .take(5)
+        .map { it.second }
+
+    return records to sessions
 }

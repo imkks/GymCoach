@@ -210,19 +210,8 @@ object GymIcons {
         }
     }
 
-    val AiSparkle: ImageVector by lazy {
-        fillIcon("AiSparkle") {
-            moveTo(12f, 2.5f)
-            lineTo(14.4f, 9.6f)
-            lineTo(21.5f, 12f)
-            lineTo(14.4f, 14.4f)
-            lineTo(12f, 21.5f)
-            lineTo(9.6f, 14.4f)
-            lineTo(2.5f, 12f)
-            lineTo(9.6f, 9.6f)
-            close()
-        }
-    }
+    // No AiSparkle: the sparkle glyph is an AI-template tell. Coach
+    // surfaces use Videocam / Chart, which say what the feature does.
 
     val FlipCamera: ImageVector by lazy {
         strokeIcon("FlipCamera") {

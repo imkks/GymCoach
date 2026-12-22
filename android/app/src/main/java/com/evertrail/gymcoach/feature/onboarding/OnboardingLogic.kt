@@ -5,6 +5,7 @@ import com.evertrail.gymcoach.data.ExperienceLevel
 import com.evertrail.gymcoach.data.RoutineTemplates
 import com.evertrail.gymcoach.data.TrainingGoal
 import com.evertrail.gymcoach.data.UnitSystem
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -13,25 +14,26 @@ import kotlin.math.roundToInt
  * the JVM; [OnboardingViewModel] owns persistence and the screen owns
  * rendering.
  *
- * Flow: welcome → goal → experience → equipment → units → body
- * (optional weight/height) → first routine → camera priming → done.
- * Every step can be skipped entirely ("Skip" exits onboarding) and the
- * optional steps (body, routine, camera) can also be passed with their
- * primary action left unselected.
+ * Flow (6 steps): goal (welcome header folded in) → experience →
+ * equipment → body (units toggle + optional weight/height) → first
+ * routine → camera priming → done. One question per screen; the two
+ * folds are non-questions (welcome intro, units as a modifier of the
+ * body fields), so no screen asks two things. Every step can be
+ * skipped entirely ("Skip" exits onboarding) and the optional steps
+ * (body, routine, camera) can also be passed with their primary
+ * action left unselected.
  */
 enum class OnboardingStep {
-    WELCOME,
     GOAL,
     EXPERIENCE,
     EQUIPMENT,
-    UNITS,
     BODY,
     ROUTINE,
     CAMERA;
 
     val isLast: Boolean get() = this == CAMERA
 
-    /** 1-based position for the "STEP 03 / 08" telemetry readout. */
+    /** 1-based position for the "STEP 03 / 06" telemetry readout. */
     val number: Int get() = ordinal + 1
 
     fun next(): OnboardingStep? = entries.getOrNull(ordinal + 1)
@@ -40,7 +42,7 @@ enum class OnboardingStep {
 
     companion object {
         val total: Int get() = entries.size
-        val first: OnboardingStep get() = WELCOME
+        val first: OnboardingStep get() = GOAL
     }
 }
 
@@ -88,22 +90,62 @@ object OnboardingLogic {
     const val MAX_HEIGHT_CM = 250
 
     /**
-     * Whether Continue is enabled on [step]. Choice steps require a pick
-     * (units always has one); optional steps always allow continuing —
-     * invalid non-blank body input is the only blocker there.
+     * Whether Continue is enabled on [step]. Choice steps require a pick;
+     * optional steps always allow continuing — invalid non-blank body
+     * input is the only blocker there (units always has a value, so the
+     * folded-in toggle never blocks the body step by itself).
      */
     fun canContinue(step: OnboardingStep, draft: OnboardingDraft): Boolean =
         when (step) {
-            OnboardingStep.WELCOME -> true
             OnboardingStep.GOAL -> draft.goal != null
             OnboardingStep.EXPERIENCE -> draft.experience != null
             OnboardingStep.EQUIPMENT -> draft.equipment != null
-            OnboardingStep.UNITS -> true
             OnboardingStep.BODY -> bodyweightError(draft) == null &&
                 heightError(draft) == null
             OnboardingStep.ROUTINE -> true
             OnboardingStep.CAMERA -> true
         }
+
+    /**
+     * Switches [draft] to [units], converting any entered bodyweight /
+     * height text so the numbers keep meaning the same body. Without
+     * this, folding the units toggle into the body step would silently
+     * reinterpret typed values (80 kg becoming 80 lb). Blank or
+     * unparseable text is carried over verbatim — validation then
+     * re-judges it in the new units. Same-unit is a no-op.
+     */
+    fun withUnits(draft: OnboardingDraft, units: UnitSystem): OnboardingDraft {
+        if (draft.units == units) return draft
+        val toImperial = units == UnitSystem.LB
+        return draft.copy(
+            units = units,
+            bodyweightText = convertText(draft.bodyweightText, decimals = 1) { raw ->
+                if (toImperial) raw * LB_PER_KG else raw / LB_PER_KG
+            },
+            // Height is whole cm metric-side, one decimal in inches.
+            heightText = convertText(
+                draft.heightText,
+                decimals = if (toImperial) 1 else 0
+            ) { raw ->
+                if (toImperial) raw / CM_PER_INCH else raw * CM_PER_INCH
+            }
+        )
+    }
+
+    /** Converts parseable text via [convert]; blank/garbage passes through. */
+    private fun convertText(
+        text: String,
+        decimals: Int,
+        convert: (Double) -> Double
+    ): String {
+        val raw = parseDecimal(text) ?: return text
+        val converted = convert(raw)
+        if (!converted.isFinite()) return text
+        // Few decimals keep the canonical kg/cm within rounding of the
+        // original; drop a trailing ".0" so whole values stay whole.
+        val formatted = String.format(Locale.ROOT, "%.${decimals}f", converted)
+        return formatted.removeSuffix(".0")
+    }
 
     /** Next step, or null when [step] is last (Continue = finish). */
     fun advance(step: OnboardingStep, draft: OnboardingDraft): OnboardingStep? =

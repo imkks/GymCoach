@@ -1,39 +1,59 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.data.FormAnalysisEntity
 import com.evertrail.gymcoach.feature.form.FormHistoryUiState
-import com.evertrail.gymcoach.ui.components.*
+import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.ui.components.EmptyState
+import com.evertrail.gymcoach.ui.components.GymIconCircleButton
+import com.evertrail.gymcoach.ui.components.GymIcons
+import com.evertrail.gymcoach.ui.components.GymMenuAction
+import com.evertrail.gymcoach.ui.components.GymOverflowButton
+import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
-import com.evertrail.gymcoach.ui.theme.GymStatus
 import com.evertrail.gymcoach.ui.theme.GymTokens
+import com.evertrail.gymcoach.ui.theme.tabular
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Form history for one exercise (Batch 4). Stateless like
- * [ExerciseDetailScreen]: the caller owns the
- * `feature.form.FormHistoryViewModel`, collects its state, and handles
- * navigation. [onStartFormCheck], when supplied, is offered from the
- * empty state so a first check is one tap away.
+ * Form history for one exercise (final design): fixed header, scrolling
+ * content — recurring fault first, neutral score trend, then flat
+ * divider rows with limited-check qualifiers from the real gate.
+ * Stateless: the caller owns the `feature.form.FormHistoryViewModel`.
  */
 @Composable
 fun FormHistoryScreen(
@@ -44,247 +64,217 @@ fun FormHistoryScreen(
     onStartFormCheck: (() -> Unit)? = null
 ) {
     val summary = state.summary
+    val gate = rememberCoachGate(
+        exerciseKey = state.analyses.firstOrNull()?.exerciseKey,
+        exerciseId = state.analyses.firstOrNull()?.exerciseId
+    )
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(GymColors.Background)
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
-            .padding(top = 20.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top bar: back
+        // Fixed header: back, title, overflow.
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             GymIconCircleButton(
                 icon = GymIcons.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack,
-                size = 48.dp
+                size = 48.dp,
+                containerColor = GymColors.Background
             )
-            TelemetryLabel(text = "Form AI · on-device")
-            Spacer(Modifier.size(48.dp))
-        }
-
-        // Title block
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TelemetryLabel(text = "AI biomechanical score")
             Text(
                 text = "Form history",
-                style = MaterialTheme.typography.displayMedium,
-                color = GymColors.OnSurface
+                style = MaterialTheme.typography.titleLarge,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
-            val subtitle = listOf(
-                exerciseName,
-                when {
-                    state.isLoading -> ""
-                    summary.count == 1 -> "1 form check"
-                    summary.count > 1 -> "${summary.count} form checks"
-                    else -> ""
-                }
-            ).filter { it.isNotBlank() }.joinToString(" • ")
-            if (subtitle.isNotBlank()) {
-                Text(
-                    text = subtitle,
-                    style = GymMono.Small,
-                    color = GymColors.OnSurfaceVariant
+            if (onStartFormCheck != null) {
+                GymOverflowButton(
+                    contentDescription = "More form history options",
+                    containerColor = GymColors.Background,
+                    actions = listOf(
+                        GymMenuAction("Start form check", onStartFormCheck)
+                    )
                 )
+            } else {
+                Spacer(Modifier.size(48.dp))
             }
         }
 
-        when {
-            state.isLoading && state.analyses.isEmpty() -> {
-                GymCard {
-                    Row(
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = GymTokens.Spacing.ScreenPadding)
+                .padding(top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            when {
+                state.isLoading && state.analyses.isEmpty() -> {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator(
                             color = GymColors.Primary,
                             modifier = Modifier.size(28.dp)
                         )
+                        Text(
+                            text = "Loading your form checks…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                }
+                state.analyses.isEmpty() -> {
+                    FormHistoryEmptyState(onStartFormCheck = onStartFormCheck)
+                }
+                else -> {
+                    // Recurring fault first: the one thing to cue.
+                    val recurringFault = summary.recurringFault?.takeIf { it.isNotBlank() }
+                    if (recurringFault != null && summary.recurringFaultCount >= 2) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = prettyFormFault(recurringFault),
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontWeight = FontWeight.Bold, lineHeight = 34.sp
+                                ),
+                                color = GymColors.OnSurface
+                            )
+                            Text(
+                                text = "Seen in ${summary.recurringFaultCount} of your " +
+                                    "last ${summary.count} ${exerciseName.lowercase()} checks",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = GymColors.OnSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = exerciseName,
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontWeight = FontWeight.Bold, lineHeight = 34.sp
+                                ),
+                                color = GymColors.OnSurface
+                            )
+                            Text(
+                                text = if (summary.count == 1) "1 form check"
+                                else "${summary.count} form checks",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = GymColors.OnSurfaceVariant
+                            )
+                        }
                     }
                     Text(
-                        text = "Loading your form checks…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                        text = coachGateQualifier(gate),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurfaceVariant
                     )
-                }
-            }
-            state.analyses.isEmpty() -> {
-                FormHistoryEmptyState(onStartFormCheck = onStartFormCheck)
-            }
-            else -> {
-                // Summary stats: glanceable StatBlocks, 2x2.
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FormStatBox(
-                            label = "Latest",
-                            value = formScoreText(summary.latestScore),
-                            unit = "/ 100",
-                            valueColor = scoreAccentColor(summary.latestScore?.toInt()),
-                            modifier = Modifier.weight(1f)
-                        )
-                        FormStatBox(
-                            label = "Best",
-                            value = formScoreText(summary.bestScore),
-                            unit = "/ 100",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FormStatBox(
-                            label = "Average",
-                            value = formScoreText(summary.averageScore),
-                            unit = "/ 100",
-                            modifier = Modifier.weight(1f)
-                        )
-                        FormStatBox(
-                            label = "Trend",
-                            value = formTrendText(summary.trendDelta),
-                            unit = "pts",
-                            valueColor = formTrendColor(summary.trendDelta),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
 
-                // Recurring fault callout
-                val recurringFault = summary.recurringFault?.takeIf { it.isNotBlank() }
-                if (recurringFault != null && summary.recurringFaultCount >= 2) {
-                    StatusBanner(
-                        text = "\"${prettyFormFault(recurringFault)}\" was flagged in " +
-                            "${summary.recurringFaultCount} of ${summary.count} checks. " +
-                            "Make it the one thing you cue on your next set.",
-                        tone = BannerTone.WARNING,
-                        title = "Recurring fault",
-                        icon = GymIcons.Warning
-                    )
-                }
+                    FormScoreTrend(analyses = state.analyses, trendDelta = summary.trendDelta)
 
-                // Score trend
-                FormScoreTrendCard(analyses = state.analyses)
-
-                // Past analyses, newest first
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(title = "Past checks")
-                    state.analyses.forEach { analysis ->
-                        FormAnalysisRow(analysis = analysis)
+                    // Past checks, newest first, flat divider rows.
+                    Column {
+                        state.analyses.forEach { analysis ->
+                            HorizontalDivider(
+                                thickness = 1.dp, color = GymColors.OutlineVariant
+                            )
+                            FormAnalysisRow(
+                                analysis = analysis,
+                                exerciseName = exerciseName,
+                                gate = gate
+                            )
+                        }
+                        HorizontalDivider(
+                            thickness = 1.dp, color = GymColors.OutlineVariant
+                        )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun FormHistoryEmptyState(onStartFormCheck: (() -> Unit)?) {
-    EmptyState(
-        title = "No form checks yet",
-        body = "Record a set on camera and GymCoach scores every rep, flags " +
-            "form faults, and saves the result here so you can watch your " +
-            "score trend over time. Start one from \u201cStart form check\u201d on the " +
-            "exercise page, or attach a form check to a set during a " +
-            "workout — follow the camera setup guide on the exercise page " +
-            "so the scoring can see your whole body.",
-        icon = GymIcons.Videocam,
-        telemetryLabel = "NO CHECKS YET",
-        actionLabel = if (onStartFormCheck != null) "Start form check" else null,
-        onAction = onStartFormCheck
-    )
-}
-
-@Composable
-private fun FormStatBox(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    unit: String? = null,
-    valueColor: Color = GymColors.OnSurface
-) {
-    Box(
-        modifier = modifier
-            .clip(GymTokens.Shape.Medium)
-            .background(GymColors.SurfaceContainer)
-            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        StatBlock(
-            label = label,
-            value = value,
-            unit = unit,
-            accentColor = valueColor,
-            compact = true
-        )
     }
 }
 
 /**
- * Bar chart of the most recent scored checks, oldest on the left. Plain
- * Compose layout — no chart dependency. Unscored analyses are left out;
- * they still appear in the list below.
+ * Neutral score trend: muted line over the most recent scored checks
+ * (oldest left), latest score labelled. A dip is information, not a
+ * fault verdict, so nothing here is status-coloured.
  */
 @Composable
-private fun FormScoreTrendCard(analyses: List<FormAnalysisEntity>) {
-    // analyses arrive newest-first; chart reads oldest → newest.
-    val scored = analyses.filter { it.score != null }.reversed().takeLast(MAX_TREND_BARS)
-    GymCard {
-        SectionHeader(title = "Score trend")
+private fun FormScoreTrend(analyses: List<FormAnalysisEntity>, trendDelta: Int?) {
+    val scored = analyses.filter { it.score != null }.reversed().takeLast(MAX_TREND_POINTS)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (scored.isEmpty()) {
             Text(
                 text = "None of these checks produced a score, so there's no " +
                     "trend to show yet. A clearer camera angle usually fixes that.",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
-            return@GymCard
+            return@Column
         }
         Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (trendDelta == null) "Score trend"
+                else "Score trend · ${formTrendText(trendDelta)} pts",
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant
+            )
+            Text(
+                text = scored.last().score.toString(),
+                style = GymMono.Small.copy(fontWeight = FontWeight.SemiBold).tabular(),
+                color = GymColors.OnSurface
+            )
+        }
+        val lineColor = GymColors.OnSurfaceVariant
+        val dotColor = GymColors.Primary
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(TREND_CHART_HEIGHT),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.Bottom
+                .height(96.dp)
         ) {
-            scored.forEachIndexed { index, analysis ->
-                val score = (analysis.score ?: 0).coerceIn(0, 100)
-                val isLatest = index == scored.lastIndex
-                val barColor = scoreAccentColor(score)
-                    .copy(alpha = if (isLatest) 1f else 0.6f)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Bottom
-                ) {
-                    Text(
-                        text = score.toString(),
-                        style = GymMono.XSmall.copy(
-                            fontWeight = if (isLatest) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = if (isLatest) GymColors.OnSurface else GymColors.OnSurfaceVariant,
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height((TREND_BAR_MAX_HEIGHT.value * score / 100f).dp.coerceAtLeast(4.dp))
-                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                            .background(barColor)
-                    )
-                }
+            if (scored.size == 1) {
+                drawCircle(
+                    color = dotColor,
+                    radius = 6f,
+                    center = Offset(size.width / 2f, size.height / 2f)
+                )
+                return@Canvas
             }
+            val stepX = size.width / (scored.size - 1)
+            fun point(index: Int, score: Int): Offset {
+                val y = size.height - (score.coerceIn(0, 100) / 100f) * size.height
+                return Offset(index * stepX, y.coerceIn(6f, size.height - 6f))
+            }
+            val path = Path()
+            scored.forEachIndexed { index, analysis ->
+                val pt = point(index, analysis.score ?: 0)
+                if (index == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+            }
+            drawPath(
+                path = path,
+                color = lineColor,
+                style = Stroke(width = 4f, cap = StrokeCap.Round)
+            )
+            drawCircle(
+                color = dotColor,
+                radius = 7f,
+                center = point(scored.lastIndex, scored.last().score ?: 0)
+            )
         }
         HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
         Row(
@@ -293,24 +283,12 @@ private fun FormScoreTrendCard(analyses: List<FormAnalysisEntity>) {
         ) {
             Text(
                 text = formatFormDateShort(scored.first().createdAt),
-                style = GymMono.XSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
             Text(
-                text = if (scored.size == 1) {
-                    "Record another check to start a trend"
-                } else {
-                    "Last ${scored.size} scored checks • newest on the right"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-            Text(
                 text = formatFormDateShort(scored.last().createdAt),
-                style = GymMono.XSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
         }
@@ -318,85 +296,105 @@ private fun FormScoreTrendCard(analyses: List<FormAnalysisEntity>) {
 }
 
 @Composable
-private fun FormAnalysisRow(analysis: FormAnalysisEntity) {
-    GymCard(contentPadding = PaddingValues(14.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+private fun FormAnalysisRow(
+    analysis: FormAnalysisEntity,
+    exerciseName: String,
+    gate: StandardGate?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            ScoreRing(score = analysis.score, size = 52.dp, strokeWidth = 5.dp)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Text(
+                text = exerciseName,
+                style = MaterialTheme.typography.bodyLarge,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = listOf(
+                formatFormDateShort(analysis.createdAt),
+                if (analysis.repCount > 0) {
+                    if (analysis.repCount == 1) "1 rep" else "${analysis.repCount} reps"
+                } else "",
+                prettyFormSource(analysis.source)
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            // Limited/basic qualifier from the real gate, never a full claim.
+            if (gate != StandardGate.A_CUE_READY) {
                 Text(
-                    text = formatFormDateTime(analysis.createdAt),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface,
+                    text = coachGateQualifier(gate),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val meta = listOf(
-                    if (analysis.repCount > 0) {
-                        if (analysis.repCount == 1) "1 rep" else "${analysis.repCount} reps"
-                    } else "",
-                    prettyFormSource(analysis.source),
-                    analysis.confidence?.let {
-                        "${(it.coerceIn(0.0, 1.0) * 100).roundToInt()}% confidence"
-                    } ?: ""
-                ).filter { it.isNotBlank() }.joinToString(" • ")
-                if (meta.isNotBlank()) {
-                    Text(
-                        text = meta.uppercase(),
-                        style = GymMono.XSmall,
-                        color = GymColors.OnSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                val topFault = analysis.topFault?.takeIf { it.isNotBlank() }
-                if (topFault != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StatusChip(status = GymStatus.WARN, label = "Top fault")
-                        Text(
-                            text = prettyFormFault(topFault),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurface
-                        )
-                    }
-                }
-                if (analysis.setEntryId != null) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GymColors.PrimaryContainer)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = GymIcons.CheckCircle,
-                            contentDescription = null,
-                            tint = GymColors.OnPrimaryContainer,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "LINKED TO LOGGED SET",
-                            style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
-                            color = GymColors.OnPrimaryContainer,
-                            maxLines = 1
-                        )
-                    }
-                }
+            }
+            val topFault = analysis.topFault?.takeIf { it.isNotBlank() }
+            if (topFault != null) {
+                Text(
+                    text = "Top fault: ${prettyFormFault(topFault)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (analysis.setEntryId != null) {
+                Text(
+                    text = "Linked to logged set",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.Muted
+                )
             }
         }
+        scoreWord(analysis.score)?.let { word ->
+            Text(
+                text = word,
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+        Text(
+            text = formScoreText(analysis.score),
+            style = GymTokens.Type.StatNumberCompact.tabular(),
+            color = scoreAccentColor(analysis.score)
+        )
     }
 }
 
-private const val MAX_TREND_BARS = 12
-private val TREND_CHART_HEIGHT = 132.dp
-private val TREND_BAR_MAX_HEIGHT = 96.dp
+@Composable
+private fun FormHistoryEmptyState(onStartFormCheck: (() -> Unit)?) {
+    EmptyState(
+        title = "No form checks yet",
+        body = "Record a set on camera and GymCoach checks the reps it can " +
+            "measure, flags form faults, and saves the result here. Some " +
+            "lifts get a limited or basic check only. Start one from " +
+            "\u201cStart form check\u201d on the " +
+            "exercise page, or attach a form check to a set during a " +
+            "workout — follow the camera setup guide on the exercise page " +
+            "so the scoring can see your whole body.",
+        icon = GymIcons.Videocam,
+        actionLabel = if (onStartFormCheck != null) "Start form check" else null,
+        onAction = onStartFormCheck
+    )
+}
+
+private const val MAX_TREND_POINTS = 12
 
 private fun formatFormDateTime(epochMillis: Long): String =
     SimpleDateFormat("d MMM yyyy • HH:mm", Locale.US).format(Date(epochMillis))

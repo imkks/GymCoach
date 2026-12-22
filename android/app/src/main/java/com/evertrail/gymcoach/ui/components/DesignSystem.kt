@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.reference.ExerciseCapabilities
 import com.evertrail.gymcoach.reference.ExerciseCapability
+import com.evertrail.gymcoach.reference.StandardGate
 import com.evertrail.gymcoach.ui.theme.GymStatus
 import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.color
@@ -49,10 +50,13 @@ import com.evertrail.gymcoach.ui.theme.onContainerColor
  *
  * Rules enforced here:
  * - Emerald/amber/crimson ([GymStatus]) appear ONLY for biomechanical
- *   verdicts. Set types and exercise tiers use volt/neutrals.
+ *   verdicts. Set types and exercise tiers use neutrals; volt is the
+ *   primary action, selected state, or one key figure — not chrome.
  * - Interactive elements are at least [GymTokens.Size.MinTouchTarget].
- * - Numbers are tabular. Telemetry (mono uppercase) is reserved for live
- *   numeric readouts; section titles and stat labels are plain quiet text.
+ * - Numbers are tabular. Telemetry (mono uppercase) is reserved for
+ *   live numeric readouts ([TelemetryLabel] with `live = true`);
+ *   static labels are sentence case. Radius by size: tag 8,
+ *   button/input 12, card 16, sheet 20; pills only for filter chips.
  * - No fixed heights around text: minimums only, so font scaling grows
  *   the layout instead of clipping it.
  */
@@ -63,19 +67,59 @@ fun Modifier.minTouchTarget(): Modifier = this.sizeIn(
     minHeight = GymTokens.Size.MinTouchTarget
 )
 
-/** Monospace uppercase telemetry label, e.g. "VOLUME · 7D". */
+/**
+ * Quiet label. Sentence case by default: [text] is rendered as given
+ * (callers pass sentence case, e.g. "Volume · 7 days") in caption
+ * type. Only a live readout (rest timer, elapsed, recording) passes
+ * [live] = true, which switches to uppercase tracked mono — the
+ * signature stays rationed to numbers that are actually moving.
+ */
 @Composable
 fun TelemetryLabel(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = GymTokens.Palette.OnSurfaceVariant
+    color: Color = GymTokens.Palette.Muted,
+    live: Boolean = false
 ) {
     Text(
-        text = text.uppercase(),
-        style = GymTokens.Type.TelemetryLabel,
+        text = if (live) text.uppercase() else text,
+        style = if (live) {
+            GymTokens.Type.TelemetryLabel
+        } else {
+            MaterialTheme.typography.bodySmall
+        },
         color = color,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+/**
+ * Honest qualifier for a form-check result, from the bundled
+ * standard's audit gate ([StandardGate] in reference/BundledStandards.kt).
+ * Put this under every score so a limited check never reads as
+ * authoritative as a full one. A null gate (no bundled standard /
+ * unknown provenance) gets the basic wording: with no audited
+ * reference we cannot honestly claim more than range of motion.
+ */
+fun gateQualifierLabel(gate: StandardGate?): String = when (gate) {
+    StandardGate.A_CUE_READY -> "Full form check"
+    StandardGate.B_LIMITED -> "Limited check · range and tempo only"
+    StandardGate.C_LIMITED, null -> "Basic check · range of motion only"
+}
+
+/** Quiet caption rendering of [gateQualifierLabel], for under a score. */
+@Composable
+fun GateQualifierText(
+    gate: StandardGate?,
+    modifier: Modifier = Modifier,
+    color: Color = GymTokens.Palette.Muted
+) {
+    Text(
+        text = gateQualifierLabel(gate),
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
         modifier = modifier
     )
 }
@@ -98,7 +142,7 @@ fun SectionHeader(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleMedium,
             color = GymTokens.Palette.OnSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -110,7 +154,7 @@ fun SectionHeader(
             Box(
                 modifier = Modifier
                     .minTouchTarget()
-                    .clip(GymTokens.Shape.Pill)
+                    .clip(GymTokens.Shape.Button)
                     .clickable(onClick = onAction)
                     .semantics { role = Role.Button }
                     .padding(horizontal = GymTokens.Spacing.Md),
@@ -119,7 +163,7 @@ fun SectionHeader(
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = GymTokens.Palette.Volt,
+                    color = GymTokens.Palette.OnSurface,
                     maxLines = 1
                 )
             }
@@ -157,7 +201,7 @@ fun StatBlock(
         modifier = modifier.semantics(mergeDescendants = true) {
             this.contentDescription = description
         },
-        verticalArrangement = Arrangement.spacedBy(GymTokens.Spacing.Xxs)
+        verticalArrangement = Arrangement.spacedBy(GymTokens.Spacing.Xs)
     ) {
         Text(
             text = label,
@@ -185,7 +229,7 @@ fun StatBlock(
                     style = GymTokens.Type.StatUnit,
                     color = GymTokens.Palette.OnSurfaceVariant,
                     maxLines = 1,
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    modifier = Modifier.padding(bottom = GymTokens.Spacing.Xs)
                 )
             }
         }
@@ -204,38 +248,43 @@ fun CapabilityBadge(
     capability: ExerciseCapability,
     modifier: Modifier = Modifier
 ) {
-    val (background, foreground) = when (capability) {
-        ExerciseCapability.FULL_FORM_AI, ExerciseCapability.FULL_FORM_CHECK -> Pair(
+    val (background, foreground, border) = when (capability) {
+        ExerciseCapability.FULL_FORM_AI, ExerciseCapability.FULL_FORM_CHECK -> Triple(
             GymTokens.Palette.Volt,
-            GymTokens.Palette.OnVolt
+            GymTokens.Palette.OnVolt,
+            GymTokens.Palette.Volt
         )
-        ExerciseCapability.GUIDED_COMPARISON -> Pair(
-            GymTokens.Palette.SurfaceHighest,
-            GymTokens.Palette.OnSurface
+        ExerciseCapability.GUIDED_COMPARISON -> Triple(
+            GymTokens.Palette.Raised,
+            GymTokens.Palette.OnSurface,
+            GymTokens.Palette.Hairline
         )
-        ExerciseCapability.BASIC_ROM -> Pair(
-            GymTokens.Palette.SurfaceHigh,
-            GymTokens.Palette.OnSurface
+        ExerciseCapability.BASIC_ROM -> Triple(
+            GymTokens.Palette.Surface,
+            GymTokens.Palette.OnSurface,
+            GymTokens.Palette.Hairline
         )
-        ExerciseCapability.LOG_ONLY -> Pair(
-            GymTokens.Palette.SurfaceHigh,
-            GymTokens.Palette.OnSurfaceVariant
+        ExerciseCapability.LOG_ONLY -> Triple(
+            GymTokens.Palette.Surface,
+            GymTokens.Palette.Muted,
+            GymTokens.Palette.Hairline
         )
     }
     Box(
         modifier = modifier
-            .clip(GymTokens.Shape.Pill)
+            .clip(GymTokens.Shape.Tag)
             .background(background)
+            .border(1.dp, border, GymTokens.Shape.Tag)
             .semantics { contentDescription = capability.description }
             .padding(
-                horizontal = GymTokens.Spacing.Md - 2.dp,
+                horizontal = GymTokens.Spacing.Md,
                 vertical = GymTokens.Spacing.Xs
             ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = capability.label,
-            style = GymTokens.Type.TelemetryLabel,
+            style = MaterialTheme.typography.labelMedium,
             color = foreground,
             maxLines = 1
         )
@@ -277,39 +326,40 @@ data class GymSetRowColors(
 )
 
 /**
- * Set-row state colors. Working = volt container, warm-up/drop/failure =
- * stepped neutrals (failure gets the strongest neutral border + bold label
- * in the chip, not crimson — reaching failure is a plan, not a fault).
- * Completed rows use the emerald good-container wash: done is a positive
- * completion state. The chip itself keeps its type colors when done so
- * the set kind stays readable.
+ * Set-row state colors, all neutral: the working set is the default
+ * and stays quiet (raised chip, primary text); warm-up is muted;
+ * drop/failure get a stronger neutral border (failure also a
+ * SemiBold label in the chip, not crimson — reaching failure is a
+ * plan, not a fault). Completed rows sit on the raised surface —
+ * no emerald wash; status color is for form verdicts only. The chip
+ * keeps its type colors when done so the set kind stays readable.
  */
 fun gymSetRowColors(setType: String?, completed: Boolean): GymSetRowColors {
     val chip = when (GymSetType.parse(setType)) {
         GymSetType.WARMUP -> Triple(
-            GymTokens.Palette.SurfaceLow,
-            GymTokens.Palette.OnSurfaceVariant,
-            GymTokens.Palette.OutlineVariant
+            GymTokens.Palette.Surface,
+            GymTokens.Palette.Muted,
+            GymTokens.Palette.Hairline
         )
         GymSetType.WORKING -> Triple(
-            GymTokens.Palette.VoltContainer,
-            GymTokens.Palette.OnVoltContainer,
-            GymTokens.Palette.Volt
+            GymTokens.Palette.Raised,
+            GymTokens.Palette.OnSurface,
+            GymTokens.Palette.Hairline
         )
         GymSetType.DROP -> Triple(
-            GymTokens.Palette.SurfaceHighest,
+            GymTokens.Palette.Raised,
             GymTokens.Palette.OnSurface,
-            GymTokens.Palette.NeutralAccent
+            GymTokens.Palette.Outline
         )
         GymSetType.FAILURE -> Triple(
-            GymTokens.Palette.SurfaceHigh,
+            GymTokens.Palette.Raised,
             GymTokens.Palette.OnSurface,
             GymTokens.Palette.Outline
         )
     }
     return GymSetRowColors(
         rowContainer = if (completed) {
-            GymTokens.Status.GoodContainer.copy(alpha = 0.55f)
+            GymTokens.Palette.Raised
         } else {
             Color.Transparent
         },
@@ -360,12 +410,11 @@ fun GymSetTypeChip(
     ) {
         Text(
             text = type.label,
-            style = GymTokens.Type.TelemetryLabel.copy(
-                fontSize = GymTokens.Type.TelemetryValue.fontSize,
+            style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (type == GymSetType.FAILURE) {
-                    FontWeight.ExtraBold
+                    FontWeight.SemiBold
                 } else {
-                    FontWeight.Bold
+                    FontWeight.Medium
                 }
             ),
             color = colors.chipContent,
@@ -387,7 +436,7 @@ fun StatusChip(
 ) {
     Box(
         modifier = modifier
-            .clip(GymTokens.Shape.Pill)
+            .clip(GymTokens.Shape.Tag)
             .background(status.containerColor)
             .semantics {
                 contentDescription = when (status) {
@@ -397,14 +446,14 @@ fun StatusChip(
                 }
             }
             .padding(
-                horizontal = GymTokens.Spacing.Md - 2.dp,
+                horizontal = GymTokens.Spacing.Md,
                 vertical = GymTokens.Spacing.Xs
             ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = GymTokens.Type.TelemetryLabel,
+            style = MaterialTheme.typography.labelMedium,
             color = status.onContainerColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
