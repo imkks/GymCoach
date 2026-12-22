@@ -193,6 +193,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     var showActiveWorkout by remember { mutableStateOf(false) }
     val activeWorkoutState by activeWorkoutViewModel.state.collectAsStateWithLifecycle()
     var showStandards by remember { mutableStateOf(false) }
+    var standardsInitialBaseId by remember { mutableStateOf<String?>(null) }
 
     // Form <-> log link (Batch 4): persisted analyses are the source of
     // truth for badges/history; recentSets remains session UI only.
@@ -807,6 +808,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                     libraryViewModel.selectExercise(null)
                                     selectedTab = AppTab.LIVE
                                 },
+                                onOpenStandardCheck = { standardBaseId ->
+                                    standardsInitialBaseId = standardBaseId
+                                    libraryViewModel.selectExercise(null)
+                                    showStandards = true
+                                },
                                 formSummary = FormHistory.summarize(
                                     formAnalyses.filter {
                                         it.exerciseId == selected.id ||
@@ -874,6 +880,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 showActiveWorkout = false
                                 selectedTab = AppTab.LIVE
                             },
+                            onLaunchStandardCheck = { standardBaseId ->
+                                standardsInitialBaseId = standardBaseId
+                                showActiveWorkout = false
+                                showStandards = true
+                            },
                             onLaunchUploadFormCheck = { exerciseId, setEntryId, presetKey ->
                                 pendingFormLink = PendingFormLink(exerciseId, setEntryId, presetKey)
                                 viewModel.setExercise(presetKey)
@@ -901,7 +912,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             backendKind = backend,
                             accelMode = accel,
                             profile = bodyProfile,
-                            onBack = { showStandards = false }
+                            onBack = {
+                                showStandards = false
+                                standardsInitialBaseId = null
+                            },
+                            initialStandardBaseId = standardsInitialBaseId
                         )
                     }
 
@@ -1055,7 +1070,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id },
                             onOpenCustom = { selectedTab = AppTab.CUSTOM },
-                            onOpenStandards = { showStandards = true }
+                            onOpenStandards = {
+                                standardsInitialBaseId = null
+                                showStandards = true
+                            }
                         )
                     }
                 }

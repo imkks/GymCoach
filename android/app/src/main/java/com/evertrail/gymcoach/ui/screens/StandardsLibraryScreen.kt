@@ -99,7 +99,8 @@ fun StandardsLibraryScreen(
     accelMode: AccelMode,
     profile: BodyProfile?,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialStandardBaseId: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,7 +118,19 @@ fun StandardsLibraryScreen(
 
     LaunchedEffect(Unit) {
         try {
-            standards = withContext(Dispatchers.IO) { BundledStandards.load(context) }
+            val loaded = withContext(Dispatchers.IO) { BundledStandards.load(context) }
+            standards = loaded
+            // Deep link from exercise detail / active workout: pre-select
+            // the linked standard's primary-view record (best gate first).
+            if (initialStandardBaseId != null && selected == null) {
+                selected = loaded
+                    .filter { it.baseExerciseId == initialStandardBaseId }
+                    .sortedWith(
+                        compareBy<BundledStandard> { it.gate.ordinal }
+                            .thenByDescending { it.isPrimaryView }
+                    )
+                    .firstOrNull()
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -537,11 +550,21 @@ private fun StandardResult(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${dtw.reps.size} reps detected · " +
+                    text = "${dtw.reps.size} reps compared · " +
                         "${cameraViewLabel(dtw.view)} view",
                     style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant
                 )
+                // Generic rep count with honesty gating: partial and
+                // uncertain reps are named, never silently added.
+                dtw.repCount?.let { repCount ->
+                    Text(
+                        text = com.evertrail.gymcoach.reference.StandardRepCounter
+                            .describe(repCount),
+                        style = GymMono.Small,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
             }
             // Only gate A earns a headline score; thinner references
             // must not present a precise-looking number.
@@ -711,6 +734,11 @@ private fun cameraGuidance(view: String): String = when (view.lowercase(Locale.U
     "side" ->
         "Film from the side, camera at about hip height, far enough " +
             "back that head to feet stay in frame for every rep."
+    "diagonal" ->
+        "Film from a diagonal (about 45° between front and side), far " +
+            "enough back that head to feet stay in frame for every rep. " +
+            "This reference only judges diagonal clips — for a front or " +
+            "side clip, pick that view's standard instead."
     else ->
         "Film from the ${cameraViewLabel(view).lowercase(Locale.US)}, " +
             "far enough back that head to feet stay in frame for every rep."

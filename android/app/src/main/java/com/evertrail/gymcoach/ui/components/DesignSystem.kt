@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.evertrail.gymcoach.reference.ExerciseCapabilities
+import com.evertrail.gymcoach.reference.ExerciseCapability
 import com.evertrail.gymcoach.ui.theme.GymStatus
 import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.color
@@ -42,7 +44,7 @@ import com.evertrail.gymcoach.ui.theme.onContainerColor
  * `GymPrimaryButton` (volt, dark text, 52dp min), `GymSecondaryButton`,
  * `GymCard`, `GymPillChip`, `GymIconCircleButton`, `ScoreRing`,
  * `StatusBanner`, `GymBottomNavBar`. This file adds the missing pieces:
- * [StatBlock], [TierBadge], [GymSetTypeChip] + [gymSetRowColors],
+ * [StatBlock], [CapabilityBadge], [GymSetTypeChip] + [gymSetRowColors],
  * [SectionHeader], [TelemetryLabel], [StatusChip].
  *
  * Rules enforced here:
@@ -190,54 +192,41 @@ fun StatBlock(
     }
 }
 
-/** Honest form-capability tier. Unknown values degrade to [C]. */
-enum class FormTier(val letter: String, val label: String, val description: String) {
-    A("A", "Form AI", "Tier A: full form scoring with camera"),
-    B("B", "Rep count", "Tier B: rep counting and basic checks, no form score"),
-    C("C", "Log only", "Tier C: log only, no camera analysis");
-
-    companion object {
-        fun parse(raw: String?): FormTier = when (raw?.trim()?.uppercase()) {
-            "A" -> A
-            "B" -> B
-            else -> C
-        }
-    }
-}
-
 /**
- * Capability badge with honest labels: A = "Form AI", B = "Rep count",
- * C = "Log only". Volt for A, neutrals for B/C — amber is a biomechanical
- * warning and must not imply tier B is a fault state.
+ * Capability badge with plain-words labels derived from actual evidence
+ * (trainer preset or linked standard audit gate — see
+ * [ExerciseCapabilities]). Volt for full form scoring/checks, stepped
+ * neutrals below — amber is a biomechanical warning and must not imply
+ * a thinner reference is a fault state.
  */
 @Composable
-fun TierBadge(
-    formTier: String?,
+fun CapabilityBadge(
+    capability: ExerciseCapability,
     modifier: Modifier = Modifier
 ) {
-    val tier = FormTier.parse(formTier)
-    val (background, foreground, _) = when (tier) {
-        FormTier.A -> Triple(
+    val (background, foreground) = when (capability) {
+        ExerciseCapability.FULL_FORM_AI, ExerciseCapability.FULL_FORM_CHECK -> Pair(
             GymTokens.Palette.Volt,
-            GymTokens.Palette.OnVolt,
-            GymTokens.Palette.Volt
+            GymTokens.Palette.OnVolt
         )
-        FormTier.B -> Triple(
+        ExerciseCapability.GUIDED_COMPARISON -> Pair(
             GymTokens.Palette.SurfaceHighest,
-            GymTokens.Palette.OnSurface,
-            GymTokens.Palette.NeutralAccent
+            GymTokens.Palette.OnSurface
         )
-        FormTier.C -> Triple(
+        ExerciseCapability.BASIC_ROM -> Pair(
             GymTokens.Palette.SurfaceHigh,
-            GymTokens.Palette.OnSurfaceVariant,
-            GymTokens.Palette.OutlineVariant
+            GymTokens.Palette.OnSurface
+        )
+        ExerciseCapability.LOG_ONLY -> Pair(
+            GymTokens.Palette.SurfaceHigh,
+            GymTokens.Palette.OnSurfaceVariant
         )
     }
     Box(
         modifier = modifier
             .clip(GymTokens.Shape.Pill)
             .background(background)
-            .semantics { contentDescription = tier.description }
+            .semantics { contentDescription = capability.description }
             .padding(
                 horizontal = GymTokens.Spacing.Md - 2.dp,
                 vertical = GymTokens.Spacing.Xs
@@ -245,12 +234,25 @@ fun TierBadge(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = tier.label,
+            text = capability.label,
             style = GymTokens.Type.TelemetryLabel,
             color = foreground,
             maxLines = 1
         )
     }
+}
+
+/** Capability badge for a catalog exercise, derived from its slug + preset. */
+@Composable
+fun ExerciseCapabilityBadge(
+    slug: String,
+    formPresetKey: String?,
+    modifier: Modifier = Modifier
+) {
+    CapabilityBadge(
+        capability = ExerciseCapabilities.forCatalogExercise(slug, formPresetKey),
+        modifier = modifier
+    )
 }
 
 /** Set kinds as stored in Room (`SetEntryEntity.setType`). */

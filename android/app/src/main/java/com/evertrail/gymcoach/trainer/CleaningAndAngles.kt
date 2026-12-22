@@ -1,6 +1,7 @@
 package com.evertrail.gymcoach.trainer
 
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodySegment
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -209,11 +210,13 @@ object CleaningAndAngles {
         val cwy = if (has3d) Array(tCount) { t -> tr.wy!![t].copyOf() } else null
         val cwz = if (has3d) Array(tCount) { t -> tr.wz!![t].copyOf() } else null
 
-        val checks = arrayOf(
-            Triple("sho", "elb", profile.upperArmCm),
-            Triple("elb", "wri", profile.forearmCm),
-            Triple("hip", "knee", profile.thighCm),
-            Triple("knee", "ank", profile.shinCm)
+        // Only measured segments may veto frames; an assumed (population
+        // average) length must not mask a real user's longer/shorter bone.
+        val checks = listOfNotNull(
+            if (profile.isMeasured(BodySegment.UPPER_ARM)) Triple("sho", "elb", profile.upperArmCm) else null,
+            if (profile.isMeasured(BodySegment.FOREARM)) Triple("elb", "wri", profile.forearmCm) else null,
+            if (profile.isMeasured(BodySegment.THIGH)) Triple("hip", "knee", profile.thighCm) else null,
+            if (profile.isMeasured(BodySegment.SHIN)) Triple("knee", "ank", profile.shinCm) else null
         )
         var outliers = 0
         for (t in 0 until tCount) {

@@ -4,12 +4,16 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * Audit gate for a bundled standard (2026-12-22 bundle audit; see
+ * Audit gate for a bundled standard (2026-12-22 bundle audits; see
  * scripts/export_standards_slim.py, which precomputes the class from
  * clips/reps/weighted-std/quality — never from the tier label alone —
  * plus provenance demotions for wrong-variant clip pollution:
  * chest_supported_row A->B; reverse_curl, incline_machine_chest_press,
- * db_ohp, hanging_leg_raise B->C. Final counts A 7 / B 25 / C 116.)
+ * db_ohp, hanging_leg_raise B->C; plank C/hold.
+ * V2 merge: 88 per-view records for 51 exercises replace their V1
+ * records (filming view must match the chosen record; diagonal is its
+ * own view, not a wildcard), V1 kept for 85 bronze + 12 skipped.
+ * Final counts: 185 records, A 5 / B 56 / C 124.)
  *
  * A: full comparison + z-score traits + one fix-first cue.
  * B: ROM/tempo and "different from reference" wording only.
@@ -18,8 +22,25 @@ import org.json.JSONObject
  */
 enum class StandardGate { A_CUE_READY, B_LIMITED, C_LIMITED }
 
+/** Compact scalar distribution (median/MAD/p10/p90 over reference reps).
+ * Shipped with V2 records; not surfaced in UI yet pending extraction
+ * parity validation between Python and Kotlin rep metrics. */
+data class ScalarStat(
+    val median: Double?,
+    val mad: Double?,
+    val p10: Double?,
+    val p90: Double?,
+    val n: Int
+)
+
 data class BundledStandard(
     val id: String,
+    /** Exercise id without the per-view suffix (== id for V1 records). */
+    val baseExerciseId: String = id,
+    val isPrimaryView: Boolean = true,
+    /** 2 = V2 retraining record, 1 = original bundle record. */
+    val sourceVersion: Int = 1,
+    val scalarStats: Map<String, ScalarStat> = emptyMap(),
     val name: String,
     val cameraView: String,
     val gate: StandardGate,
@@ -58,8 +79,13 @@ object BundledStandards {
         return List(exercises.length()) { i ->
             val obj = exercises.getJSONObject(i)
             val id = obj.getString("id")
+            val baseId = obj.optString("base_exercise_id", id)
             BundledStandard(
                 id = id,
+                baseExerciseId = baseId,
+                isPrimaryView = obj.optBoolean("is_primary_view", true),
+                sourceVersion = obj.optInt("source_version", 1),
+                scalarStats = parseScalarStats(obj),
                 name = obj.getString("name"),
                 cameraView = obj.getString("camera_view"),
                 gate = when (obj.optString("gate_class", "C")) {
@@ -80,9 +106,20 @@ object BundledStandards {
                 refClipCount = obj.optInt("ref_clip_count", 0),
                 refRepCount = obj.optInt("ref_rep_count", 0),
                 suppressTempo = obj.optBoolean("suppress_tempo", false),
-                catalogSlug = CATALOG_SLUGS[id],
+                catalogSlug = CATALOG_SLUGS[baseId],
                 template = ReferenceTemplate.fromJson(obj)
             )
+        }
+    }
+
+    private fun parseScalarStats(obj: JSONObject): Map<String, ScalarStat> {
+        val stats = obj.optJSONObject("scalar_stats") ?: return emptyMap()
+        fun num(o: JSONObject, key: String): Double? =
+            if (o.has(key) && !o.isNull(key)) o.getDouble(key) else null
+        return stats.keys().asSequence().associateWith { key ->
+            val s = stats.getJSONObject(key)
+            ScalarStat(num(s, "median"), num(s, "mad"), num(s, "p10"),
+                num(s, "p90"), s.optInt("n", 0))
         }
     }
 

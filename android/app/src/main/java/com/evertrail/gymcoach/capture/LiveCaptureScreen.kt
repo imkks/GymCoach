@@ -701,7 +701,7 @@ fun LiveCaptureScreen(
                         )
                     }
                 }
-                TierBadge(formTier = "A")
+                CapabilityBadge(capability = com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI)
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)

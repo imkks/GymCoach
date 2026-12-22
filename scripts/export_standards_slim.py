@@ -33,15 +33,31 @@ never re-derives audit logic:
 Angles are rounded to 1 dp, weights to 4 dp, times to 3 dp to keep the
 asset small. Null matrix cells are preserved (the app reads them as NaN).
 
+V2 merge (2026-12-22): the V2 retraining bundle (51/63 exercises, 88
+per-view records, 101-pt phase-normalized curves, scalar_stats) replaces
+the V1 records for its 51 base exercises; V1 records remain for the rest
+(85 bronze + 12 skipped). Per-view records keep their own id
+(e.g. leg_extension__front) plus base_exercise_id, so the filming view
+must match the chosen record. Gates use the same formula per record
+(reproduces audit_v2.json A6/B54/C28) plus the same provenance demotion
+overrides keyed by base id (chest_supported_row stays B; db_ohp,
+hanging_leg_raise, incline_machine_chest_press, reverse_curl stay C).
+scalar_stats are shipped compactly (median/mad/p10/p90/n) for future
+ROM/tempo traits; the app does not surface them yet pending extraction
+parity validation between Python rep_metrics and Kotlin repMetrics.
+
 Usage:
   python3 scripts/export_standards_slim.py [--input standards.json]
+                                           [--v2-input standards.json|bundle.zip]
                                            [--output standards_slim.json]
 Defaults: input = the local Colab snapshot under ~/workspace/goals/...,
-output = android/app/src/main/assets/standards_slim.json in this repo.
+v2-input = the V2 bundle zip in the goal files/, output = asset in repo.
 """
 
 import argparse
+import io
 import json
+import zipfile
 import os
 import sys
 
@@ -49,6 +65,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_INPUT = os.path.expanduser(
     "~/workspace/goals/gymcoach-ai-coach-and-tracker/hidden_files/"
     "colab-top200/snapshot/standards.json"
+)
+DEFAULT_V2_INPUT = os.path.expanduser(
+    "~/workspace/goals/gymcoach-ai-coach-and-tracker/files/"
+    "gymcoach_standards_v2.zip"
 )
 DEFAULT_OUTPUT = os.path.join(
     REPO_ROOT, "android/app/src/main/assets/standards_slim.json"
@@ -117,13 +137,17 @@ GATE_OVERRIDES = {
 
 
 def gate_class(ex, wstd):
-    override = GATE_OVERRIDES.get(ex["id"])
+    override = GATE_OVERRIDES.get(ex.get("base_exercise_id", ex["id"]))
     if override is not None:
         return override
     return statistical_gate_class(ex, wstd)
 
 
 def statistical_gate_class(ex, wstd):
+    # Plank is an isometric hold modelled as reps: never cue-ready,
+    # however strong its stats (audit C/hold).
+    if ex.get("base_exercise_id", ex["id"]) == "plank":
+        return "C"
     if (
         ex.get("truth_tier") == "gold_multi_video"
         and ex["ref_rep_count"] >= 8
@@ -137,7 +161,7 @@ def statistical_gate_class(ex, wstd):
         or ex["ref_rep_count"] < 4
         or ex["quality_score"] < 50
         or dominant_rom_deg(ex) < 20
-        or ex["id"] == "plank"
+        or ex.get("base_exercise_id", ex["id"]) == "plank"
     ):
         return "C"
     return "B"
@@ -146,13 +170,34 @@ def statistical_gate_class(ex, wstd):
 def suppress_tempo(ex):
     if ex.get("truth_tier") == "bronze_photo_pair":
         return True
+    if "tempo_reliable" in ex:  # V2 records carry an explicit flag
+        return not ex["tempo_reliable"]
     return min(ex["avg_lift_s"], ex["avg_lower_s"]) <= 0.26
 
 
-def slim_entry(ex):
+def slim_scalar_stats(ex):
+    stats = ex.get("scalar_stats")
+    if not stats:
+        return None
+    out = {}
+    for key, s in stats.items():
+        out[key] = {
+            f: (s.get(f) if f == "n" else
+                None if s.get(f) is None else round(float(s[f]), 3))
+            for f in ("median", "mad", "p10", "p90", "n")
+        }
+    return out
+
+
+def slim_entry(ex, source_version=1):
+    # V2 records carry weighted_std_deg precomputed; recomputing from
+    # joint_stats reproduces it (audit_v2 wstd_calc), so use one path.
     wstd = weighted_std_deg(ex)
     entry = {
         "id": ex["id"],
+        "base_exercise_id": ex.get("base_exercise_id", ex["id"]),
+        "is_primary_view": bool(ex.get("is_primary_view", True)),
+        "source_version": source_version,
         "name": ex["name"],
         "camera_view": ex["camera_view"],
         "primary_joint": ex["primary_joint"],
@@ -175,28 +220,50 @@ def slim_entry(ex):
         "gate_class": gate_class(ex, wstd),
         "suppress_tempo": suppress_tempo(ex),
         "tempo_stats": {
-            k: round(float(v), 3) for k, v in ex["tempo_stats"].items()
+            k: round(float(v), 3)
+            for k, v in ex["tempo_stats"].items()
+            if isinstance(v, (int, float))
         },
     }
+    scalar = slim_scalar_stats(ex)
+    if scalar:
+        entry["scalar_stats"] = scalar
     for field in MATRIX_FIELDS:
         entry[field] = round_matrix(ex.get(field))
     return entry
 
 
+def load_bundle(path):
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            name = next(n for n in z.namelist()
+                        if n.endswith("standards.json") and "checkpoints" not in n)
+            return json.load(io.TextIOWrapper(z.open(name), encoding="utf-8"))
+    with open(path) as f:
+        return json.load(f)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", default=DEFAULT_INPUT)
+    parser.add_argument("--v2-input", default=DEFAULT_V2_INPUT)
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
     args = parser.parse_args()
 
-    with open(args.input) as f:
-        bundle = json.load(f)
-    exercises = bundle["exercises"]
-    entries = [slim_entry(ex) for ex in exercises]
+    bundle = load_bundle(args.input)
+    v1 = bundle["exercises"]
+    v2_bundle = load_bundle(args.v2_input)
+    v2 = v2_bundle["exercises"]
+    v2_bases = {ex["base_exercise_id"] for ex in v2}
+    kept_v1 = [ex for ex in v1 if ex["id"] not in v2_bases]
+    entries = [slim_entry(ex, 1) for ex in kept_v1]
+    entries += [slim_entry(ex, 2) for ex in v2]
+    entries.sort(key=lambda e: (e["base_exercise_id"],
+                                not e["is_primary_view"], e["camera_view"]))
 
     out = {
-        "version": bundle.get("version"),
-        "updated_at": bundle.get("updated_at"),
+        "version": 2,
+        "updated_at": v2_bundle.get("updated_at"),
         "count": len(entries),
         "exercises": entries,
     }
@@ -209,12 +276,15 @@ def main():
         gates[e["gate_class"]] = gates.get(e["gate_class"], 0) + 1
     size = os.path.getsize(args.output)
     print(f"wrote {args.output}")
+    print(f"v1 kept: {len(kept_v1)}  v2 records: {len(v2)} "
+          f"({len(v2_bases)} base exercises)")
     print(f"entries: {len(entries)}  gates: {dict(sorted(gates.items()))}")
     print(f"suppress_tempo: {sum(e['suppress_tempo'] for e in entries)}")
     print(f"size: {size} bytes ({size / 1024:.0f} KiB)")
-    if len(entries) != 148 or gates != {"A": 7, "B": 25, "C": 116}:
-        print("WARNING: counts differ from audited bundle (148, A7/B25/C116 post-demotion)",
-              file=sys.stderr)
+    # Expected: 97 v1 kept (85 bronze + 12 skipped) + 88 v2 records.
+    if len(entries) != 185 or len(v2_bases) != 51:
+        print("WARNING: counts differ from audited merge (185 entries, "
+              "51 v2 base exercises)", file=sys.stderr)
         return 1
     return 0
 

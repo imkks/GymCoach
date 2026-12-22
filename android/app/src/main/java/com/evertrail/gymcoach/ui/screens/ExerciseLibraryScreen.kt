@@ -47,7 +47,7 @@ import com.evertrail.gymcoach.ui.theme.GymTokens
  *
  * Decluttered: title + search first, only the muscle filter row shows
  * by default (equipment / difficulty / favorites live behind one
- * Filters expand), results are flat divider rows, and the tier
+ * Filters expand), results are flat divider rows, and the capability
  * explainer is a quiet footer instead of a card on every visit.
  */
 @Composable
@@ -326,7 +326,7 @@ fun ExerciseLibraryScreen(
                             Text("+ Create custom exercise")
                         }
                     }
-                    item(key = "tier-explainer") { TierExplainerFooter() }
+                    item(key = "capability-explainer") { CapabilityExplainerFooter() }
                 }
             }
         }
@@ -421,7 +421,7 @@ private fun ExerciseLibraryRow(
             )
         }
         // Badge only — its label already states the honest capability.
-        ExerciseFormTierBadge(formTier = exercise.formTier)
+        ExerciseCapabilityBadge(slug = exercise.slug, formPresetKey = exercise.formPresetKey)
         ExerciseFavoriteStar(
             exerciseName = exercise.name,
             isFavorite = exercise.isFavorite,
@@ -430,25 +430,30 @@ private fun ExerciseLibraryRow(
     }
 }
 
-/** Short honest caption under a [TierBadge]; never implies a score. */
-internal fun tierCapabilityCaption(formTier: String): String =
-    when (formTier.trim().uppercase()) {
-        "A" -> "Full scoring"
-        "B" -> "No form score"
-        else -> "Can't judge"
+/** Short honest caption for a capability; never implies a score. */
+internal fun capabilityCaption(capability: com.evertrail.gymcoach.reference.ExerciseCapability): String =
+    when (capability) {
+        com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI -> "Full scoring"
+        com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_CHECK -> "Full comparison"
+        com.evertrail.gymcoach.reference.ExerciseCapability.GUIDED_COMPARISON -> "Range + tempo"
+        com.evertrail.gymcoach.reference.ExerciseCapability.BASIC_ROM -> "Range only"
+        com.evertrail.gymcoach.reference.ExerciseCapability.LOG_ONLY -> "Can't judge"
     }
 
 /**
- * Quiet footer version of the tier explainer: honest capability info
- * stays on the screen, as one small line at the end of the list
- * instead of a card above the first result on every visit.
+ * Quiet footer version of the capability explainer: honest capability
+ * info stays on the screen, as one small line at the end of the list
+ * instead of a card above the first result on every visit. Labels come
+ * from the trainer preset or the linked reference standard's audit
+ * gate, not a stale catalog tier.
  */
 @Composable
-private fun TierExplainerFooter() {
+private fun CapabilityExplainerFooter() {
     Text(
-        text = "Form AI = full form scoring · Rep count = counting, " +
-            "no form score · Log only = camera cannot judge. " +
-            "We never fake a score.",
+        text = "Form AI = full form scoring · Full form check = trusted " +
+            "reference comparison · Guided check = rep count + range/tempo · " +
+            "Basic check = rep count + range, lower confidence · " +
+            "Log only = camera cannot judge. We never fake a score.",
         style = MaterialTheme.typography.bodySmall,
         color = GymColors.OnSurfaceVariant,
         modifier = Modifier.padding(top = 16.dp)
@@ -483,7 +488,7 @@ private fun CreateCustomExerciseDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TierBadge(formTier = "C")
+                    CapabilityBadge(capability = com.evertrail.gymcoach.reference.ExerciseCapability.LOG_ONLY)
                     Text(
                         text = "Custom exercises are log-only (no camera form scoring).",
                         style = MaterialTheme.typography.bodySmall,
@@ -570,11 +575,17 @@ private fun CreateCustomExerciseDialog(
 
 // ---- Shared with ExerciseDetailScreen (same package) ----
 
-/** Honest capability badge: delegates to the design-system [TierBadge]
- *  (A = Form AI, B = Rep count, C = Log only; no status colors). */
+/** Honest capability badge for a catalog exercise (same package use). */
 @Composable
-internal fun ExerciseFormTierBadge(formTier: String, modifier: Modifier = Modifier) {
-    TierBadge(formTier = formTier, modifier = modifier)
+internal fun ExerciseCapabilityBadgeFor(
+    exercise: ExerciseEntity,
+    modifier: Modifier = Modifier
+) {
+    ExerciseCapabilityBadge(
+        slug = exercise.slug,
+        formPresetKey = exercise.formPresetKey,
+        modifier = modifier
+    )
 }
 
 /** 48dp star toggle. Text star: the repo has no material-icons dependency. */

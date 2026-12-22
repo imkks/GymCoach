@@ -1,12 +1,13 @@
 package com.evertrail.gymcoach.trainer
 
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodySegment
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.hypot
 
 object CalibrateAndIdentify {
-    // 4-segment chain: neck 0.112 + torso 0.288 + thigh 0.245 + shank 0.246 = 0.891 H
+    // 4-segment chain: neck(vertical) 0.112 + torso 0.288 + thigh 0.245 + shank 0.246 = 0.891 H
     private const val CHAIN_FRAC = 0.891
     private const val ANKLE_HEIGHT_FRAC = 0.04
     private const val TORSO_FRAC = 0.288
@@ -24,8 +25,13 @@ object CalibrateAndIdentify {
         for (j in ids) {
             if (tr.conf[t][j] < minConf || !tr.x[t][j].isFinite() || !tr.y[t][j].isFinite()) return null
         }
-        var len = 0.0
-        for (i in 0 until 4) {
+        // Neck is the vertical nose->shoulder-line distance, matching
+        // BodyScanProcessor / BodyProfile.fullChainCm (the nose->shoulder
+        // diagonal overestimates and grows with shoulder width).
+        val neck = tr.y[t][ids[1]] - tr.y[t][KP.NOSE]
+        if (!neck.isFinite() || neck <= 1.0) return null
+        var len = neck
+        for (i in 1 until 4) {
             val a = ids[i]; val b = ids[i + 1]
             len += hypot(tr.x[t][b] - tr.x[t][a], tr.y[t][b] - tr.y[t][a])
         }
@@ -108,17 +114,23 @@ object CalibrateAndIdentify {
                 }
             }
             val chainPx = CleaningAndAngles.nanMedian(useChains.toDoubleArray())
-            val cmPerPx = if (profile != null) profile.fullChainCm / chainPx else (CHAIN_FRAC * heightCm) / chainPx
-            val heightPx = if (profile != null) profile.heightCm / cmPerPx else chainPx / CHAIN_FRAC
+            // Trust the profile chain only if every chain segment was actually
+            // measured in the scan; assumed (population-average) segments fall
+            // back to the generic height chain instead of posing as personal.
+            val chainMeasured = profile != null && listOf(
+                BodySegment.NECK, BodySegment.TORSO, BodySegment.THIGH, BodySegment.SHIN
+            ).all { profile.isMeasured(it) }
+            val cmPerPx = if (chainMeasured) profile!!.fullChainCm / chainPx else (CHAIN_FRAC * heightCm) / chainPx
+            val heightPx = if (chainMeasured) profile!!.heightCm / cmPerPx else chainPx / CHAIN_FRAC
             val floorY = CleaningAndAngles.nanPercentile(ankYList.toDoubleArray(), 75.0) + ANKLE_HEIGHT_FRAC * heightPx
             val uprightMed = CleaningAndAngles.nanMedian(useLeans.toDoubleArray())
             return Calibration(
                 cmPerPx = cmPerPx,
                 floorY = floorY,
                 heightPx = heightPx,
-                heightCm = profile?.heightCm ?: heightCm,
+                heightCm = if (chainMeasured) profile!!.heightCm else heightCm,
                 nFrames = useChains.size,
-                method = if (profile != null) "profile_full_chain" else "height",
+                method = if (chainMeasured) "profile_full_chain" else "height",
                 upright = uprightMed.isFinite() && uprightMed < 25.0
             )
         }
@@ -152,19 +164,19 @@ object CalibrateAndIdentify {
                     rA != null -> armOnly.add(rA)
                 }
             }
-            if (torsoPlusArm.size >= 5) {
+            if (torsoPlusArm.size >= 5 && profile.isMeasured(BodySegment.TORSO) && profile.isMeasured(BodySegment.UPPER_ARM)) {
                 val px = CleaningAndAngles.nanMedian(torsoPlusArm.toDoubleArray())
                 val cmPerPx = (profile.torsoCm + profile.upperArmCm) / px
                 val hPx = profile.heightCm / cmPerPx
                 return Calibration(cmPerPx, visibleAnkleFloorY(tr, minConf, hPx), hPx, profile.heightCm, torsoPlusArm.size, "profile_upper_body", defaultUpright)
             }
-            if (torsoOnly.size >= 5) {
+            if (torsoOnly.size >= 5 && profile.isMeasured(BodySegment.TORSO)) {
                 val px = CleaningAndAngles.nanMedian(torsoOnly.toDoubleArray())
                 val cmPerPx = profile.torsoCm / px
                 val hPx = profile.heightCm / cmPerPx
                 return Calibration(cmPerPx, visibleAnkleFloorY(tr, minConf, hPx), hPx, profile.heightCm, torsoOnly.size, "profile_torso", defaultUpright)
             }
-            if (armOnly.size >= 5) {
+            if (armOnly.size >= 5 && profile.isMeasured(BodySegment.UPPER_ARM)) {
                 val px = CleaningAndAngles.nanMedian(armOnly.toDoubleArray())
                 val cmPerPx = profile.upperArmCm / px
                 val hPx = profile.heightCm / cmPerPx
@@ -221,7 +233,9 @@ object CalibrateAndIdentify {
             }
         )
         if (!shoW.isFinite()) return Double.NaN
-        val refFrontRatio = profile?.shoulderWidthToTorso?.takeIf { it.isFinite() && it > 0.2 } ?: DEFAULT_FRONT_RATIO
+        val refFrontRatio = profile
+            ?.takeIf { it.isMeasured(BodySegment.SHOULDER_WIDTH) && it.isMeasured(BodySegment.TORSO) }
+            ?.shoulderWidthToTorso?.takeIf { it.isFinite() && it > 0.2 } ?: DEFAULT_FRONT_RATIO
         val angleFromSide = Math.toDegrees(asin(((shoW / torso) / refFrontRatio).coerceIn(0.0, 1.0)))
         return if (expectedView == "side") angleFromSide else (90.0 - angleFromSide)
     }

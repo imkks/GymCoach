@@ -77,7 +77,9 @@ data class DtwAnalysisResult(
     val warnings: List<String>,
     val track: PoseTrack,
     val traitComparisons: List<TraitComparison> = emptyList(),
-    val rmsZScore: Double? = null
+    val rmsZScore: Double? = null,
+    /** Generic angle-signal rep count with honesty gating; null when not computed. */
+    val repCount: RepCountResult? = null
 ) {
     /** Emits JSON directly compatible with CoachValidator.validate() and LlmCoachClient.askDeepSeek(). */
     fun toJson(): JSONObject {
@@ -88,6 +90,13 @@ data class DtwAnalysisResult(
             put("score", setScore ?: JSONObject.NULL)
             put("rms_z_score", clean(rmsZScore))
             put("n_reps", reps.size)
+            repCount?.let { rc ->
+                put("counted_reps", rc.countedReps)
+                put("partial_reps", rc.partialReps)
+                put("uncertain_reps", rc.uncertainReps)
+                put("rep_count_feature", rc.featureName ?: JSONObject.NULL)
+                put("rep_count_reference_rom_deg", clean(rc.referenceRomDeg))
+            }
             put("fix_first", topRepeatedFix ?: JSONObject.NULL)
             put("ref_lift_s", clean(template.avgLiftS))
             put("ref_lower_s", clean(template.avgLowerS))
@@ -307,6 +316,18 @@ object DtwAligner {
         if (wSum > 1e-9) {
             for (f in activeWeights.indices) activeWeights[f] /= wSum
         }
+
+        // Generic rep count from the reference curve's strongest angle
+        // signal, honesty-gated on confidence, excursion vs reference ROM,
+        // and camera view. Independent of the height-based DTW segmentation
+        // below so scoring behavior does not change.
+        val viewMatches = when {
+            yawErr.isFinite() -> yawErr <= 25.0
+            else -> view == template.cameraView
+        }
+        val repCount = StandardRepCounter.countFromTrack(
+            tr, template, side, use3d = use3dAngles, viewMatches = viewMatches
+        )
 
         val h = Motion.pointHeightCm(tr, calib, template.primaryJoint, side)
         val reps = Motion.findReps(h, fps, template.start, template.minRangeCm, template.minGapS)
@@ -536,7 +557,8 @@ object DtwAligner {
             warnings = warnings,
             track = tr,
             traitComparisons = traitComparisons,
-            rmsZScore = rmsZScore
+            rmsZScore = rmsZScore,
+            repCount = repCount
         )
     }
 

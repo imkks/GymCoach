@@ -601,6 +601,13 @@ fun CustomExerciseScreen(
                         color = GymColors.OnSurface
                     )
                 }
+                dtw.repCount?.let { repCount ->
+                    Text(
+                        text = StandardRepCounter.describe(repCount),
+                        style = GymMono.Small,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
 
                 // Z-score trait bars when the template carries reference
                 // spread (bundled standards / stats-aware templates);

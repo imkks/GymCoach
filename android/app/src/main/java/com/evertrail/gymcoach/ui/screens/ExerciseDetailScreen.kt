@@ -45,12 +45,16 @@ import java.util.Locale
  * Decluttered: title + one meta line + one quiet capability line up
  * top, every secondary section (form history, camera setup,
  * technique, details, alternatives) collapsed behind an expand row,
- * and the primary action pinned in a sticky bottom bar — Tier B/C
- * get the honest one-liner there instead of a dead end.
+ * and the primary action pinned in a sticky bottom bar.
  *
- * For Tier A exercises the caller should also pass [formSummary]
- * (even when its count is 0) and [onOpenFormHistory]. Tier B/C
- * exercises never show the camera guide or form history.
+ * Capability is derived from evidence (trainer preset, or the audit
+ * gate of the linked reference standard), not the stale catalog tier:
+ * preset exercises start a live form check, standard-linked exercises
+ * open the standards library pre-selected for a video comparison with
+ * rep counting, and only exercises with neither are log-only.
+ *
+ * For preset exercises the caller should also pass [formSummary]
+ * (even when its count is 0) and [onOpenFormHistory].
  */
 @Composable
 fun ExerciseDetailScreen(
@@ -61,6 +65,7 @@ fun ExerciseDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onStartFormCheck: ((String) -> Unit)? = null,
+    onOpenStandardCheck: ((String) -> Unit)? = null,
     formSummary: FormHistorySummary? = null,
     onOpenFormHistory: (() -> Unit)? = null
 ) {
@@ -71,7 +76,12 @@ fun ExerciseDetailScreen(
         .map { prettyExerciseValue(it) }
         .filter { it.isNotBlank() }
     val presetKey = exercise.formPresetKey?.takeIf { it.isNotBlank() }
-    val isTierA = exercise.formTier.equals("A", ignoreCase = true)
+    val capability = com.evertrail.gymcoach.reference.ExerciseCapabilities
+        .forCatalogExercise(exercise.slug, presetKey)
+    val standardBaseId = com.evertrail.gymcoach.reference.ExerciseCapabilities
+        .standardBaseIdForSlug(exercise.slug)
+    val isPreset = capability ==
+        com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI
 
     Column(
         modifier = modifier
@@ -139,23 +149,13 @@ fun ExerciseDetailScreen(
             }
 
             // Capability: badge + one quiet line; paragraph behind expand.
-            val (capabilityTitle, capabilityBody) = when (exercise.formTier.uppercase()) {
-                "A" -> "Form AI — full form scoring" to
-                    "Point your camera at the set and GymCoach scores every rep, " +
-                    "checks your joint angles, and flags form faults in real time."
-                "B" -> "Rep count — basic checks coming" to
-                    "Camera rep counting and basic range-of-motion checks are coming " +
-                    "for this exercise. There is no form score yet, so log your sets " +
-                    "manually and use the cues below."
-                else -> "Log only — no camera analysis" to
-                    "GymCoach doesn't analyze this exercise on camera. Log your " +
-                    "weight and reps, and use the cues below to keep your form honest."
-            }
+            val capabilityTitle = capability.title
+            val capabilityBody = capability.body
             key(exercise.id) {
                 Column {
                     DetailExpandSection(
                         title = capabilityTitle,
-                        leading = { ExerciseFormTierBadge(formTier = exercise.formTier) }
+                        leading = { CapabilityBadge(capability = capability) }
                     ) {
                         Text(
                             text = capabilityBody,
@@ -164,15 +164,15 @@ fun ExerciseDetailScreen(
                         )
                     }
 
-                    // Tier A only: form history + camera setup.
-                    if (isTierA && formSummary != null) {
+                    // Preset only: form history + camera setup.
+                    if (isPreset && formSummary != null) {
                         HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
                         FormHistorySection(
                             summary = formSummary,
                             onOpenFormHistory = onOpenFormHistory
                         )
                     }
-                    if (isTierA) {
+                    if (isPreset) {
                         CameraSetupGuides.forPreset(presetKey)?.let { guide ->
                             HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
                             DetailExpandSection(
@@ -303,7 +303,7 @@ fun ExerciseDetailScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    ExerciseFormTierBadge(formTier = alternative.formTier)
+                                    ExerciseCapabilityBadgeFor(exercise = alternative)
                                     Icon(
                                         imageVector = GymIcons.ChevronRight,
                                         contentDescription = "Open ${alternative.name}",
@@ -318,8 +318,8 @@ fun ExerciseDetailScreen(
             }
         }
 
-        // Sticky bottom bar: primary always visible; Tier B/C get the
-        // honest one-liner instead of no action at all.
+        // Sticky bottom bar: primary always visible; log-only exercises
+        // get the honest one-liner instead of no action at all.
         HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
         Box(
             modifier = Modifier
@@ -338,13 +338,22 @@ fun ExerciseDetailScreen(
                     onClick = { onStartFormCheck(presetKey) },
                     modifier = Modifier.fillMaxWidth()
                 )
+            } else if (standardBaseId != null && onOpenStandardCheck != null) {
+                GymPrimaryButton(
+                    text = "Check form from a video",
+                    icon = GymIcons.Videocam,
+                    onClick = { onOpenStandardCheck(standardBaseId) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             } else {
                 Text(
-                    text = when {
-                        isTierA -> "Form scoring isn't available for this exercise yet."
-                        exercise.formTier.equals("B", ignoreCase = true) ->
-                            "Rep counting is coming — no form score yet. Log your sets manually."
-                        else -> "Log only — the camera can't judge this exercise. Log your sets manually."
+                    text = if (capability ==
+                        com.evertrail.gymcoach.reference.ExerciseCapability.LOG_ONLY
+                    ) {
+                        "Log only — the camera can't judge this exercise. Log your sets manually."
+                    } else {
+                        "${capability.label} — open Coach, then the standards " +
+                            "library, to compare a filmed set."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant,
