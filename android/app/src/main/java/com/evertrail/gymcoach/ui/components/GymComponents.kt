@@ -19,6 +19,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,11 +67,12 @@ enum class AppTab(val label: String, val icon: ImageVector) {
     PROFILE("Profile", GymIcons.Profile)
 }
 
-/** Tabs shown in the bottom bar (Batch 5 IA). LIVE/CUSTOM stay routable
- *  via the Coach tab so the bar stays at six thumb-friendly targets. */
+/** Tabs shown in the bottom bar. Stitch IA puts Coach center/prominent;
+ *  Exercises stays as a sixth tab (catalog is a core surface), so Coach
+ *  sits third. LIVE/CUSTOM stay routable via Coach. */
 val BOTTOM_BAR_TABS: List<AppTab> = listOf(
-    AppTab.TODAY, AppTab.TRAIN, AppTab.LIBRARY,
-    AppTab.PROGRESS, AppTab.HOME, AppTab.PROFILE
+    AppTab.TODAY, AppTab.TRAIN, AppTab.HOME,
+    AppTab.LIBRARY, AppTab.PROGRESS, AppTab.PROFILE
 )
 
 object ExerciseDisplayNames {
@@ -228,6 +235,7 @@ fun GymPillChip(
 
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, border, CircleShape)
@@ -261,7 +269,7 @@ fun GymIconCircleButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
+    size: Dp = 48.dp,
     containerColor: Color = GymColors.SurfaceContainerHigh,
     iconTint: Color = GymColors.OnSurface,
     borderColor: Color = GymColors.OutlineVariant
@@ -286,7 +294,7 @@ fun GymIconCircleButton(
 
 fun scoreAccentColor(score: Int?): Color = when {
     score == null -> GymColors.OutlineVariant
-    score >= 85 -> GymColors.Primary
+    score >= 85 -> GymColors.Success
     score >= 70 -> GymColors.Warning
     else -> GymColors.Error
 }
@@ -307,7 +315,14 @@ fun ScoreRing(
         label = "scoreSweep"
     )
 
-    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier.size(size).clearAndSetSemantics {
+            contentDescription =
+                if (score == null) "Form score not measured"
+                else "Form score $score of 100"
+        },
+        contentAlignment = Alignment.Center
+    ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val strokePx = strokeWidth.toPx()
             val inset = strokePx / 2f
@@ -594,46 +609,52 @@ fun GymBottomNavBar(
         ) {
             BOTTOM_BAR_TABS.forEach { tab ->
                 val active = tab == selectedTab
-                val tint = if (active) GymColors.Primary else GymColors.OnSurfaceVariant
+                // Stitch Athletic Precision: active tab is a solid volt pill
+                // (icon + label, dark on-volt text); inactive tabs are muted
+                // neutrals. Volt is selection/action, never a status color.
+                val tint = if (active) GymColors.OnPrimary else GymColors.OnSurfaceVariant
                 val interaction = remember { MutableInteractionSource() }
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .semantics {
+                            role = Role.Tab
+                            selected = active
+                            contentDescription = tab.label
+                        }
                         .clickable(
                             interactionSource = interaction,
                             indication = null
                         ) { onSelectTab(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .width(48.dp)
-                            .height(28.dp)
                             .clip(CircleShape)
                             .background(
-                                if (active) GymColors.PrimaryContainer.copy(alpha = 0.65f)
-                                else Color.Transparent
-                            ),
-                        contentAlignment = Alignment.Center
+                                if (active) GymColors.Primary else Color.Transparent
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = tab.icon,
-                            contentDescription = tab.label,
+                            contentDescription = null,
                             tint = tint,
                             modifier = Modifier.size(21.dp)
                         )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = tint,
+                            maxLines = 1
+                        )
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = tint,
-                        maxLines = 1
-                    )
                 }
             }
         }

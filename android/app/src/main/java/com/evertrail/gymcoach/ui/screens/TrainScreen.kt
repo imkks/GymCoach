@@ -2,7 +2,6 @@ package com.evertrail.gymcoach.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,11 +30,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.WorkoutEntity
@@ -43,12 +41,16 @@ import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.feature.train.RoutineSummary
 import com.evertrail.gymcoach.feature.train.TrainViewModel
 import com.evertrail.gymcoach.feature.train.WorkoutSummary
+import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.SectionHeader
+import com.evertrail.gymcoach.ui.components.StatBlock
+import com.evertrail.gymcoach.ui.components.TelemetryLabel
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import java.text.SimpleDateFormat
@@ -153,53 +155,41 @@ fun TrainScreen(
                     .fillMaxSize()
                     .background(GymColors.Background)
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 20.dp)
                     .padding(top = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(GymColors.Primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = GymIcons.Dumbbell,
-                                contentDescription = null,
-                                tint = GymColors.OnPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Train",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = GymColors.OnSurface
-                            )
-                            Text(
-                                text = "${state.routines.size} routines • " +
-                                    "${state.history.sumOf { it.workouts.size }} workouts logged",
-                                style = GymMono.Small,
-                                color = GymColors.OnSurfaceVariant
-                            )
-                        }
+                        TelemetryLabel(
+                            text = "Routines · History",
+                            color = GymColors.Primary
+                        )
+                        Text(
+                            text = "Train",
+                            style = MaterialTheme.typography.displayMedium,
+                            color = GymColors.OnSurface,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = "${state.routines.size} routines • " +
+                                "${state.history.sumOf { it.workouts.size }} workouts logged",
+                            style = GymMono.Small,
+                            color = GymColors.OnSurfaceVariant
+                        )
                     }
                     GymIconCircleButton(
                         icon = GymIcons.Add,
                         contentDescription = "Create routine",
                         onClick = { showCreateDialog = true },
-                        size = 44.dp
+                        size = 48.dp
                     )
                 }
 
@@ -207,24 +197,25 @@ fun TrainScreen(
                     GymCard(
                         containerColor = GymColors.PrimaryContainer,
                         borderColor = GymColors.Primary,
-                        contentPadding = PaddingValues(16.dp)
+                        contentPadding = PaddingValues(20.dp)
                     ) {
-                        Text(
+                        TelemetryLabel(
                             text = "Workout in progress",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = GymColors.OnPrimaryContainer
+                            color = GymColors.Primary
                         )
                         Text(
                             text = state.activeWorkout?.name?.takeIf { it.isNotBlank() }
                                 ?: "Your current session is still open.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.titleLarge,
                             color = GymColors.OnPrimaryContainer
                         )
                         GymPrimaryButton(
                             text = "Resume workout",
                             icon = GymIcons.PlayCircle,
                             onClick = onResumeActive,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 60.dp)
                         )
                     }
                 }
@@ -234,13 +225,13 @@ fun TrainScreen(
                         label = "Routines",
                         selected = tab == "routines",
                         onClick = { tab = "routines" },
-                        modifier = Modifier.heightIn(min = 44.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                     GymPillChip(
                         label = "History",
                         selected = tab == "history",
                         onClick = { tab = "history" },
-                        modifier = Modifier.heightIn(min = 44.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
 
@@ -277,25 +268,15 @@ fun TrainScreen(
                         }
                         if (state.myRoutines.isEmpty()) {
                             item(key = "my-routines-empty") {
-                                GymCard(contentPadding = PaddingValues(20.dp)) {
-                                    Text(
-                                        text = "No routines of your own yet",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = GymColors.OnSurface
-                                    )
-                                    Text(
-                                        text = "Create one from scratch, or duplicate a " +
-                                            "starter template below and make it yours.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GymColors.OnSurfaceVariant
-                                    )
-                                    GymSecondaryButton(
-                                        text = "Create routine",
-                                        icon = GymIcons.Add,
-                                        onClick = { showCreateDialog = true },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
+                                EmptyState(
+                                    title = "No routines of your own yet",
+                                    body = "Create one from scratch, or duplicate a " +
+                                        "starter template below and make it yours.",
+                                    icon = GymIcons.Dumbbell,
+                                    actionLabel = "Create routine",
+                                    onAction = { showCreateDialog = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                         } else {
                             items(state.myRoutines, key = { it.routine.id }) { summary ->
@@ -313,7 +294,7 @@ fun TrainScreen(
 
                         if (state.templates.isNotEmpty()) {
                             item(key = "templates-header") {
-                                TrainSectionHeader(title = "Starter templates")
+                                TrainSectionHeader(title = "Starter routines")
                             }
                             items(state.templates, key = { it.routine.id }) { summary ->
                                 RoutineRow(
@@ -336,24 +317,16 @@ fun TrainScreen(
                                 .weight(1f),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            GymCard(contentPadding = PaddingValues(20.dp)) {
-                                Text(
-                                    text = "No finished workouts yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = GymColors.OnSurface
-                                )
-                                Text(
-                                    text = "Start a routine and finish the session — " +
-                                        "it will show up here with its duration and volume.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = GymColors.OnSurfaceVariant
-                                )
-                                GymSecondaryButton(
-                                    text = "Browse routines",
-                                    onClick = { tab = "routines" },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
+                            EmptyState(
+                                title = "No finished workouts yet",
+                                body = "Start a routine and finish the session — " +
+                                    "it will show up here with its duration and volume.",
+                                icon = GymIcons.Calendar,
+                                telemetryLabel = "HISTORY",
+                                actionLabel = "Browse routines",
+                                onAction = { tab = "routines" },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     } else {
                         LazyColumn(
@@ -363,16 +336,39 @@ fun TrainScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
+                            item(key = "history-summary") {
+                                // Stitch History header stats, from the
+                                // already-loaded history (no new data).
+                                GymCard(contentPadding = PaddingValues(20.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        StatBlock(
+                                            label = "Workouts logged",
+                                            value = "${state.history.sumOf { it.workouts.size }}",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatBlock(
+                                            label = "Total volume",
+                                            value = formatVolumeKg(
+                                                state.history.sumOf { day ->
+                                                    day.workouts.sumOf { it.volumeKg }
+                                                }
+                                            ).removeSuffix(" kg"),
+                                            unit = "kg",
+                                            modifier = Modifier.weight(1f),
+                                            accentColor = GymColors.Primary
+                                        )
+                                    }
+                                }
+                            }
                             state.history.forEach { day ->
                                 item(key = "day-${day.dateLabel}") {
-                                    Text(
+                                    TelemetryLabel(
                                         text = day.dateLabel,
-                                        style = GymMono.Small.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp
-                                        ),
-                                        color = GymColors.OnSurfaceVariant,
-                                        modifier = Modifier.padding(top = 8.dp)
+                                        color = GymColors.Primary,
+                                        modifier = Modifier.padding(top = 10.dp)
                                     )
                                 }
                                 items(day.workouts, key = { it.workout.id }) { summary ->
@@ -381,6 +377,14 @@ fun TrainScreen(
                                         onOpen = { viewModel.selectWorkout(summary.workout.id) }
                                     )
                                 }
+                            }
+                            item(key = "history-hint") {
+                                Text(
+                                    text = "Tap any workout to view, edit, or duplicate",
+                                    style = GymMono.Small,
+                                    color = GymColors.OnSurfaceVariant,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
                             }
                         }
                     }
@@ -470,7 +474,7 @@ private fun RoutineRow(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
-    GymCard(onClick = onOpen, contentPadding = PaddingValues(16.dp)) {
+    GymCard(onClick = onOpen, contentPadding = PaddingValues(20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -482,7 +486,7 @@ private fun RoutineRow(
             ) {
                 Text(
                     text = summary.routine.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = GymColors.OnSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -493,14 +497,16 @@ private fun RoutineRow(
                             if (summary.exerciseCount == 1) "1 exercise"
                             else "${summary.exerciseCount} exercises"
                         )
-                        if (summary.routine.isTemplate) append(" • Template")
+                        if (summary.routine.isTemplate) append(" • Starter template")
                     },
                     style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant
                 )
                 if (summary.exerciseNames.isNotEmpty()) {
+                    // Preview only, like Stitch: first three + ellipsis.
                     Text(
-                        text = summary.exerciseNames.joinToString(", "),
+                        text = summary.exerciseNames.take(3).joinToString(", ") +
+                            if (summary.exerciseNames.size > 3) "…" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = GymColors.OnSurfaceVariant,
                         maxLines = 2,
@@ -512,18 +518,22 @@ private fun RoutineRow(
                 imageVector = GymIcons.ChevronRight,
                 contentDescription = null,
                 tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GymPrimaryButton(
+            // Dark Start per Stitch routine cards: volt is reserved for
+            // the screen's single primary action.
+            GymSecondaryButton(
                 text = "Start",
                 icon = GymIcons.PlayCircle,
                 onClick = onStart,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
             )
             GymIconCircleButton(
                 icon = GymIcons.Copy,
@@ -536,7 +546,7 @@ private fun RoutineRow(
                 contentDescription = "Delete ${summary.routine.name}",
                 onClick = onDelete,
                 size = 52.dp,
-                iconTint = GymColors.Error
+                iconTint = GymColors.OnSurfaceVariant
             )
         }
     }
@@ -548,7 +558,7 @@ private fun HistoryRow(
     onOpen: () -> Unit
 ) {
     val workout = summary.workout
-    GymCard(onClick = onOpen, contentPadding = PaddingValues(16.dp)) {
+    GymCard(onClick = onOpen, contentPadding = PaddingValues(20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -560,7 +570,7 @@ private fun HistoryRow(
             ) {
                 Text(
                     text = workoutDisplayName(workout),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = GymColors.OnSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -580,7 +590,8 @@ private fun HistoryRow(
                 )
                 if (summary.exerciseNames.isNotEmpty()) {
                     Text(
-                        text = summary.exerciseNames.joinToString(", "),
+                        text = summary.exerciseNames.take(3).joinToString(", ") +
+                            if (summary.exerciseNames.size > 3) "…" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = GymColors.OnSurfaceVariant,
                         maxLines = 2,
@@ -592,42 +603,28 @@ private fun HistoryRow(
                 imageVector = GymIcons.ChevronRight,
                 contentDescription = null,
                 tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
+/** Section header: delegates to the design-system [SectionHeader]
+ *  (telemetry label, heading semantics, 48dp action target). */
 @Composable
 internal fun TrainSectionHeader(
     title: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    Row(
+    SectionHeader(
+        title = title,
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = GymColors.OnSurfaceVariant
-        )
-        if (actionLabel != null && onAction != null) {
-            GymPillChip(
-                label = actionLabel,
-                selected = false,
-                onClick = onAction,
-                modifier = Modifier.heightIn(min = 40.dp)
-            )
-        }
-    }
+        actionLabel = actionLabel,
+        onAction = onAction
+    )
 }
 
 @Composable
@@ -641,7 +638,7 @@ private fun TrainNotFound(
             .fillMaxSize()
             .background(GymColors.Background)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 20.dp)
             .padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -649,20 +646,17 @@ private fun TrainNotFound(
             icon = GymIcons.ArrowBack,
             contentDescription = "Back",
             onClick = onBack,
-            size = 44.dp
+            size = 48.dp
         )
-        GymCard(contentPadding = PaddingValues(20.dp)) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
-            GymSecondaryButton(
-                text = "Back to Train",
-                onClick = onBack,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        EmptyState(
+            title = message,
+            body = "It may have been deleted. Head back to Train to " +
+                "pick another one.",
+            icon = GymIcons.Dumbbell,
+            actionLabel = "Back to Train",
+            onAction = onBack,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

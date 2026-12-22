@@ -41,6 +41,7 @@ import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
@@ -138,7 +139,7 @@ fun CustomExerciseScreen(
             .background(GymColors.Background)
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -158,16 +159,37 @@ fun CustomExerciseScreen(
                     color = GymColors.OnSurface
                 )
                 Text(
-                    text = "Add any lift from 1 clean demo clip via Sakoe-Chiba DTW",
+                    text = "Create & manage custom movements from 1 clean demo clip (DTW)",
                     style = MaterialTheme.typography.bodySmall,
                     color = GymColors.OnSurfaceVariant
                 )
+                TelemetryLabel(text = "${templates.size} saved", color = GymTokens.Palette.Volt)
             }
             GymPillChip(
                 label = if (showCreator) "Close" else "+ New Template",
                 selected = true,
                 onClick = { showCreator = !showCreator }
             )
+        }
+
+        // Honest tiering: DTW templates are not Tier A presets
+        GymCard(containerColor = GymColors.SurfaceContainerLow) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = GymIcons.Lock,
+                    contentDescription = null,
+                    tint = GymTokens.Palette.Volt,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Custom exercises cannot claim Tier A scoring without a validated preset. DTW compares you to your own demo clip — we never fake a score.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
         }
 
         // Collapsible New Template Creator
@@ -177,11 +199,8 @@ fun CustomExerciseScreen(
             exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
         ) {
             GymCard {
-                Text(
-                    text = "Create Reference Template",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Create custom exercise")
+                TelemetryLabel(text = "Exercise name")
                 OutlinedTextField(
                     value = exName,
                     onValueChange = { exName = it },
@@ -297,38 +316,75 @@ fun CustomExerciseScreen(
 
         // Saved Templates Section
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "SAVED TEMPLATES",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                ),
-                color = GymColors.OnSurfaceVariant
-            )
+            SectionHeader(title = "Your custom exercises")
 
             if (templates.isEmpty()) {
-                GymCard(containerColor = GymColors.SurfaceContainerLow) {
-                    Text(
-                        text = "No custom templates saved yet. Use the form above to extract your first lift from a clean 2–5 rep demo video.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                }
+                EmptyState(
+                    title = "No custom templates yet",
+                    body = "Use the form above to extract your first lift from a clean 2–5 rep demo video.",
+                    icon = GymIcons.CustomTune,
+                    telemetryLabel = "DTW TEMPLATE"
+                )
             } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     templates.forEach { tpl ->
-                        GymPillChip(
-                            label = tpl.name,
-                            selected = selectedTemplate?.id == tpl.id,
+                        val selected = selectedTemplate?.id == tpl.id
+                        GymCard(
                             onClick = {
                                 selectedTemplate = tpl
                                 cmpOutput = null
                                 llmResp = null
+                            },
+                            borderColor = if (selected) GymTokens.Palette.Volt else GymTokens.Palette.OutlineVariant,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = tpl.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = GymColors.OnSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(GymColors.SurfaceContainerHigh)
+                                                .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "DTW",
+                                                style = GymMono.XSmall,
+                                                color = GymColors.OnSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${tpl.cameraView.replaceFirstChar { it.uppercaseChar() }} view · ${tpl.refRepCount} ref reps · ±${tpl.toleranceDeg.toInt()}° tolerance",
+                                        style = GymMono.Small,
+                                        color = GymColors.OnSurfaceVariant
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = GymIcons.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = GymTokens.Palette.Volt,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
                 }
 
@@ -478,14 +534,7 @@ fun CustomExerciseScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(
-                            text = "ACTIVE DTW RESULT",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
-                            ),
-                            color = GymColors.Primary
-                        )
+                        TelemetryLabel(text = "DTW result", color = GymTokens.Palette.Volt)
                         Text(
                             text = dtw.template.name,
                             style = MaterialTheme.typography.headlineLarge,
@@ -678,7 +727,7 @@ fun CustomExerciseScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "${r.score}",
-                            style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
+                            style = GymTokens.Type.StatNumberCompact,
                             color = scoreAccentColor(r.score)
                         )
                     }
@@ -747,7 +796,7 @@ fun CustomExerciseScreen(
                     StatusBanner(
                         text = if (ok) "✓ All numbers verified (${resp.latencyMs} ms)"
                         else resp.validationProblems.joinToString("; "),
-                        tone = if (ok) BannerTone.SUCCESS else BannerTone.WARNING,
+                        tone = BannerTone.NEUTRAL,
                         icon = if (ok) GymIcons.CheckCircle else GymIcons.Warning
                     )
                     Text(
@@ -784,11 +833,7 @@ private fun SpecCell(
     valueColor: androidx.compose.ui.graphics.Color = GymColors.OnSurface
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = GymColors.OnSurfaceVariant
-        )
+        TelemetryLabel(text = label)
         Text(
             text = value,
             style = if (isMono) GymMono.Small else MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),

@@ -19,6 +19,7 @@ import com.evertrail.gymcoach.data.WorkoutEntity
 import com.evertrail.gymcoach.data.WorkoutExerciseEntity
 import com.evertrail.gymcoach.data.WorkoutRepository
 import com.evertrail.gymcoach.domain.LoggingMath
+import com.evertrail.gymcoach.domain.NextTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -172,7 +173,10 @@ class ActiveWorkoutViewModel(
         }
     }
 
-    fun startFromRoutine(routine: RoutineEntity) {
+    fun startFromRoutine(
+        routine: RoutineEntity,
+        targets: Map<String, NextTarget> = emptyMap()
+    ) {
         if (_state.value.workout != null || _state.value.isBusy) return
         viewModelScope.launch {
             _state.update { it.copy(isBusy = true, summary = null) }
@@ -186,7 +190,7 @@ class ActiveWorkoutViewModel(
                 }
                 // Copies exercises (with superset groups) and pre-creates
                 // targetSets empty sets per exercise.
-                workoutRepository.startFromRoutine(routine, routineExercises)
+                workoutRepository.startFromRoutine(routine, routineExercises, targets)
             } finally {
                 _state.update { it.copy(isBusy = false) }
             }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Brand palette mirrors ui/theme (Obsidian background, Kinetic Volt
+     primary). Keep in sync with the Compose theme colors. -->
+<resources>
+    <color name="obsidian">#111316</color>
+    <color name="obsidian_lowest">#0C0E11</color>
+    <color name="volt">#B1F722</color>
+    <color name="volt_container">#2A3E00</color>
+</resources>

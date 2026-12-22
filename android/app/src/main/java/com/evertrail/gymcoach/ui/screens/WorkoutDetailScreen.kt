@@ -37,11 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -52,15 +50,22 @@ import com.evertrail.gymcoach.data.SetEntryEntity
 import com.evertrail.gymcoach.data.WorkoutEntity
 import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.feature.train.WorkoutExerciseWithSets
+import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.GymSetTypeChip
+import com.evertrail.gymcoach.ui.components.StatBlock
+import com.evertrail.gymcoach.ui.components.TelemetryLabel
+import com.evertrail.gymcoach.ui.components.gymSetRowColors
 import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymTokens
+import com.evertrail.gymcoach.ui.theme.tabular
 
 /**
  * Past-workout detail (Batch 2): rename, notes, editable sets
@@ -105,9 +110,9 @@ fun WorkoutDetailScreen(
             .fillMaxSize()
             .background(GymColors.Background)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 20.dp)
             .padding(top = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -118,17 +123,18 @@ fun WorkoutDetailScreen(
                 icon = GymIcons.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack,
-                size = 44.dp
+                size = 48.dp
             )
             GymPillChip(
                 label = "Rename",
                 selected = false,
                 onClick = { showRenameDialog = true },
-                modifier = Modifier.heightIn(min = 44.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TelemetryLabel(text = "Session logged", color = GymColors.Primary)
             Text(
                 text = workoutDisplayName(workout),
                 style = MaterialTheme.typography.displayMedium,
@@ -141,22 +147,43 @@ fun WorkoutDetailScreen(
             )
         }
 
-        GymCard(contentPadding = PaddingValues(16.dp)) {
+        GymCard(contentPadding = PaddingValues(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                WorkoutStat(
+                StatBlock(
                     label = "Duration",
-                    value = LoggingMath.formatDuration(durationSec)
+                    value = LoggingMath.formatDuration(durationSec),
+                    modifier = Modifier.weight(1f),
+                    compact = true
                 )
-                WorkoutStat(
-                    label = "Volume",
-                    value = formatVolumeKg(LoggingMath.workoutVolumeKg(completedSets))
+                StatBlock(
+                    label = "Total volume",
+                    value = formatVolumeKg(
+                        LoggingMath.workoutVolumeKg(completedSets)
+                    ).removeSuffix(" kg"),
+                    unit = "kg",
+                    modifier = Modifier.weight(1f),
+                    accentColor = GymColors.Primary,
+                    compact = true
                 )
-                WorkoutStat(
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                StatBlock(
                     label = "Sets done",
-                    value = "${completedSets.size}/${allSets.size}"
+                    value = "${completedSets.size}/${allSets.size}",
+                    modifier = Modifier.weight(1f),
+                    compact = true
+                )
+                StatBlock(
+                    label = "Exercises",
+                    value = "${exercisesWithSets.size}",
+                    modifier = Modifier.weight(1f),
+                    compact = true
                 )
             }
         }
@@ -165,20 +192,24 @@ fun WorkoutDetailScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GymSecondaryButton(
+            GymPrimaryButton(
                 text = "Duplicate",
                 icon = GymIcons.Copy,
                 onClick = {
                     onDuplicate()
                     onBack()
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
             )
             GymSecondaryButton(
                 text = "Delete",
                 icon = GymIcons.Delete,
                 onClick = { showDeleteDialog = true },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
             )
         }
         Text(
@@ -196,12 +227,8 @@ fun WorkoutDetailScreen(
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item(key = "notes") {
-                GymCard(contentPadding = PaddingValues(16.dp)) {
-                    Text(
-                        text = "Notes",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurface
-                    )
+                GymCard(contentPadding = PaddingValues(20.dp)) {
+                    TelemetryLabel(text = "Notes", color = GymColors.Primary)
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
@@ -224,18 +251,13 @@ fun WorkoutDetailScreen(
 
             if (exercisesWithSets.isEmpty()) {
                 item(key = "workout-empty") {
-                    GymCard(contentPadding = PaddingValues(20.dp)) {
-                        Text(
-                            text = "No exercises in this workout",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = GymColors.OnSurface
-                        )
-                        Text(
-                            text = "Add an exercise below to log sets against it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
+                    EmptyState(
+                        title = "No exercises in this workout",
+                        body = "Add an exercise below to log sets against it.",
+                        icon = GymIcons.Dumbbell,
+                        telemetryLabel = "SESSION",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -266,7 +288,9 @@ fun WorkoutDetailScreen(
                     text = "Add exercise",
                     icon = GymIcons.Add,
                     onClick = { showPicker = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
                 )
             }
         }
@@ -328,24 +352,6 @@ fun WorkoutDetailScreen(
 }
 
 @Composable
-private fun WorkoutStat(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = value,
-            style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
-            color = GymColors.OnSurface,
-            maxLines = 1
-        )
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = GymColors.OnSurfaceVariant,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
 private fun WorkoutExerciseCard(
     exerciseName: String,
     exerciseSubtitle: String,
@@ -369,7 +375,7 @@ private fun WorkoutExerciseCard(
         }
         .maxOrNull()
 
-    GymCard(contentPadding = PaddingValues(16.dp)) {
+    GymCard(contentPadding = PaddingValues(20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -381,7 +387,7 @@ private fun WorkoutExerciseCard(
             ) {
                 Text(
                     text = exerciseName,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = GymColors.OnSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -393,7 +399,7 @@ private fun WorkoutExerciseCard(
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = GymMono.Small,
                         color = GymColors.OnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -405,7 +411,7 @@ private fun WorkoutExerciseCard(
                 contentDescription = "Remove $exerciseName from workout",
                 onClick = onRemoveExercise,
                 size = 48.dp,
-                iconTint = GymColors.Error
+                iconTint = GymColors.OnSurfaceVariant
             )
         }
 
@@ -442,7 +448,9 @@ private fun WorkoutExerciseCard(
             text = "Add set",
             icon = GymIcons.Add,
             onClick = onAddSet,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
         )
     }
 }
@@ -451,7 +459,7 @@ private fun WorkoutExerciseCard(
 private fun SetColumnLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        style = GymTokens.Type.TelemetryLabel,
         color = GymColors.OnSurfaceVariant,
         textAlign = TextAlign.Center,
         maxLines = 1,
@@ -496,33 +504,23 @@ private fun SetRow(
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(gymSetRowColors(set.setType, completed).rowContainer)
+                .padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Set type: tap to cycle warmup -> working -> drop -> failure.
-            val (typeLabel, typeBg, typeFg) = detailSetTypeStyle(set.setType)
-            Box(
-                modifier = Modifier
-                    .width(56.dp)
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(typeBg)
-                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-                    .clickable { onUpdateSet(set.copy(setType = nextSetType(set.setType))) }
-                    .semantics {
-                        contentDescription =
-                            "$exerciseName set type ${set.setType}, tap to change"
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = typeLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = typeFg,
-                    maxLines = 1
-                )
-            }
+            GymSetTypeChip(
+                setType = set.setType,
+                modifier = Modifier.width(56.dp),
+                completed = completed,
+                onClick = { onUpdateSet(set.copy(setType = nextSetType(set.setType))) },
+                contentDescription =
+                    "$exerciseName set type ${set.setType}, tap to change"
+            )
 
             OutlinedTextField(
                 value = weightText,
@@ -531,7 +529,8 @@ private fun SetRow(
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = libraryTextFieldColors(),
-                textStyle = GymMono.Medium.copy(textAlign = TextAlign.Center),
+                textStyle = MaterialTheme.typography.titleMedium.tabular()
+                    .copy(textAlign = TextAlign.Center),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Done
@@ -539,7 +538,7 @@ private fun SetRow(
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 modifier = Modifier
                     .width(76.dp)
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 56.dp)
                     .onFocusChanged { focusState ->
                         val wasFocused = weightFocused
                         weightFocused = focusState.isFocused
@@ -555,7 +554,8 @@ private fun SetRow(
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = libraryTextFieldColors(),
-                textStyle = GymMono.Medium.copy(textAlign = TextAlign.Center),
+                textStyle = MaterialTheme.typography.titleMedium.tabular()
+                    .copy(textAlign = TextAlign.Center),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Done
@@ -563,7 +563,7 @@ private fun SetRow(
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 modifier = Modifier
                     .width(56.dp)
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 56.dp)
                     .onFocusChanged { focusState ->
                         val wasFocused = repsFocused
                         repsFocused = focusState.isFocused
@@ -574,7 +574,7 @@ private fun SetRow(
 
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
                     .background(if (completed) GymColors.Primary else GymColors.SurfaceContainerHigh)
                     .border(
@@ -609,7 +609,7 @@ private fun SetRow(
 
             Box(
                 modifier = Modifier
-                    .width(36.dp)
+                    .width(48.dp)
                     .height(52.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onDeleteSet)
@@ -619,7 +619,7 @@ private fun SetRow(
                 Text(
                     text = "✕",
                     style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.Error
+                    color = GymColors.OnSurfaceVariant
                 )
             }
         }
@@ -649,31 +649,12 @@ private fun DetailFormScoreBadge(score: Int, exerciseName: String) {
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
-            text = "Form $score",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold
-            ),
+            text = "FORM $score",
+            style = GymTokens.Type.TelemetryLabel,
             color = accent,
             maxLines = 1
         )
     }
-}
-
-private data class DetailSetTypeStyle(val label: String, val background: Color, val foreground: Color)
-
-private fun detailSetTypeStyle(setType: String): DetailSetTypeStyle = when (setType.lowercase()) {
-    "warmup" -> DetailSetTypeStyle(
-        "Warm", GymColors.WarningContainer, GymColors.OnWarningContainer
-    )
-    "drop" -> DetailSetTypeStyle(
-        "Drop", GymColors.SurfaceContainerHighest, GymColors.OnSurface
-    )
-    "failure" -> DetailSetTypeStyle(
-        "Fail", GymColors.ErrorContainer, GymColors.OnErrorContainer
-    )
-    else -> DetailSetTypeStyle(
-        "Work", GymColors.SurfaceContainerHigh, GymColors.OnSurface
-    )
 }
 
 private fun nextSetType(setType: String): String = when (setType.lowercase()) {

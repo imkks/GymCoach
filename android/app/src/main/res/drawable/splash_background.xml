@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pre-Android-12 splash (windowBackground): obsidian field with the
+     volt dumbbell mark centered, matching the adaptive icon. On API 31+
+     the system splash uses values-v31 windowSplashScreen* instead. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/obsidian" />
+    <item
+        android:width="160dp"
+        android:height="160dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_launcher_foreground" />
+</layer-list>

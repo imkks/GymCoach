@@ -226,3 +226,20 @@ data class BodyMetricEntity(
     val updatedAt: Long,
     val deletedAt: Long? = null
 )
+
+/** Batch 7 daily readiness check-in; one row per local day (dateMillis = day start). */
+@Entity(tableName = "readiness_checkins", indices = [Index("dateMillis")])
+data class ReadinessCheckInEntity(
+    @PrimaryKey val id: String,
+    val dateMillis: Long,
+    /** 1..5, 5 = best sleep. */
+    val sleep: Int,
+    /** 1..5, 5 = very sore. */
+    val soreness: Int,
+    /** 1..5, 5 = highest energy. */
+    val energy: Int,
+    val notes: String = "",
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deletedAt: Long? = null
+)

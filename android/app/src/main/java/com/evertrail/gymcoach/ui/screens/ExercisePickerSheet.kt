@@ -40,16 +40,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.ExerciseFilter
 import com.evertrail.gymcoach.data.ExerciseRepository
+import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
+import com.evertrail.gymcoach.ui.components.TelemetryLabel
+import com.evertrail.gymcoach.ui.components.TierBadge
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 
@@ -124,19 +125,26 @@ fun ExercisePickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TelemetryLabel(
+                        text = "Exercise library",
+                        color = GymColors.Primary
+                    )
                     Text(
                         text = "Add exercise",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.displaySmall,
                         color = GymColors.OnSurface
                     )
                     Text(
@@ -178,7 +186,7 @@ fun ExercisePickerSheet(
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = libraryTextFieldColors(),
                 trailingIcon = if (query.isNotEmpty()) {
                     {
@@ -198,7 +206,9 @@ fun ExercisePickerSheet(
                         }
                     }
                 } else null,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
             )
 
             when {
@@ -221,19 +231,14 @@ fun ExercisePickerSheet(
                 }
 
                 results.isEmpty() -> {
-                    GymCard(contentPadding = PaddingValues(20.dp)) {
-                        Text(
-                            text = "No exercises match",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = GymColors.OnSurface
-                        )
-                        Text(
-                            text = "Try a different search, or add a custom " +
-                                "exercise from the library.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
+                    EmptyState(
+                        title = "No exercises match",
+                        body = "Try a different search, or add a custom " +
+                            "exercise from the library.",
+                        icon = GymIcons.Dumbbell,
+                        telemetryLabel = "NO MATCHES",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 else -> {
@@ -262,7 +267,7 @@ private fun ExercisePickerRow(
     exercise: ExerciseEntity,
     onPick: () -> Unit
 ) {
-    GymCard(onClick = onPick, contentPadding = PaddingValues(14.dp)) {
+    GymCard(onClick = onPick, contentPadding = PaddingValues(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -285,7 +290,7 @@ private fun ExercisePickerRow(
                         prettyExerciseValue(exercise.equipment),
                         if (exercise.isCustom) "Custom" else ""
                     ).filter { it.isNotBlank() }.joinToString(" • "),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -294,16 +299,11 @@ private fun ExercisePickerRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ExerciseFormTierBadge(formTier = exercise.formTier)
+                    TierBadge(formTier = exercise.formTier)
                     if (exercise.isFavorite) {
-                        Text(
+                        TelemetryLabel(
                             text = "★ Favorite",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.3.sp
-                            ),
-                            color = GymColors.Primary,
-                            maxLines = 1
+                            color = GymColors.Primary
                         )
                     }
                 }
@@ -312,7 +312,7 @@ private fun ExercisePickerRow(
                 imageVector = GymIcons.Add,
                 contentDescription = "Add ${exercise.name}",
                 tint = GymColors.Primary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
     }

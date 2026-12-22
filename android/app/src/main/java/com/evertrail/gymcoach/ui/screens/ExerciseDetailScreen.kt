@@ -1,9 +1,10 @@
 package com.evertrail.gymcoach.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -13,7 +14,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.domain.FormHistorySummary
 import com.evertrail.gymcoach.feature.form.CameraSetupGuide
@@ -21,6 +21,8 @@ import com.evertrail.gymcoach.feature.form.CameraSetupGuides
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymStatus
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import java.util.Locale
 
 /**
@@ -59,7 +61,7 @@ fun ExerciseDetailScreen(
             .background(GymColors.Background)
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -73,8 +75,9 @@ fun ExerciseDetailScreen(
                 icon = GymIcons.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack,
-                size = 44.dp
+                size = 48.dp
             )
+            TelemetryLabel(text = "Exercise detail")
             ExerciseFavoriteStar(
                 exerciseName = exercise.name,
                 isFavorite = exercise.isFavorite,
@@ -82,47 +85,43 @@ fun ExerciseDetailScreen(
             )
         }
 
-        // Title block
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = exercise.name,
-                style = MaterialTheme.typography.displayMedium,
-                color = GymColors.OnSurface
-            )
-            val subtitle = listOf(
-                prettyExerciseValue(exercise.primaryMuscle),
-                prettyExerciseValue(exercise.equipment),
-                if (exercise.isCustom) "Custom exercise" else ""
-            ).filter { it.isNotBlank() }.joinToString(" • ")
-            if (subtitle.isNotBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
+        // Title block: honest tier first (Stitch), then name and muscles.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ExerciseFormTierBadge(formTier = exercise.formTier)
-                if (exercise.difficulty.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GymColors.SurfaceContainerHigh)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = prettyExerciseValue(exercise.difficulty),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = GymColors.OnSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
+                Text(
+                    text = tierCapabilityCaption(exercise.formTier),
+                    style = GymMono.Small,
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = exercise.name,
+                style = MaterialTheme.typography.displayMedium,
+                color = GymColors.OnSurface
+            )
+            MuscleChipRow(
+                label = "Primary",
+                muscles = listOf(prettyExerciseValue(exercise.primaryMuscle))
+                    .filter { it.isNotBlank() },
+                emphasized = true
+            )
+            MuscleChipRow(
+                label = "Secondary",
+                muscles = secondaryMuscles,
+                emphasized = false
+            )
+            val telemetry = listOf(
+                prettyExerciseValue(exercise.equipment),
+                prettyExerciseValue(exercise.difficulty),
+                if (exercise.isCustom) "Custom exercise" else ""
+            ).filter { it.isNotBlank() }.joinToString(" • ")
+            if (telemetry.isNotBlank()) {
+                TelemetryLabel(text = telemetry)
             }
         }
 
@@ -140,6 +139,7 @@ fun ExerciseDetailScreen(
                     "GymCoach doesn't analyze this exercise on camera. Log your " +
                     "weight and reps, and use the cues below to keep your form honest."
             }
+            TelemetryLabel(text = "Form capability")
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -147,17 +147,9 @@ fun ExerciseDetailScreen(
             )
             Text(
                 text = body,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
-            if (presetKey != null && onStartFormCheck != null) {
-                GymPrimaryButton(
-                    text = "Check my form",
-                    icon = GymIcons.Videocam,
-                    onClick = { onStartFormCheck(presetKey) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
         }
 
         // Tier A only: camera setup guide + form history summary.
@@ -176,11 +168,7 @@ fun ExerciseDetailScreen(
 
         // Facts
         GymCard {
-            Text(
-                text = "Details",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
+            SectionHeader(title = "Details")
             DetailInfoRow("Primary muscle", prettyExerciseValue(exercise.primaryMuscle))
             if (secondaryMuscles.isNotEmpty()) {
                 DetailInfoRow("Secondary muscles", secondaryMuscles.joinToString(", "))
@@ -197,48 +185,54 @@ fun ExerciseDetailScreen(
             }
         }
 
-        // Coaching cues
+        // Coaching cues: numbered setup sequence (Stitch).
         if (cues.isNotEmpty()) {
             GymCard {
-                Text(
-                    text = "Form cues",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
-                cues.forEach { cue ->
+                SectionHeader(title = "Setup cues")
+                cues.forEachIndexed { index, cue ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Icon(
-                            imageVector = GymIcons.CheckCircle,
-                            contentDescription = null,
-                            tint = GymColors.Primary,
+                        Box(
                             modifier = Modifier
-                                .size(18.dp)
-                                .padding(top = 1.dp)
-                        )
+                                .size(28.dp)
+                                .clip(GymTokens.Shape.Small)
+                                .background(GymColors.PrimaryContainer)
+                                .border(1.dp, GymColors.Primary, GymTokens.Shape.Small),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${index + 1}",
+                                style = GymMono.Small.copy(fontWeight = FontWeight.Bold),
+                                color = GymColors.OnPrimaryContainer
+                            )
+                        }
                         Text(
                             text = cue,
                             style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnSurface,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 4.dp)
                         )
                     }
                 }
             }
         }
 
-        // Common mistakes
+        // Common mistakes: inset fault rows (warning = biomechanical).
         if (mistakes.isNotEmpty()) {
             GymCard {
-                Text(
-                    text = "Common mistakes",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Common mistakes")
                 mistakes.forEach { mistake ->
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(GymTokens.Shape.Medium)
+                            .background(GymColors.SurfaceContainerLow)
+                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top
                     ) {
@@ -264,11 +258,7 @@ fun ExerciseDetailScreen(
         // Alternatives
         if (alternatives.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Alternatives",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Alternatives")
                 Text(
                     text = "Swap this exercise for one that trains the same muscles.",
                     style = MaterialTheme.typography.bodySmall,
@@ -301,13 +291,25 @@ fun ExerciseDetailScreen(
                                     text = listOf(
                                         prettyExerciseValue(alternative.primaryMuscle),
                                         prettyExerciseValue(alternative.equipment)
-                                    ).filter { it.isNotBlank() }.joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    ).filter { it.isNotBlank() }
+                                        .joinToString(" • ").uppercase(),
+                                    style = GymMono.Small,
                                     color = GymColors.OnSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 ExerciseFormTierBadge(formTier = alternative.formTier)
+                                Text(
+                                    text = tierCapabilityCaption(alternative.formTier),
+                                    style = GymMono.XSmall,
+                                    color = GymColors.OnSurfaceVariant,
+                                    maxLines = 1
+                                )
                             }
                             Icon(
                                 imageVector = GymIcons.ChevronRight,
@@ -320,6 +322,67 @@ fun ExerciseDetailScreen(
                 }
             }
         }
+        // One-thumb primary action at the bottom of the scroll (Stitch).
+        if (presetKey != null && onStartFormCheck != null) {
+            GymPrimaryButton(
+                text = "Start form check",
+                icon = GymIcons.Videocam,
+                onClick = { onStartFormCheck(presetKey) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+/** Primary/secondary muscle chips with a telemetry row label. */
+@Composable
+private fun MuscleChipRow(label: String, muscles: List<String>, emphasized: Boolean) {
+    if (muscles.isEmpty()) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TelemetryLabel(text = label, modifier = Modifier.width(76.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState())
+        ) {
+            muscles.forEach { muscle ->
+                Box(
+                    modifier = Modifier
+                        .clip(GymTokens.Shape.Pill)
+                        .background(
+                            if (emphasized) {
+                                GymColors.PrimaryContainer
+                            } else {
+                                GymColors.SurfaceContainerHigh
+                            }
+                        )
+                        .border(
+                            1.dp,
+                            if (emphasized) GymColors.Primary else GymColors.OutlineVariant,
+                            GymTokens.Shape.Pill
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = muscle,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        color = if (emphasized) {
+                            GymColors.OnPrimaryContainer
+                        } else {
+                            GymColors.OnSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -328,6 +391,7 @@ fun ExerciseDetailScreen(
 private fun CameraSetupGuideCard(guide: CameraSetupGuide) {
     GymCard {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -337,20 +401,31 @@ private fun CameraSetupGuideCard(guide: CameraSetupGuide) {
                 tint = GymColors.Primary,
                 modifier = Modifier.size(20.dp)
             )
-            Text(
-                text = "Camera setup",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
+            SectionHeader(title = "Camera setup", modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .clip(GymTokens.Shape.Pill)
+                    .background(GymColors.PrimaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = guide.angle,
+                    style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
+                    color = GymColors.OnPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        DetailInfoRow("Angle", guide.angle)
-        DetailInfoRow("Distance", guide.distance)
-        DetailInfoRow("Phone height", guide.height)
-        Text(
-            text = "Before you start",
-            style = MaterialTheme.typography.labelLarge,
-            color = GymColors.OnSurface
-        )
+        // Angle / distance / height as glanceable tiles (Stitch).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CameraGuideTile("Distance", guide.distance, Modifier.weight(1f))
+            CameraGuideTile("Phone height", guide.height, Modifier.weight(1f))
+        }
+        TelemetryLabel(text = "Before you start")
         guide.framingChecklist.forEach { item ->
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -373,11 +448,7 @@ private fun CameraSetupGuideCard(guide: CameraSetupGuide) {
             }
         }
         if (guide.commonSetupMistakes.isNotEmpty()) {
-            Text(
-                text = "Setup mistakes to avoid",
-                style = MaterialTheme.typography.labelLarge,
-                color = GymColors.OnSurface
-            )
+            TelemetryLabel(text = "Setup mistakes to avoid")
             guide.commonSetupMistakes.forEach { mistake ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -403,6 +474,26 @@ private fun CameraSetupGuideCard(guide: CameraSetupGuide) {
     }
 }
 
+/** Inset camera-guide tile: telemetry label over the guidance value. */
+@Composable
+private fun CameraGuideTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(GymTokens.Shape.Medium)
+            .background(GymColors.SurfaceContainerLow)
+            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        TelemetryLabel(text = label)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = GymColors.OnSurface
+        )
+    }
+}
+
 /**
  * Form history summary for a Tier A exercise (Batch 4). Tappable via
  * [onOpenFormHistory] when there are checks to show; otherwise an honest
@@ -414,19 +505,13 @@ private fun FormHistorySummaryCard(
     onOpenFormHistory: (() -> Unit)?
 ) {
     if (summary.count <= 0) {
-        GymCard {
-            Text(
-                text = "Form history",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
-            Text(
-                text = "No form checks yet. Run \"Check my form\" and your " +
-                    "scores, trend and recurring faults will show up here.",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
-        }
+        EmptyState(
+            title = "No form checks yet",
+            body = "Run \u201cStart form check\u201d below and your scores, trend " +
+                "and recurring faults will show up here.",
+            icon = GymIcons.Videocam,
+            telemetryLabel = "FORM HISTORY"
+        )
         return
     }
     GymCard(onClick = onOpenFormHistory) {
@@ -439,18 +524,14 @@ private fun FormHistorySummaryCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "Form history",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Form history")
                 Text(
                     text = if (summary.count == 1) {
                         "1 form check"
                     } else {
                         "${summary.count} form checks"
                     } + if (onOpenFormHistory != null) " • tap to view trend" else "",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant
                 )
             }
@@ -467,18 +548,27 @@ private fun FormHistorySummaryCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            FormSummaryStat(
+            StatBlock(
                 label = "Latest",
-                value = formScoreText(summary.latestScore)
+                value = formScoreText(summary.latestScore),
+                unit = "/ 100",
+                compact = true,
+                modifier = Modifier.weight(1f)
             )
-            FormSummaryStat(
+            StatBlock(
                 label = "Best",
-                value = formScoreText(summary.bestScore)
+                value = formScoreText(summary.bestScore),
+                unit = "/ 100",
+                compact = true,
+                modifier = Modifier.weight(1f)
             )
-            FormSummaryStat(
+            StatBlock(
                 label = "Trend",
                 value = formTrendText(summary.trendDelta),
-                valueColor = formTrendColor(summary.trendDelta)
+                unit = "pts",
+                accentColor = formTrendColor(summary.trendDelta),
+                compact = true,
+                modifier = Modifier.weight(1f)
             )
         }
         val recurringFault = summary.recurringFault?.takeIf { it.isNotBlank() }
@@ -495,39 +585,20 @@ private fun FormHistorySummaryCard(
                         .size(16.dp)
                         .padding(top = 1.dp)
                 )
-                Text(
-                    text = "Recurring fault: ${prettyFormFault(recurringFault)} " +
-                        "(${summary.recurringFaultCount} of ${summary.count} checks)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurface,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StatusChip(status = GymStatus.WARN, label = "Recurring fault")
+                    Text(
+                        text = "${prettyFormFault(recurringFault)} " +
+                            "(${summary.recurringFaultCount} of ${summary.count} checks)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurface
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun FormSummaryStat(
-    label: String,
-    value: String,
-    valueColor: androidx.compose.ui.graphics.Color = GymColors.OnSurface
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = GymColors.OnSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = valueColor
-        )
     }
 }
 
@@ -539,13 +610,8 @@ private fun DetailInfoRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = GymColors.OnSurfaceVariant,
+        TelemetryLabel(
+            text = label,
             modifier = Modifier.padding(end = 16.dp, top = 2.dp)
         )
         Text(

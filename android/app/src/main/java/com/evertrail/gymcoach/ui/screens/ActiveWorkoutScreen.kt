@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,13 +62,21 @@ import com.evertrail.gymcoach.feature.workout.ActiveWorkoutUiState
 import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
 import com.evertrail.gymcoach.feature.workout.RestTimerState
 import com.evertrail.gymcoach.feature.workout.WorkoutSummaryUi
+import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
-import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.GymSetTypeChip
+import com.evertrail.gymcoach.ui.components.SectionHeader
+import com.evertrail.gymcoach.ui.components.StatBlock
+import com.evertrail.gymcoach.ui.components.TelemetryLabel
+import com.evertrail.gymcoach.ui.components.TierBadge
+import com.evertrail.gymcoach.ui.components.gymSetRowColors
+import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
 import java.util.Locale
 
@@ -261,15 +268,16 @@ private fun StartWorkoutContent(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(top = 20.dp, bottom = 24.dp)
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(top = 20.dp, bottom = 32.dp)
     ) {
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TelemetryLabel(text = "Train", color = GymColors.Primary)
                 Text(
                     text = "Workout",
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.displayMedium,
                     color = GymColors.OnSurface
                 )
                 Text(
@@ -285,35 +293,28 @@ private fun StartWorkoutContent(
                 icon = GymIcons.PlayCircle,
                 onClick = onStartEmpty,
                 enabled = !state.isBusy,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
             )
         }
         item(key = "routines-label") {
-            Text(
-                text = "ROUTINES",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                ),
-                color = GymColors.OnSurfaceVariant
+            SectionHeader(
+                title = "Routines",
+                modifier = Modifier.fillMaxWidth()
             )
         }
         if (state.routines.isEmpty()) {
             item(key = "routines-empty") {
-                GymCard(contentPadding = PaddingValues(20.dp)) {
-                    Text(
-                        text = "No routines yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurface
-                    )
-                    Text(
-                        text = "Starter templates will appear here once " +
-                            "they finish loading. You can always start an " +
-                            "empty workout and add exercises as you go.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                }
+                EmptyState(
+                    title = "No routines yet",
+                    body = "Starter templates will appear here once " +
+                        "they finish loading. You can always start an " +
+                        "empty workout and add exercises as you go.",
+                    icon = GymIcons.Dumbbell,
+                    telemetryLabel = "ROUTINES",
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         } else {
             items(state.routines, key = { it.id }) { routine ->
@@ -345,7 +346,7 @@ private fun RoutineStartCard(
 ) {
     GymCard(
         onClick = if (enabled) onStart else null,
-        contentPadding = PaddingValues(16.dp)
+        contentPadding = PaddingValues(20.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -358,14 +359,14 @@ private fun RoutineStartCard(
             ) {
                 Text(
                     text = routine.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = GymColors.OnSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = listOf(
-                        if (routine.isTemplate) "Template" else "Routine",
+                        if (routine.isTemplate) "Starter template" else "My routine",
                         exerciseCount?.let {
                             if (it == 1) "1 exercise" else "$it exercises"
                         } ?: ""
@@ -426,28 +427,54 @@ private fun ActiveWorkoutContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 16.dp, bottom = 10.dp),
+                .padding(horizontal = 20.dp)
+                .padding(top = 16.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = workout.name.ifBlank { "Workout" },
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.displaySmall,
                     color = GymColors.OnSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = LoggingMath.formatDuration(state.elapsedSec),
-                    style = GymMono.Medium,
-                    color = GymColors.Primary
-                )
+                // Live elapsed + set progress, glanceable mid-workout.
+                val totalSets = state.exercises.sumOf { it.sets.size }
+                val doneSets = state.exercises.sumOf { active ->
+                    active.sets.count { it.completedAt != null }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(GymColors.Primary)
+                    )
+                    Text(
+                        text = LoggingMath.formatDuration(state.elapsedSec) +
+                            if (totalSets > 0) {
+                                "  ·  $doneSets/$totalSets sets done"
+                            } else {
+                                ""
+                            },
+                        style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
+                        color = GymColors.Primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
                     .background(GymColors.SurfaceContainerHigh)
                     .border(1.dp, GymColors.OutlineVariant, CircleShape)
@@ -458,7 +485,7 @@ private fun ActiveWorkoutContent(
                 Icon(
                     imageVector = GymIcons.Delete,
                     contentDescription = null,
-                    tint = GymColors.Error,
+                    tint = GymColors.OnSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -466,7 +493,8 @@ private fun ActiveWorkoutContent(
                 text = "Finish",
                 icon = GymIcons.CheckCircle,
                 onClick = viewModel::finish,
-                enabled = !state.isBusy
+                enabled = !state.isBusy,
+                modifier = Modifier.heightIn(min = 56.dp)
             )
         }
 
@@ -475,33 +503,28 @@ private fun ActiveWorkoutContent(
                 rest = state.rest,
                 onAdjust = viewModel::adjustRest,
                 onSkip = viewModel::skipRest,
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = Modifier.padding(horizontal = 20.dp)
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
         }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(bottom = 32.dp)
         ) {
             if (state.exercises.isEmpty()) {
                 item(key = "no-exercises") {
-                    GymCard(contentPadding = PaddingValues(20.dp)) {
-                        Text(
-                            text = "No exercises yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = GymColors.OnSurface
-                        )
-                        Text(
-                            text = "Add your first exercise to start logging sets.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
+                    EmptyState(
+                        title = "No exercises yet",
+                        body = "Add your first exercise to start logging sets.",
+                        icon = GymIcons.Dumbbell,
+                        telemetryLabel = "WORKOUT",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
             items(state.exercises, key = { it.workoutExercise.id }) { active ->
@@ -522,7 +545,9 @@ private fun ActiveWorkoutContent(
                         text = "Add exercise",
                         icon = GymIcons.Add,
                         onClick = onAddExercise,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
                     )
                     GymSecondaryButton(
                         text = "Browse exercise library",
@@ -547,41 +572,47 @@ private fun RestTimerBar(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(GymColors.PrimaryContainer)
+            .background(GymColors.SurfaceContainerLow)
             .border(1.dp, GymColors.Primary, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                TelemetryLabel(text = "Rest timer", color = GymColors.Primary)
+                if (rest.exerciseName.isNotBlank()) {
+                    Text(
+                        text = rest.exerciseName,
+                        style = GymMono.Small,
+                        color = GymColors.OnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            // Huge glanceable countdown (Stitch 9), total ghosted beside it.
+            Text(
+                text = LoggingMath.formatDuration(rest.remainingSec.toLong()),
+                style = GymTokens.Type.StatNumber,
+                color = GymColors.Primary,
+                maxLines = 1
+            )
+            if (rest.totalSec > 0) {
                 Text(
-                    text = "REST",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = GymColors.OnPrimaryContainer
-                )
-                Text(
-                    text = LoggingMath.formatDuration(rest.remainingSec.toLong()) +
-                        if (rest.exerciseName.isNotBlank()) {
-                            "  ·  ${rest.exerciseName}"
-                        } else {
-                            ""
-                        },
-                    style = MaterialTheme.typography.titleLarge.tabular(),
-                    color = GymColors.OnPrimaryContainer,
+                    text = "/ ${LoggingMath.formatDuration(rest.totalSec.toLong())}",
+                    style = GymMono.Medium,
+                    color = GymColors.OnSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
-            RestAdjustButton(label = "−15s") { onAdjust(-15) }
-            RestAdjustButton(label = "+15s") { onAdjust(15) }
-            RestAdjustButton(label = "Skip", onClick = onSkip)
         }
         LinearProgressIndicator(
             progress = {
@@ -593,19 +624,41 @@ private fun RestTimerBar(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(8.dp)
                 .clip(CircleShape),
             color = GymColors.Primary,
             trackColor = GymColors.SurfaceContainerHigh
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RestAdjustButton(
+                label = "−15s",
+                modifier = Modifier.weight(1f)
+            ) { onAdjust(-15) }
+            RestAdjustButton(
+                label = "+15s",
+                modifier = Modifier.weight(1f)
+            ) { onAdjust(15) }
+            RestAdjustButton(
+                label = "Skip",
+                modifier = Modifier.weight(1f),
+                onClick = onSkip
+            )
+        }
     }
 }
 
 @Composable
-private fun RestAdjustButton(label: String, onClick: () -> Unit) {
+private fun RestAdjustButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Box(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
+        modifier = modifier
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(GymColors.SurfaceContainerHigh)
             .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
@@ -615,7 +668,7 @@ private fun RestAdjustButton(label: String, onClick: () -> Unit) {
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = GymColors.OnSurface,
             maxLines = 1
         )
@@ -638,7 +691,7 @@ private fun ExerciseLogCard(
     // anything else gets an honest unavailable note, never a fake score.
     val formPresetKey = exercise?.formPresetKey?.takeIf { it.isNotBlank() }
     val formCheckAvailable = exercise?.formTier == "A" && formPresetKey != null
-    GymCard(contentPadding = PaddingValues(14.dp)) {
+    GymCard(contentPadding = PaddingValues(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
@@ -650,7 +703,7 @@ private fun ExerciseLogCard(
             ) {
                 Text(
                     text = active.displayName,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.displaySmall,
                     color = GymColors.OnSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -662,28 +715,36 @@ private fun ExerciseLogCard(
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = GymMono.Small,
                         color = GymColors.OnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (supersetLabel != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GymColors.WarningContainer)
-                            .border(1.dp, GymColors.Warning, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = supersetLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = GymColors.OnWarningContainer,
-                            maxLines = 1
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (exercise != null) {
+                        TierBadge(formTier = exercise.formTier)
+                    }
+                    if (supersetLabel != null) {
+                        // Volt, not amber: supersets are a plan, not a
+                        // biomechanical warning.
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GymColors.PrimaryContainer)
+                                .border(1.dp, GymColors.Primary, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = supersetLabel.uppercase(),
+                                style = GymTokens.Type.TelemetryLabel,
+                                color = GymColors.OnPrimaryContainer,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -706,16 +767,22 @@ private fun ExerciseLogCard(
         }
 
         if (active.previousSets.isNotEmpty()) {
-            Text(
-                text = "Last: " + active.previousSets.joinToString(", ") { set ->
-                    val weight = set.weightKg?.let { formatNumber(it) } ?: "BW"
-                    "$weight×${set.reps ?: "–"}"
-                },
-                style = GymMono.Small,
-                color = GymColors.OnSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Previous performance ghosted in (Stitch 9 "Last time: …").
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TelemetryLabel(text = "Last time")
+                Text(
+                    text = active.previousSets.joinToString("  ·  ") { set ->
+                        val weight = set.weightKg?.let {
+                            "${formatNumber(it)} kg"
+                        } ?: "BW"
+                        "$weight × ${set.reps ?: "–"}"
+                    },
+                    style = GymMono.Medium,
+                    color = GymColors.OnSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         plateHint(active)?.let { hint ->
@@ -730,10 +797,12 @@ private fun ExerciseLogCard(
 
         if (formCheckAvailable) {
             GymSecondaryButton(
-                text = "Check form",
+                text = "Form check this set",
                 icon = GymIcons.Videocam,
                 onClick = { showFormChoice = true },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
             )
         } else if (exercise != null) {
             Text(
@@ -780,7 +849,9 @@ private fun ExerciseLogCard(
             text = "Add set",
             icon = GymIcons.Add,
             onClick = { viewModel.addSet(active.workoutExercise.id) },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
         )
     }
 
@@ -865,10 +936,8 @@ private fun FormScoreBadge(score: Int, exerciseName: String) {
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
-            text = "Form $score",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold
-            ),
+            text = "FORM $score",
+            style = GymTokens.Type.TelemetryLabel,
             color = accent,
             maxLines = 1
         )
@@ -879,10 +948,7 @@ private fun FormScoreBadge(score: Int, exerciseName: String) {
 private fun SetColumnHeader(label: String, modifier: Modifier = Modifier) {
     Text(
         text = label.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp
-        ),
+        style = GymTokens.Type.TelemetryLabel,
         color = GymColors.OnSurfaceVariant,
         textAlign = TextAlign.Center,
         maxLines = 1,
@@ -908,13 +974,7 @@ private fun SetRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(
-                    if (completed) {
-                        GymColors.SuccessContainer.copy(alpha = 0.55f)
-                    } else {
-                        Color.Transparent
-                    }
-                )
+                .background(gymSetRowColors(set.setType, completed).rowContainer)
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -953,7 +1013,7 @@ private fun SetRow(
             )
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(56.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         if (completed) GymColors.Primary else GymColors.SurfaceContainerHigh
@@ -986,7 +1046,7 @@ private fun SetRow(
             }
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onDelete)
                     .semantics {
@@ -1013,61 +1073,16 @@ private fun SetRow(
     }
 }
 
+/** Set-type chip: delegates to the design-system [GymSetTypeChip]
+ *  (volt/neutrals only — amber/crimson are biomechanical status). */
 @Composable
 private fun SetTypeChip(
     setType: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val (label, background, foreground, border) = when (setType) {
-        ActiveWorkoutViewModel.SET_TYPE_WARMUP -> SetTypeStyle(
-            "Warm", GymColors.WarningContainer,
-            GymColors.OnWarningContainer, GymColors.Warning
-        )
-        ActiveWorkoutViewModel.SET_TYPE_DROP -> SetTypeStyle(
-            "Drop", GymColors.SurfaceContainerHighest,
-            GymColors.OnSurface, GymColors.Tertiary
-        )
-        ActiveWorkoutViewModel.SET_TYPE_FAILURE -> SetTypeStyle(
-            "Fail", GymColors.ErrorContainer,
-            GymColors.OnErrorContainer, GymColors.Error
-        )
-        else -> SetTypeStyle(
-            "Work", GymColors.PrimaryContainer,
-            GymColors.OnPrimaryContainer, GymColors.Primary
-        )
-    }
-    Box(
-        modifier = modifier
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(background)
-            .border(1.dp, border, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription =
-                    "Set type $label. Tap to change set type."
-            }
-            .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.Bold
-            ),
-            color = foreground,
-            maxLines = 1
-        )
-    }
+    GymSetTypeChip(setType = setType, modifier = modifier, onClick = onClick)
 }
-
-private data class SetTypeStyle(
-    val label: String,
-    val background: Color,
-    val foreground: Color,
-    val border: Color
-)
 
 /**
  * Numeric set input with local text state keyed by [resetKey] (set id +
@@ -1111,13 +1126,13 @@ private fun SetNumberField(
             keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number,
             imeAction = ImeAction.Next
         ),
-        textStyle = MaterialTheme.typography.titleMedium.tabular().copy(
+        textStyle = MaterialTheme.typography.titleLarge.tabular().copy(
             color = GymColors.OnSurface,
             textAlign = TextAlign.Center
         ),
         cursorBrush = SolidColor(GymColors.Primary),
         modifier = modifier
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(GymColors.SurfaceContainerHigh)
             .border(
@@ -1138,7 +1153,7 @@ private fun SetNumberField(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 56.dp)
                     .padding(horizontal = 4.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1182,19 +1197,18 @@ private fun WorkoutSummaryDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDone,
-        containerColor = GymColors.SurfaceContainer,
+        containerColor = GymColors.SurfaceContainerLow,
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Workout complete",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = GymColors.OnSurface
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TelemetryLabel(
+                    text = "Session logged",
+                    color = GymColors.Primary
                 )
                 Text(
                     text = summary.workoutName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = GymColors.OnSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1206,23 +1220,48 @@ private fun WorkoutSummaryDialog(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Celebratory-but-calm 2x2 stat hierarchy (Stitch 12).
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    SummaryStat("Duration", LoggingMath.formatDuration(summary.durationSec))
-                    SummaryStat("Volume", "${formatVolume(summary.volumeKg)} kg")
-                    SummaryStat("Sets", summary.totalSets.toString())
-                    SummaryStat("Exercises", summary.exerciseCount.toString())
+                    StatBlock(
+                        label = "Duration",
+                        value = LoggingMath.formatDuration(summary.durationSec),
+                        modifier = Modifier.weight(1f),
+                        compact = true
+                    )
+                    StatBlock(
+                        label = "Total volume",
+                        value = formatVolume(summary.volumeKg),
+                        unit = "kg",
+                        modifier = Modifier.weight(1f),
+                        accentColor = GymColors.Primary,
+                        compact = true
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    StatBlock(
+                        label = "Sets",
+                        value = summary.totalSets.toString(),
+                        modifier = Modifier.weight(1f),
+                        compact = true
+                    )
+                    StatBlock(
+                        label = "Exercises",
+                        value = summary.exerciseCount.toString(),
+                        modifier = Modifier.weight(1f),
+                        compact = true
+                    )
                 }
                 if (summary.prs.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "NEW PRS",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
-                            ),
+                        // PRs are volt celebration, never status colors.
+                        TelemetryLabel(
+                            text = "New PRs",
                             color = GymColors.Primary
                         )
                         summary.prs.forEach { pr ->
@@ -1275,34 +1314,12 @@ private fun WorkoutSummaryDialog(
                 text = "Done",
                 icon = GymIcons.CheckCircle,
                 onClick = onDone,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
             )
         }
     )
-}
-
-@Composable
-private fun SummaryStat(label: String, value: String) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.tabular(),
-            color = GymColors.OnSurface,
-            maxLines = 1
-        )
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp
-            ),
-            color = GymColors.OnSurfaceVariant,
-            maxLines = 1
-        )
-    }
 }
 
 // ---- Formatting helpers ----

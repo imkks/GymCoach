@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FormAnalysisEntity::class,
         BodyMetricEntity::class,
         RoutineEntity::class,
-        RoutineExerciseEntity::class
+        RoutineExerciseEntity::class,
+        ReadinessCheckInEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class GymCoachDatabase : RoomDatabase() {
@@ -30,6 +31,7 @@ abstract class GymCoachDatabase : RoomDatabase() {
     abstract fun bodyMetricDao(): BodyMetricDao
     abstract fun routineDao(): RoutineDao
     abstract fun routineExerciseDao(): RoutineExerciseDao
+    abstract fun readinessDao(): ReadinessDao
 
     companion object {
         /** v2: catalog fields on exercises (Batch 1). */
@@ -82,6 +84,24 @@ abstract class GymCoachDatabase : RoomDatabase() {
             }
         }
 
+        /** v4: daily readiness check-ins (Batch 7 adaptation). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS readiness_checkins (" +
+                        "id TEXT NOT NULL PRIMARY KEY, dateMillis INTEGER NOT NULL, " +
+                        "sleep INTEGER NOT NULL, soreness INTEGER NOT NULL, " +
+                        "energy INTEGER NOT NULL, notes TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, " +
+                        "deletedAt INTEGER)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_readiness_checkins_dateMillis " +
+                        "ON readiness_checkins (dateMillis)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: GymCoachDatabase? = null
 
@@ -91,7 +111,7 @@ abstract class GymCoachDatabase : RoomDatabase() {
                     context.applicationContext,
                     GymCoachDatabase::class.java,
                     "gymcoach.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
             }
     }
 }

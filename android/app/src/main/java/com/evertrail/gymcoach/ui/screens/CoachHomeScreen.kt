@@ -22,11 +22,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.trainer.Exercises
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymStatus
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
@@ -59,7 +62,7 @@ fun CoachHomeScreen(
             .background(GymColors.Background)
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -87,16 +90,20 @@ fun CoachHomeScreen(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                Text(
-                    text = "GymCoach",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = GymColors.OnSurface
-                )
+                Column {
+                    TelemetryLabel(text = "GymCoach · Form first", color = GymTokens.Palette.Volt)
+                    Text(
+                        text = "Coach",
+                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                        color = GymColors.OnSurface
+                    )
+                }
             }
             GymIconCircleButton(
                 icon = GymIcons.BodyScan,
                 contentDescription = "Body scan calibration",
-                onClick = onOpenBodyScan
+                onClick = onOpenBodyScan,
+                size = 48.dp
             )
         }
 
@@ -131,7 +138,7 @@ fun CoachHomeScreen(
                 Icon(
                     imageVector = if (isCalibrated) GymIcons.CheckCircle else GymIcons.Warning,
                     contentDescription = null,
-                    tint = if (isCalibrated) GymColors.Success else GymColors.Warning,
+                    tint = if (isCalibrated) GymTokens.Palette.Volt else GymTokens.Palette.OnSurfaceVariant,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
@@ -150,10 +157,88 @@ fun CoachHomeScreen(
             )
         }
 
+        // Last form score + one fix first (Stitch Coach hierarchy, real data only)
+        recentSets.firstOrNull()?.let { latest ->
+            val res = latest.output.result
+            GymCard(
+                onClick = { onOpenSet(latest.id) },
+                contentPadding = PaddingValues(GymTokens.Spacing.CardPadding)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TelemetryLabel(text = "Last form score")
+                    TierBadge(formTier = "A")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ExerciseDisplayNames.labelFor(res.exercise),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = GymColors.OnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append("${res.reps.size} reps · ${latest.sourceLabel}")
+                                res.summary.scoreTrendDelta?.let { d ->
+                                    append(if (d >= 0) " · form +$d pts in set" else " · form $d pts in set")
+                                }
+                            },
+                            style = GymMono.Small,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = res.summary.score?.toString() ?: "--",
+                        style = GymTokens.Type.StatNumber.copy(fontSize = 56.sp, lineHeight = 56.sp),
+                        color = scoreAccentColor(res.summary.score)
+                    )
+                }
+            }
+            val fix = res.summary.fixFirst
+            GymCard(
+                onClick = { onOpenSet(latest.id) },
+                borderColor = if (fix != null) GymTokens.Status.Warn else GymTokens.Status.Good,
+                contentPadding = PaddingValues(GymTokens.Spacing.CardPadding)
+            ) {
+                if (fix != null) {
+                    StatusChip(status = GymStatus.WARN, label = "One fix first")
+                    Text(
+                        text = fix,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
+                    )
+                    res.summary.repeated?.let { rep ->
+                        Text(
+                            text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
+                            style = GymMono.Small,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                } else {
+                    StatusChip(status = GymStatus.GOOD, label = "Clean set")
+                    Text(
+                        text = "Clean form — all checks passed on your last set.",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
+                    )
+                }
+            }
+        }
+
         // Primary Hero Actions
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeader(title = "Quick actions")
             GymPrimaryButton(
-                text = "Start Live Coaching",
+                text = "Form check now",
                 icon = GymIcons.Videocam,
                 onClick = onStartLiveCoaching,
                 enabled = !analyzing,
@@ -246,14 +331,10 @@ fun CoachHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Select Lift",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Select lift · Tier A", modifier = Modifier.weight(1f))
                 Text(
                     text = "${Exercises.PRESETS.size} lifts + Auto",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant
                 )
             }
@@ -278,11 +359,7 @@ fun CoachHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Recent Analyzed Sets",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Recent analyses", modifier = Modifier.weight(1f))
                 if (recentSets.isNotEmpty()) {
                     Text(
                         text = "Today • ${recentSets.size}",
@@ -293,21 +370,14 @@ fun CoachHomeScreen(
             }
 
             if (recentSets.isEmpty()) {
-                GymCard(
-                    containerColor = GymColors.SurfaceContainerLow,
-                    contentPadding = PaddingValues(18.dp)
-                ) {
-                    Text(
-                        text = "No analyzed sets yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurface
-                    )
-                    Text(
-                        text = "Start a live coached session or pick a gym clip from your gallery to get instant per-rep scores and biomechanics cues.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                }
+                EmptyState(
+                    title = "No analyzed sets yet",
+                    body = "Start a live coached session or pick a gym clip from your gallery to get instant per-rep scores and biomechanics cues.",
+                    icon = GymIcons.Videocam,
+                    telemetryLabel = "TIER A · ON-DEVICE",
+                    actionLabel = if (analyzing) null else "Form check now",
+                    onAction = if (analyzing) null else onStartLiveCoaching
+                )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     recentSets.forEach { rec ->
@@ -380,5 +450,11 @@ fun CoachHomeScreen(
                 }
             }
         }
+        Text(
+            text = "Scores only for Tier A exercises. Video never leaves your phone.",
+            style = MaterialTheme.typography.bodySmall,
+            color = GymColors.OnSurfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

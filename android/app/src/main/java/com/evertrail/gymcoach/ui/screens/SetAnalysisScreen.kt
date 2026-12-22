@@ -34,6 +34,8 @@ import com.evertrail.gymcoach.llm.LlmCoachResponse
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymStatus
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
@@ -91,13 +93,16 @@ fun SetAnalysisScreen(
                         icon = GymIcons.ArrowBack,
                         contentDescription = "Back",
                         onClick = onBack,
-                        size = 36.dp
+                        size = 48.dp
                     )
-                    Text(
-                        text = "Set Analysis",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = GymColors.OnSurface
-                    )
+                    Column {
+                        Text(
+                            text = "Set Analysis",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = GymColors.OnSurface
+                        )
+                        TelemetryLabel(text = "${r.label} · Tier A · ${record.sourceLabel}")
+                    }
                 }
                 Text(
                     text = durationFormatted,
@@ -113,7 +118,7 @@ fun SetAnalysisScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp)
+                .padding(horizontal = GymTokens.Spacing.ScreenPadding, vertical = 16.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -128,14 +133,7 @@ fun SetAnalysisScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = "SET REPORT",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
-                            ),
-                            color = GymColors.Primary
-                        )
+                        TelemetryLabel(text = "Form score", color = GymTokens.Palette.Volt)
                         Text(
                             text = "${r.label} — ${r.reps.size} reps",
                             style = MaterialTheme.typography.headlineLarge.tabular(),
@@ -175,12 +173,21 @@ fun SetAnalysisScreen(
                                 }
                             )
                         }
+                        Text(
+                            text = if (r.notMeasured.isEmpty()) {
+                                "All preset checks measured from this angle."
+                            } else {
+                                "${r.notMeasured.size} check(s) not measured — see honesty card below. We show what we cannot see."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnSurfaceVariant
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     ScoreRing(
                         score = r.summary.score,
-                        size = 82.dp,
-                        strokeWidth = 6.dp,
+                        size = 116.dp,
+                        strokeWidth = 8.dp,
                         showDenominator = true
                     )
                 }
@@ -221,7 +228,36 @@ fun SetAnalysisScreen(
                 }
             }
 
-            // 2. Interactive Skeleton Alignment Scrubber
+            // One fix first — dominant, directly under the score (Stitch)
+            r.summary.fixFirst?.let { fix ->
+                GymCard(
+                    borderColor = GymTokens.Palette.Volt,
+                    contentPadding = PaddingValues(GymTokens.Spacing.CardPadding)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusChip(status = GymStatus.WARN, label = "One fix first")
+                        TelemetryLabel(text = "Priority cue")
+                    }
+                    Text(
+                        text = fix,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = GymColors.OnSurface
+                    )
+                    r.summary.repeated?.let { rep ->
+                        Text(
+                            text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
+                            style = GymMono.Small,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Skeleton replay (on-device)
             if (out.snapshots.isNotEmpty()) {
                 SkeletonAlignmentCard(
                     snapshots = out.snapshots,
@@ -232,15 +268,6 @@ fun SetAnalysisScreen(
                 )
             }
 
-            // 3. Fix First Priority Callout
-            r.summary.fixFirst?.let { fix ->
-                StatusBanner(
-                    text = fix,
-                    title = "Fix First",
-                    tone = BannerTone.WARNING,
-                    icon = GymIcons.Warning
-                )
-            }
 
             // Warnings (if any)
             if (r.warnings.isNotEmpty()) {
@@ -255,7 +282,39 @@ fun SetAnalysisScreen(
                 }
             }
 
-            // 4. DeepSeek AI Coach Card
+            // Honest Not Measured Transparency Chips (from local analyzer)
+            if (r.notMeasured.isNotEmpty()) {
+                GymCard(containerColor = GymColors.SurfaceContainerLow) {
+                    TelemetryLabel(text = "Not measured — honesty card")
+                    Text(
+                        text = "We show what we cannot see from this angle.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        r.notMeasured.forEach { nm ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(GymColors.SurfaceContainerHigh)
+                                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "${nm.label}: ${nm.reason}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GymColors.OnSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // AI Coach Card
             GymCard {
                 val kb = out.jsonString.toByteArray().size / 1024.0
                 Row(
@@ -336,10 +395,10 @@ fun SetAnalysisScreen(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (verified) GymColors.SuccessContainer else GymColors.WarningContainer)
+                                .background(if (verified) GymTokens.Palette.VoltContainer else GymTokens.Palette.SurfaceHighest)
                                 .border(
                                     1.dp,
-                                    if (verified) GymColors.Success else GymColors.Warning,
+                                    if (verified) GymTokens.Palette.Volt else GymTokens.Palette.Outline,
                                     CircleShape
                                 )
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -347,7 +406,7 @@ fun SetAnalysisScreen(
                             Text(
                                 text = badgeText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (verified) GymColors.OnSuccessContainer else GymColors.OnWarningContainer
+                                color = if (verified) GymTokens.Palette.OnVoltContainer else GymTokens.Palette.OnSurfaceVariant
                             )
                         }
                         Text(
@@ -454,36 +513,6 @@ fun SetAnalysisScreen(
                 }
             }
 
-            // Honest Not Measured Transparency Chips (from local analyzer)
-            if (r.notMeasured.isNotEmpty()) {
-                GymCard(containerColor = GymColors.SurfaceContainerLow) {
-                    Text(
-                        text = "Not Measured (Skipped Safely)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = GymColors.OnSurface
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        r.notMeasured.forEach { nm ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(GymColors.SurfaceContainerHigh)
-                                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = "${nm.label}: ${nm.reason}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = GymColors.OnSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             // 5. Rep-by-Rep Breakdown (tap any rep to expand full biomechanical checklist)
             Row(
@@ -491,14 +520,10 @@ fun SetAnalysisScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                SectionHeader(title = "Rep-by-rep breakdown", modifier = Modifier.weight(1f))
                 Text(
-                    text = "Rep-by-Rep Breakdown",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
-                Text(
-                    text = "Tap rep for checks",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "${r.reps.size} reps · tap for checks",
+                    style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant
                 )
             }
@@ -521,16 +546,32 @@ fun SetAnalysisScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "R${idx + 1}",
-                                    style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
-                                    color = GymColors.Primary
-                                )
-                                Text(
-                                    text = "$lift up / $lower down",
-                                    style = GymMono.XSmall,
-                                    color = GymColors.OnSurfaceVariant
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(GymColors.SurfaceContainerHigh)
+                                        .border(1.dp, accent, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
+                                        color = GymColors.OnSurface
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Rep ${idx + 1}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = GymColors.OnSurface
+                                    )
+                                    Text(
+                                        text = "$lift up / $lower down",
+                                        style = GymMono.XSmall,
+                                        color = GymColors.OnSurfaceVariant
+                                    )
+                                }
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -544,8 +585,8 @@ fun SetAnalysisScreen(
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = "${rep.score ?: "--"} / 100",
-                                        style = GymMono.Small,
+                                        text = "${rep.score ?: "--"}",
+                                        style = GymTokens.Type.StatNumberCompact,
                                         color = accent
                                     )
                                 }
