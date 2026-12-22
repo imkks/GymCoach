@@ -2,6 +2,7 @@ package com.evertrail.gymcoach.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.evertrail.gymcoach.domain.NextTarget
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -62,7 +63,9 @@ class WorkoutRepository(private val db: GymCoachDatabase) {
      */
     suspend fun startFromRoutine(
         routine: RoutineEntity,
-        items: List<RoutineExerciseEntity>
+        items: List<RoutineExerciseEntity>,
+        /** Batch 7 adaptation targets by exerciseId; pre-fills set weight/reps. */
+        targets: Map<String, NextTarget> = emptyMap()
     ): WorkoutEntity = db.withTransaction {
         workoutDao.getActive()?.let { return@withTransaction it }
         val now = System.currentTimeMillis()
@@ -88,8 +91,14 @@ class WorkoutRepository(private val db: GymCoachDatabase) {
                 updatedAt = now
             )
             workoutExerciseDao.upsert(workoutExercise)
-            repeat(item.targetSets.coerceAtLeast(1)) { setIndex ->
-                setEntryDao.upsert(emptySet(workoutExercise.id, setIndex, now))
+            val target = targets[item.exerciseId]
+            repeat((target?.targetSets ?: item.targetSets).coerceAtLeast(1)) { setIndex ->
+                setEntryDao.upsert(
+                    emptySet(workoutExercise.id, setIndex, now).copy(
+                        weightKg = target?.targetWeightKg,
+                        reps = target?.targetRepsMin
+                    )
+                )
             }
         }
         workout

@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,14 +40,18 @@ import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.RoutineExerciseEntity
+import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.TelemetryLabel
+import com.evertrail.gymcoach.ui.components.TierBadge
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.tabular
 
 /**
  * Routine detail (Batch 2): rename, edit target sets/reps/rest per exercise
@@ -80,9 +84,9 @@ fun RoutineDetailScreen(
             .fillMaxSize()
             .background(GymColors.Background)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 20.dp)
             .padding(top = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -93,17 +97,21 @@ fun RoutineDetailScreen(
                 icon = GymIcons.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack,
-                size = 44.dp
+                size = 48.dp
             )
             GymPillChip(
                 label = "Rename",
                 selected = false,
                 onClick = { showRenameDialog = true },
-                modifier = Modifier.heightIn(min = 44.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TelemetryLabel(
+                text = if (routine.isTemplate) "Starter routine" else "My routine",
+                color = GymColors.Primary
+            )
             Text(
                 text = routine.name,
                 style = MaterialTheme.typography.displayMedium,
@@ -117,7 +125,6 @@ fun RoutineDetailScreen(
                     append(" • ")
                     append(items.sumOf { it.targetSets.coerceAtLeast(0) })
                     append(" target sets")
-                    if (routine.isTemplate) append(" • Starter template")
                 },
                 style = GymMono.Small,
                 color = GymColors.OnSurfaceVariant
@@ -137,7 +144,9 @@ fun RoutineDetailScreen(
             icon = GymIcons.PlayCircle,
             onClick = onStart,
             enabled = items.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
         )
         if (items.isEmpty()) {
             Text(
@@ -169,7 +178,7 @@ fun RoutineDetailScreen(
             )
         }
 
-        TrainSectionHeader(title = "Exercises")
+        TrainSectionHeader(title = "Exercises · ${items.size}")
 
         LazyColumn(
             modifier = Modifier
@@ -180,19 +189,14 @@ fun RoutineDetailScreen(
         ) {
             if (items.isEmpty()) {
                 item(key = "routine-empty") {
-                    GymCard(contentPadding = PaddingValues(20.dp)) {
-                        Text(
-                            text = "No exercises yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = GymColors.OnSurface
-                        )
-                        Text(
-                            text = "Add exercises from the library and set target " +
-                                "sets, reps and rest for each one.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
+                    EmptyState(
+                        title = "No exercises yet",
+                        body = "Add exercises from the library and set target " +
+                            "sets, reps and rest for each one.",
+                        icon = GymIcons.Dumbbell,
+                        telemetryLabel = "ROUTINE",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
             items(items, key = { it.id }) { item ->
@@ -208,7 +212,9 @@ fun RoutineDetailScreen(
                     text = "Add exercise",
                     icon = GymIcons.Add,
                     onClick = { showPicker = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
                 )
             }
         }
@@ -265,7 +271,7 @@ private fun RoutineExerciseCard(
     val defaultRestSec = exercise?.defaultRestSec ?: 90
     val restSec = item.restSec ?: defaultRestSec
 
-    GymCard(contentPadding = PaddingValues(16.dp)) {
+    GymCard(contentPadding = PaddingValues(20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -277,7 +283,7 @@ private fun RoutineExerciseCard(
             ) {
                 Text(
                     text = exerciseName,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = GymColors.OnSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -291,11 +297,14 @@ private fun RoutineExerciseCard(
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = GymMono.Small,
                         color = GymColors.OnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (exercise != null) {
+                    TierBadge(formTier = exercise.formTier)
                 }
             }
             GymIconCircleButton(
@@ -303,7 +312,7 @@ private fun RoutineExerciseCard(
                 contentDescription = "Remove $exerciseName from routine",
                 onClick = onRemove,
                 size = 48.dp,
-                iconTint = GymColors.Error
+                iconTint = GymColors.OnSurfaceVariant
             )
         }
 
@@ -381,7 +390,7 @@ private fun RoutineExerciseCard(
                     label = "Use default rest (${defaultRestSec}s)",
                     selected = false,
                     onClick = { onUpdateItem(item.copy(restSec = null)) },
-                    modifier = Modifier.heightIn(min = 40.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
         }
@@ -408,20 +417,16 @@ private fun TargetStepper(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = GymColors.OnSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
+        TelemetryLabel(text = label, modifier = Modifier.weight(1f))
         StepperButton(symbol = "−", contentDescription = "Decrease $label", onClick = onDecrement)
         Text(
             text = valueLabel,
-            style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleLarge.tabular()
+                .copy(fontWeight = FontWeight.Bold),
             color = GymColors.OnSurface,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            modifier = Modifier.width(96.dp)
+            modifier = Modifier.width(110.dp)
         )
         StepperButton(symbol = "+", contentDescription = "Increase $label", onClick = onIncrement)
     }
@@ -435,17 +440,17 @@ private fun StepperButton(
 ) {
     Box(
         modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
+            .size(52.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(GymColors.SurfaceContainerHigh)
-            .border(1.dp, GymColors.OutlineVariant, CircleShape)
+            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = symbol,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.headlineMedium,
             color = GymColors.OnSurface
         )
     }

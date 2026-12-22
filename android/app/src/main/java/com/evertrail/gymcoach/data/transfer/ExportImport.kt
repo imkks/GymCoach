@@ -6,6 +6,7 @@ import com.evertrail.gymcoach.data.BodyMetricEntity
 import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.FormAnalysisEntity
 import com.evertrail.gymcoach.data.GymCoachDatabase
+import com.evertrail.gymcoach.data.ReadinessCheckInEntity
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.RoutineExerciseEntity
 import com.evertrail.gymcoach.data.SetEntryEntity
@@ -16,6 +17,10 @@ import com.evertrail.gymcoach.data.accelModeOrDefault
 import com.evertrail.gymcoach.data.analysisQualityOrDefault
 import com.evertrail.gymcoach.data.backendKindOrDefault
 import com.evertrail.gymcoach.data.trainingStyleOrDefault
+import com.evertrail.gymcoach.data.equipmentAccessOrNull
+import com.evertrail.gymcoach.data.experienceLevelOrNull
+import com.evertrail.gymcoach.data.trainingGoalOrNull
+import com.evertrail.gymcoach.data.unitSystemOrDefault
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONException
@@ -42,7 +47,8 @@ data class ExportBundle(
     val workoutExercises: List<WorkoutExerciseEntity> = emptyList(),
     val sets: List<SetEntryEntity> = emptyList(),
     val bodyMetrics: List<BodyMetricEntity> = emptyList(),
-    val formAnalyses: List<FormAnalysisEntity> = emptyList()
+    val formAnalyses: List<FormAnalysisEntity> = emptyList(),
+    val readinessCheckIns: List<ReadinessCheckInEntity> = emptyList()
 )
 
 /** Row counts from a merge/import. Settings are not counted. */
@@ -69,6 +75,7 @@ object ExportImport {
         root.put("sets", bundle.sets.toJsonArray { it.toJson() })
         root.put("bodyMetrics", bundle.bodyMetrics.toJsonArray { it.toJson() })
         root.put("formAnalyses", bundle.formAnalyses.toJsonArray { it.toJson() })
+        root.put("readinessCheckIns", bundle.readinessCheckIns.toJsonArray { it.toJson() })
         return root.toString(2)
     }
 
@@ -107,7 +114,8 @@ object ExportImport {
             },
             sets = root.optEntityArray("sets") { it.toSetEntry() },
             bodyMetrics = root.optEntityArray("bodyMetrics") { it.toBodyMetric() },
-            formAnalyses = root.optEntityArray("formAnalyses") { it.toFormAnalysis() }
+            formAnalyses = root.optEntityArray("formAnalyses") { it.toFormAnalysis() },
+            readinessCheckIns = root.optEntityArray("readinessCheckIns") { it.toReadinessCheckIn() }
         )
     }
 
@@ -205,9 +213,12 @@ object ExportImport {
         val formAnalyses = mergeRows(
             existing.formAnalyses, imported.formAnalyses, { it.id }, { it.updatedAt }
         )
+        val readinessCheckIns = mergeRows(
+            existing.readinessCheckIns, imported.readinessCheckIns, { it.id }, { it.updatedAt }
+        )
         val outcomes = listOf(
             exercises, routines, routineExercises, workouts,
-            workoutExercises, sets, bodyMetrics, formAnalyses
+            workoutExercises, sets, bodyMetrics, formAnalyses, readinessCheckIns
         )
         val merged = ExportBundle(
             schemaVersion = existing.schemaVersion,
@@ -220,7 +231,8 @@ object ExportImport {
             workoutExercises = workoutExercises.rows,
             sets = sets.rows,
             bodyMetrics = bodyMetrics.rows,
-            formAnalyses = formAnalyses.rows
+            formAnalyses = formAnalyses.rows,
+            readinessCheckIns = readinessCheckIns.rows
         )
         val result = ImportResult(
             inserted = outcomes.sumOf { it.inserted },
@@ -543,6 +555,31 @@ object ExportImport {
         deletedAt = nullableLong("deletedAt")
     )
 
+    private fun ReadinessCheckInEntity.toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("dateMillis", dateMillis)
+        put("sleep", sleep)
+        put("soreness", soreness)
+        put("energy", energy)
+        put("notes", notes)
+        put("createdAt", createdAt)
+        put("updatedAt", updatedAt)
+        putNullable("deletedAt", deletedAt)
+    }
+
+    private fun JSONObject.toReadinessCheckIn(): ReadinessCheckInEntity =
+        ReadinessCheckInEntity(
+            id = reqString("id"),
+            dateMillis = reqLong("dateMillis"),
+            sleep = reqInt("sleep"),
+            soreness = reqInt("soreness"),
+            energy = reqInt("energy"),
+            notes = optString("notes", ""),
+            createdAt = reqLong("createdAt"),
+            updatedAt = reqLong("updatedAt"),
+            deletedAt = nullableLong("deletedAt")
+        )
+
     // ---- Typed field access (strict types, explicit nulls) ----
 
     private object Missing
@@ -698,7 +735,18 @@ class TransferRepository(
                 "trainingStyle" to settings.trainingStyle.name,
                 "analysisQuality" to settings.analysisQuality.name,
                 "heightText" to settings.heightText,
-                "overridesText" to settings.overridesText
+                "overridesText" to settings.overridesText,
+                // Onboarding profile (Batch 6)
+                "onboardingCompleted" to settings.onboardingCompleted.toString(),
+                "units" to settings.units.name,
+                *listOfNotNull(
+                    settings.goal?.let { "goal" to it.name },
+                    settings.experience?.let { "experience" to it.name },
+                    settings.equipment?.let { "equipment" to it.name },
+                    settings.onboardingRoutineId?.let { "onboardingRoutineId" to it },
+                    settings.onboardingRoutineName?.let { "onboardingRoutineName" to it },
+                    settings.bodyweightKg?.let { "bodyweightKg" to it.toString() }
+                ).toTypedArray()
             ),
             exercises = db.exerciseDao().getAllIncludingDeleted(),
             routines = db.routineDao().getAllIncludingDeleted(),
@@ -707,7 +755,8 @@ class TransferRepository(
             workoutExercises = db.workoutExerciseDao().getAllIncludingDeleted(),
             sets = db.setEntryDao().getAllIncludingDeleted(),
             bodyMetrics = db.bodyMetricDao().getAllIncludingDeleted(),
-            formAnalyses = db.formAnalysisDao().getAllIncludingDeleted()
+            formAnalyses = db.formAnalysisDao().getAllIncludingDeleted(),
+            readinessCheckIns = db.readinessDao().getAllIncludingDeleted()
         )
     }
 
@@ -722,6 +771,7 @@ class TransferRepository(
             db.setEntryDao().upsertAll(merged.sets)
             db.bodyMetricDao().upsertAll(merged.bodyMetrics)
             db.formAnalysisDao().upsertAll(merged.formAnalyses)
+            db.readinessDao().upsertAll(merged.readinessCheckIns)
         }
         if (bundle.settings.isNotEmpty()) {
             settingsRepository.update { current ->
@@ -743,7 +793,29 @@ class TransferRepository(
                         current.heightPersisted
                     },
                     overridesText = bundle.settings["overridesText"]
-                        ?: current.overridesText
+                        ?: current.overridesText,
+                    // Onboarding profile (Batch 6). Importing any backup
+                    // with onboarding keys marks onboarding done so a
+                    // restore never re-runs first-launch setup.
+                    onboardingCompleted = bundle.settings["onboardingCompleted"]
+                        ?.toBooleanStrictOrNull()
+                        ?: if (bundle.settings.keys.any {
+                                it in setOf("goal", "experience", "equipment", "units")
+                            }
+                        ) true else current.onboardingCompleted,
+                    goal = trainingGoalOrNull(bundle.settings["goal"]) ?: current.goal,
+                    experience = experienceLevelOrNull(bundle.settings["experience"])
+                        ?: current.experience,
+                    equipment = equipmentAccessOrNull(bundle.settings["equipment"])
+                        ?: current.equipment,
+                    units = bundle.settings["units"]
+                        ?.let { unitSystemOrDefault(it) } ?: current.units,
+                    onboardingRoutineId = bundle.settings["onboardingRoutineId"]
+                        ?: current.onboardingRoutineId,
+                    onboardingRoutineName = bundle.settings["onboardingRoutineName"]
+                        ?: current.onboardingRoutineName,
+                    bodyweightKg = bundle.settings["bodyweightKg"]?.toDoubleOrNull()
+                        ?: current.bodyweightKg
                 )
             }
         }

@@ -22,6 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -36,6 +40,7 @@ import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import org.json.JSONObject
@@ -66,7 +71,9 @@ fun ProfileEngineLabScreen(
     // Engine Lab controls (pose backend, accelerator, benchmarks, API key,
     // threshold overrides) are developer tools: debug builds only.
     showEngineLab: Boolean = BuildConfig.DEBUG,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Batch 7 slot (reminder settings) rendered under the header. */
+    extraContent: @Composable () -> Unit = {}
 ) {
     var showOverrides by remember { mutableStateOf(false) }
     var showKeyInput by remember { mutableStateOf(!hasEnvKey && deepseekKey.isBlank()) }
@@ -87,7 +94,7 @@ fun ProfileEngineLabScreen(
             .background(GymColors.Background)
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -107,16 +114,17 @@ fun ProfileEngineLabScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
+            if (showEngineLab) {
+                TelemetryLabel(text = "Engine Lab · Debug / Advanced", color = GymTokens.Palette.Volt)
+            }
         }
+
+        extraContent()
 
         // Tools (Batch 3): calculators + body metrics
         GymCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Tools",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Settings · Tools")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -158,7 +166,7 @@ fun ProfileEngineLabScreen(
                         Icon(
                             imageVector = if (bodyProfile != null) GymIcons.CheckCircle else GymIcons.Warning,
                             contentDescription = null,
-                            tint = if (bodyProfile != null) GymColors.Success else GymColors.Warning,
+                            tint = if (bodyProfile != null) GymTokens.Palette.Volt else GymTokens.Palette.OnSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -185,6 +193,7 @@ fun ProfileEngineLabScreen(
                 Spacer(Modifier.width(12.dp))
                 Box(
                     modifier = Modifier
+                        .heightIn(min = GymTokens.Size.MinTouchTarget)
                         .clip(RoundedCornerShape(10.dp))
                         .background(GymColors.SurfaceContainerHigh)
                         .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(10.dp))
@@ -201,13 +210,48 @@ fun ProfileEngineLabScreen(
         }
 
         if (showEngineLab) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeader(title = "Engine Lab", modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(GymTokens.Palette.VoltContainer)
+                        .border(1.dp, GymTokens.Palette.Volt, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "DEBUG",
+                        style = GymMono.XSmall,
+                        color = GymTokens.Palette.OnVoltContainer
+                    )
+                }
+            }
+            Text(
+                text = "Engine Lab is for diagnostics. Scores still show confidence and what was not measured.",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+            // Calibration telemetry row (real state only)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TelemetryLabel(text = "Camera calibration")
+                Text(
+                    text = if (bodyProfile != null) "Body scan calibrated" else "Not calibrated",
+                    style = GymMono.Small,
+                    color = if (bodyProfile != null) GymTokens.Palette.Volt else GymColors.OnSurfaceVariant
+                )
+            }
+        }
         // On-Device Pose Engine Picker
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "On-Device Pose Engine",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
+            SectionHeader(title = "On-Device Pose Engine")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 BackendKind.entries.forEach { kind ->
                     val selected = backend == kind
@@ -280,11 +324,7 @@ fun ProfileEngineLabScreen(
 
         // Hardware Accelerator Control
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Hardware Accelerator",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
+            SectionHeader(title = "Hardware Accelerator")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -308,9 +348,11 @@ fun ProfileEngineLabScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(segBg)
                             .clickable { onAccelChange(mode) }
+                            .semantics { role = Role.Tab; this.selected = selected }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -328,11 +370,7 @@ fun ProfileEngineLabScreen(
 
         // Training Style Control
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Training Style (Tempo)",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
+            SectionHeader(title = "Training Style (Tempo)")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -356,9 +394,11 @@ fun ProfileEngineLabScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(segBg)
                             .clickable { onTrainingStyleChange(style) }
+                            .semantics { role = Role.Tab; this.selected = selected }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -374,11 +414,7 @@ fun ProfileEngineLabScreen(
 
         // Video Analysis Quality Control
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Video Analysis Quality",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
+            SectionHeader(title = "Video Analysis Quality")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -402,9 +438,11 @@ fun ProfileEngineLabScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(segBg)
                             .clickable { onAnalysisQualityChange(quality) }
+                            .semantics { role = Role.Tab; this.selected = selected }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -426,11 +464,7 @@ fun ProfileEngineLabScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Benchmark Comparison (Same Video)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface
-                )
+                SectionHeader(title = "Benchmark Comparison (Same Video)", modifier = Modifier.weight(1f))
                 if (benchmarkHistory.isNotEmpty()) {
                     Text(
                         text = "Clear",
@@ -540,7 +574,7 @@ fun ProfileEngineLabScreen(
                         icon = GymIcons.Key,
                         contentDescription = if (showKeyInput) "Hide API key field" else "Edit API key",
                         onClick = { showKeyInput = !showKeyInput },
-                        size = 32.dp,
+                        size = 48.dp,
                         iconTint = if (showKeyInput) GymColors.Primary else GymColors.OnSurfaceVariant
                     )
                 }
@@ -551,7 +585,7 @@ fun ProfileEngineLabScreen(
                 } else {
                     "API key not set — tap key icon to enable verified AI cues"
                 },
-                tone = if (isConfigured) BannerTone.SUCCESS else BannerTone.WARNING,
+                tone = BannerTone.NEUTRAL,
                 icon = if (isConfigured) GymIcons.CheckCircle else GymIcons.Warning
             )
             AnimatedVisibility(
@@ -633,12 +667,12 @@ fun ProfileEngineLabScreen(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(
-                                        if (jsonValidationError == null) GymColors.SuccessContainer
+                                        if (jsonValidationError == null) GymTokens.Palette.VoltContainer
                                         else GymColors.ErrorContainer
                                     )
                                     .border(
                                         1.dp,
-                                        if (jsonValidationError == null) GymColors.Success else GymColors.Error,
+                                        if (jsonValidationError == null) GymTokens.Palette.Volt else GymColors.Error,
                                         CircleShape
                                     )
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -646,7 +680,7 @@ fun ProfileEngineLabScreen(
                                 Text(
                                     text = if (jsonValidationError == null) "Valid JSON ✓" else "Invalid JSON",
                                     style = GymMono.XSmall,
-                                    color = if (jsonValidationError == null) GymColors.OnSuccessContainer else GymColors.OnErrorContainer
+                                    color = if (jsonValidationError == null) GymTokens.Palette.OnVoltContainer else GymColors.OnErrorContainer
                                 )
                             }
                             TextButton(

@@ -1,8 +1,10 @@
 package com.evertrail.gymcoach.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,14 +31,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.domain.Calculators
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymPillChip
+import com.evertrail.gymcoach.ui.components.SectionHeader
+import com.evertrail.gymcoach.ui.components.StatBlock
+import com.evertrail.gymcoach.ui.components.TelemetryLabel
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import java.util.Locale
 
 /**
@@ -53,16 +65,36 @@ fun CalculatorsScreen(modifier: Modifier = Modifier) {
             .background(GymColors.Background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Calculators",
-                style = MaterialTheme.typography.headlineLarge,
-                color = GymColors.OnSurface
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Calculators",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = GymColors.OnSurface
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(GymTokens.Shape.Pill)
+                        .background(GymColors.SurfaceContainerHigh)
+                        .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Pill)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "● Works offline · Instant",
+                        style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
+                        color = GymColors.OnSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
             Text(
                 text = "Estimates to plan training — not medical advice",
                 style = GymMono.Small,
@@ -125,7 +157,15 @@ private fun OneRepMaxSection() {
         if (estimate == null) {
             HintText("Enter a weight above 0 and 1–30 reps to see your estimated 1RM.")
         } else {
-            ResultRow("Estimated 1RM", display(estimate.averageKg), emphasis = true)
+            ResultHero(
+                label = "Estimated 1RM",
+                value = fmt1(
+                    if (useLb) Calculators.kgToLb(estimate.averageKg)
+                    else estimate.averageKg
+                ),
+                unit = unit,
+                caption = "${display(weightKg ?: 0.0)} × $reps = e1RM"
+            )
             ResultRow("Epley", display(estimate.epleyKg))
             ResultRow("Brzycki", display(estimate.brzyckiKg))
             val confidence = estimate.confidence.name
@@ -134,19 +174,14 @@ private fun OneRepMaxSection() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Confidence",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
-                )
+                TelemetryLabel(text = "Confidence")
                 Text(
                     text = prettyEnum(confidence),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when {
-                        confidence.contains("HIGH") -> GymColors.Primary
-                        confidence.contains("MED") || confidence.contains("MOD") ->
-                            GymColors.Warning
-                        else -> GymColors.Error
+                    style = GymMono.Small.copy(fontWeight = FontWeight.Bold),
+                    color = if (confidence.contains("HIGH")) {
+                        GymColors.Primary
+                    } else {
+                        GymColors.OnSurfaceVariant
                     }
                 )
             }
@@ -155,10 +190,10 @@ private fun OneRepMaxSection() {
                 Calculators.percentTable(estimate.averageKg)
             }.getOrNull().orEmpty()
             if (percentRows.isNotEmpty()) {
-                SubHeading("% of 1RM")
+                SubHeading("%1RM zones")
                 CompactGrid(
                     cells = percentRows.map {
-                        "${fmtPercent(it.percent.toDouble())} · ${display(it.weightKg)}"
+                        fmtPercent(it.percent.toDouble()) to display(it.weightKg)
                     }
                 )
             }
@@ -166,9 +201,9 @@ private fun OneRepMaxSection() {
                 Calculators.repMaxTable(estimate.averageKg)
             }.getOrNull().orEmpty()
             if (repRows.isNotEmpty()) {
-                SubHeading("Rep maxes")
+                SubHeading("Rep-max estimates")
                 CompactGrid(
-                    cells = repRows.map { "${it.reps} reps · ${display(it.weightKg)}" }
+                    cells = repRows.map { "${it.reps}RM" to display(it.weightKg) }
                 )
             }
         }
@@ -229,28 +264,38 @@ private fun PlateLoaderSection() {
             loading == null ->
                 HintText("Couldn't load that combination with standard plates.")
             else -> {
-                if (loading.perSideKg.isEmpty()) {
-                    ResultRow("Per side", "Bar only")
-                } else {
+                ResultHero(
+                    label = "Achieved",
+                    value = fmt1(loading.achievedKg),
+                    unit = "kg",
+                    caption = if (loading.perSideKg.isEmpty()) {
+                        "Bar only — nothing to load"
+                    } else {
+                        "${fmt1(targetKg)} kg = " +
+                            loading.perSideKg.joinToString("+") { fmt1(it) } +
+                            " per side"
+                    }
+                )
+                if (loading.perSideKg.isNotEmpty()) {
+                    PlateBarDiagram(perSideKg = loading.perSideKg, barKg = barKg)
                     SubHeading("Per side")
-                    // Group identical plates: 25, 25, 10 -> "25 ×2", "10"
+                    // Group identical plates: 25, 25, 10 -> "25 kg ×2", "10 kg"
                     val grouped = loading.perSideKg.groupingBy { it }.eachCount()
                     CompactGrid(
                         cells = grouped.entries
                             .sortedByDescending { it.key }
                             .map { (plate, count) ->
-                                if (count > 1) "${fmt1(plate)} kg ×$count"
-                                else "${fmt1(plate)} kg"
+                                (if (count > 1) "×$count plates" else "1 plate") to
+                                    "${fmt1(plate)} kg"
                             }
                     )
                 }
-                ResultRow("Achieved", fmt1(loading.achievedKg) + " kg", emphasis = true)
                 if (loading.remainderKg > 0.01) {
                     Text(
                         text = "${fmt1(loading.remainderKg)} kg short of target " +
                             "with standard plates.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.Warning
+                        color = GymColors.OnSurfaceVariant
                     )
                 }
             }
@@ -292,22 +337,72 @@ private fun WarmupSection() {
             workingKg <= barKg ->
                 HintText("Working weight is at or below the bar — just warm up with the bar.")
             sets.isEmpty() -> HintText("No warm-up sets for that weight.")
-            else -> sets.forEachIndexed { index, set ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Set ${index + 1} · ${fmtPercent(set.percent.toDouble())}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
+            else -> {
+                SubHeading("Ramp protocol")
+                val cells = sets.map { set ->
+                    Triple(
+                        fmtPercent(set.percent.toDouble()),
+                        "${fmt1(set.weightKg)} kg × ${set.reps}",
+                        false
                     )
-                    Text(
-                        text = "${fmt1(set.weightKg)} kg × ${set.reps}",
-                        style = GymMono.Medium,
-                        color = GymColors.OnSurface
-                    )
+                } + Triple(
+                    "Top set",
+                    "${fmt1(workingKg)} kg",
+                    true
+                )
+                cells.chunked(3).forEach { rowCells ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowCells.forEach { (caption, value, isTop) ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(GymTokens.Shape.Medium)
+                                    .background(
+                                        if (isTop) {
+                                            GymColors.Primary
+                                        } else {
+                                            GymColors.SurfaceContainerLow
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isTop) {
+                                            GymColors.Primary
+                                        } else {
+                                            GymColors.OutlineVariant
+                                        },
+                                        GymTokens.Shape.Medium
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = caption.uppercase(),
+                                    style = GymMono.XSmall,
+                                    color = if (isTop) {
+                                        GymColors.OnPrimary
+                                    } else {
+                                        GymColors.OnSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = value,
+                                    style = GymMono.Medium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (isTop) {
+                                        GymColors.OnPrimary
+                                    } else {
+                                        GymColors.OnSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        repeat(3 - rowCells.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
@@ -401,30 +496,90 @@ private fun BodySection() {
             }.getOrNull()
 
             if (bmi != null) {
-                ResultRow(
-                    "BMI",
-                    "${fmt1(bmi.value)} · ${bmi.category}",
-                    emphasis = true
+                ResultHero(
+                    label = "Body Mass Index",
+                    value = fmt1(bmi.value),
+                    unit = null,
+                    caption = bmi.category,
+                    accent = false
                 )
                 if (bmi.caveat.isNotBlank()) {
-                    Text(
-                        text = bmi.caveat,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(GymTokens.Shape.Medium)
+                            .background(GymColors.SurfaceContainerLow)
+                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TelemetryLabel(text = "Honest caveat")
+                        Text(
+                            text = bmi.caveat,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                }
+            }
+            // BMR / TDEE / calorie / protein as glanceable stat tiles.
+            val tiles = buildList {
+                if (bmr != null) add(Triple("BMR", fmt0(bmr), "kcal/day"))
+                if (tdee != null) add(Triple("TDEE", fmt0(tdee), "kcal/day"))
+                if (calories != null) {
+                    add(Triple("Calorie target", fmt0(calories), "kcal/day"))
+                }
+                if (protein != null) {
+                    add(
+                        Triple(
+                            "Protein",
+                            "${fmt0(protein.minGrams.toDouble())}–" +
+                                fmt0(protein.maxGrams.toDouble()),
+                            "g/day"
+                        )
                     )
                 }
             }
-            if (bmr != null) ResultRow("BMR", "${fmt0(bmr)} kcal/day")
-            if (tdee != null) ResultRow("TDEE", "${fmt0(tdee)} kcal/day")
-            if (calories != null) {
-                ResultRow("Calorie target", "${fmt0(calories)} kcal/day", emphasis = true)
-            }
-            if (protein != null) {
-                ResultRow(
-                    "Protein",
-                    "${fmt0(protein.minGrams.toDouble())}–" +
-                        "${fmt0(protein.maxGrams.toDouble())} g/day"
-                )
+            tiles.chunked(2).forEach { rowTiles ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowTiles.forEach { (label, value, unit) ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(GymTokens.Shape.Medium)
+                                .background(
+                                    if (label == "Calorie target") {
+                                        GymColors.PrimaryContainer
+                                    } else {
+                                        GymColors.SurfaceContainerLow
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    if (label == "Calorie target") {
+                                        GymColors.Primary
+                                    } else {
+                                        GymColors.OutlineVariant
+                                    },
+                                    GymTokens.Shape.Medium
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            StatBlock(
+                                label = label,
+                                value = value,
+                                unit = unit,
+                                accentColor = if (label == "Calorie target") {
+                                    GymColors.OnPrimaryContainer
+                                } else {
+                                    GymColors.OnSurface
+                                },
+                                compact = true
+                            )
+                        }
+                    }
+                    if (rowTiles.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
             if (bmi == null && bmr == null && protein == null) {
                 HintText("Couldn't calculate from those values — check your inputs.")
@@ -457,10 +612,11 @@ private fun VolumeSection() {
         if (landmark == null) {
             HintText("No guidance available for that level.")
         } else {
-            ResultRow(
-                "Sets / muscle / week",
-                "${landmark.minSetsPerWeek}–${landmark.maxSetsPerWeek}",
-                emphasis = true
+            ResultHero(
+                label = "Sets / muscle / week",
+                value = "${landmark.minSetsPerWeek}–${landmark.maxSetsPerWeek}",
+                unit = "sets",
+                caption = prettyEnum(experience.name) + " landmark"
             )
             if (landmark.note.isNotBlank()) {
                 Text(
@@ -485,16 +641,8 @@ private fun CalcSection(
 ) {
     GymCard {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
+            SectionHeader(title = title)
+            TelemetryLabel(text = subtitle)
         }
         content()
     }
@@ -519,15 +667,19 @@ private fun NumberField(
             } else filtered
             if (cleaned.length <= 7) onValueChange(cleaned)
         },
-        label = { Text(label) },
+        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number
         ),
-        textStyle = GymMono.Medium.copy(color = GymColors.OnSurface),
+        textStyle = GymMono.Medium.copy(
+            color = GymColors.OnSurface,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        ),
         shape = RoundedCornerShape(12.dp),
         colors = libraryTextFieldColors(),
-        modifier = modifier
+        modifier = modifier.heightIn(min = 60.dp)
     )
 }
 
@@ -539,11 +691,7 @@ private fun ChipRow(
     onSelect: (Int) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = GymColors.OnSurfaceVariant
-        )
+        TelemetryLabel(text = label)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -554,8 +702,7 @@ private fun ChipRow(
                 GymPillChip(
                     label = option,
                     selected = index == selectedIndex,
-                    onClick = { onSelect(index) },
-                    modifier = Modifier.heightIn(min = 40.dp)
+                    onClick = { onSelect(index) }
                 )
             }
         }
@@ -569,20 +716,15 @@ private fun ResultRow(label: String, value: String, emphasis: Boolean = false) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.OnSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
+        TelemetryLabel(text = label, modifier = Modifier.weight(1f))
         Text(
             text = value,
-            style = if (emphasis) {
-                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-            } else {
-                GymMono.Medium
-            },
-            color = if (emphasis) GymColors.Primary else GymColors.OnSurface
+            style = GymMono.Medium.copy(
+                fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
+                fontSize = if (emphasis) 16.sp else 13.sp
+            ),
+            color = if (emphasis) GymColors.Primary else GymColors.OnSurface,
+            maxLines = 1
         )
     }
 }
@@ -590,34 +732,147 @@ private fun ResultRow(label: String, value: String, emphasis: Boolean = false) {
 @Composable
 private fun SubHeading(text: String) {
     Spacer(Modifier.height(2.dp))
-    Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Bold
-        ),
-        color = GymColors.OnSurfaceVariant
-    )
+    TelemetryLabel(text = text)
 }
 
-/** Compact two-column grid of mono cells (tables, plate chips). */
+/**
+ * Result-first hero: huge tabular number in an inset panel, with the
+ * equation/context as a mono caption underneath (Stitch calculators).
+ */
 @Composable
-private fun CompactGrid(cells: List<String>) {
+private fun ResultHero(
+    label: String,
+    value: String,
+    unit: String?,
+    caption: String? = null,
+    accent: Boolean = true
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(GymTokens.Shape.Medium)
+            .background(GymColors.SurfaceContainerLow)
+            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        StatBlock(
+            label = label,
+            value = value,
+            unit = unit,
+            accentColor = if (accent) GymColors.Primary else GymColors.OnSurface
+        )
+        if (!caption.isNullOrBlank()) {
+            Text(
+                text = caption,
+                style = GymMono.Small,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Visual barbell for the plate loader: volt plates mirrored around the
+ * bar, tallest (heaviest) innermost. Decorative — the per-side equation
+ * and grid carry the same information for screen readers via the
+ * container description.
+ */
+@Composable
+private fun PlateBarDiagram(perSideKg: List<Double>, barKg: Double) {
+    val description = "Barbell diagram: ${fmt1(barKg)} kilogram bar with " +
+        perSideKg.joinToString(", ") { "${fmt1(it)} kilogram" } +
+        " plates per side"
+    val plateWidth = if (perSideKg.size > 5) 16.dp else 24.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(GymTokens.Shape.Medium)
+            .background(GymColors.SurfaceContainerLowest)
+            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
+            .padding(horizontal = 12.dp, vertical = 16.dp)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        // Left side reads lightest-outermost, like a real loaded bar.
+        perSideKg.reversed().forEach { plate ->
+            PlateBlock(plateKg = plate, width = plateWidth)
+            Spacer(Modifier.width(3.dp))
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(10.dp)
+                .clip(GymTokens.Shape.ExtraSmall)
+                .background(GymColors.SurfaceContainerHighest),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = fmt1(barKg),
+                style = GymMono.XSmall,
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        perSideKg.forEach { plate ->
+            Spacer(Modifier.width(3.dp))
+            PlateBlock(plateKg = plate, width = plateWidth)
+        }
+    }
+}
+
+@Composable
+private fun PlateBlock(plateKg: Double, width: androidx.compose.ui.unit.Dp) {
+    val height = when {
+        plateKg >= 20.0 -> 84.dp
+        plateKg >= 15.0 -> 72.dp
+        plateKg >= 10.0 -> 60.dp
+        plateKg >= 5.0 -> 48.dp
+        else -> 36.dp
+    }
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .clip(GymTokens.Shape.Small)
+            .background(GymColors.Primary),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = fmt1(plateKg),
+            style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
+            color = GymColors.OnPrimary,
+            maxLines = 1
+        )
+    }
+}
+
+/** Compact two-column grid of telemetry-caption + mono-value cells. */
+@Composable
+private fun CompactGrid(cells: List<Pair<String, String>>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         cells.chunked(2).forEach { rowCells ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                rowCells.forEach { cell ->
-                    Text(
-                        text = cell,
-                        style = GymMono.Small,
-                        color = GymColors.OnSurface,
+                rowCells.forEach { (caption, value) ->
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .background(
-                                GymColors.SurfaceContainerHigh,
-                                RoundedCornerShape(8.dp)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
+                            .clip(GymTokens.Shape.Small)
+                            .background(GymColors.SurfaceContainerLow)
+                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Small)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        TelemetryLabel(text = caption)
+                        Text(
+                            text = value,
+                            style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),
+                            color = GymColors.OnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (rowCells.size == 1) Spacer(Modifier.weight(1f))
             }

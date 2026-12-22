@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GymCoach lint configuration. Policy: fix findings, don't silence them.
+  Every entry below is a deliberate, documented exception — no blanket
+  disables. If a suppression stops being true, delete it.
+-->
+<lint>
+    <!-- Adaptive icon only (mipmap-anydpi + vector layers + monochrome):
+         minSdk 28 supports adaptive icons, so per-density PNG mipmaps are
+         intentionally absent. -->
+    <issue id="IconMissingDensityFolder" severity="ignore" />
+
+    <!-- Dependency versions are pinned deliberately (pose/camera stack is
+         validated as a set); upgrades are a conscious, tested change, not
+         a lint-driven one. Keep visible as warnings. -->
+    <issue id="GradleDependency" severity="warning" />
+    <issue id="AndroidGradlePluginVersion" severity="warning" />
+    <issue id="NewerVersionAvailable" severity="warning" />
+
+    <!-- shrinkResources removes unused resources from release; surface
+         them as warnings for cleanup instead of failing the build. -->
+    <issue id="UnusedResources" severity="warning" />
+</lint>

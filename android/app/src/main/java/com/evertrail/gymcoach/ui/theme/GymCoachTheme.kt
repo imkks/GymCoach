@@ -2,7 +2,6 @@ package com.evertrail.gymcoach.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -12,11 +11,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Exact color tokens from Stitch DESIGN.md ("GymCoach — Athletic Precision").
+ * Raw palette from Stitch DESIGN.md ("GymCoach — Athletic Precision").
+ * Screens/components should prefer the semantic names in [GymTokens]
+ * (Tokens.kt) so a reskin edits tokens, not call sites.
  */
 object GymColors {
     val Primary = Color(0xFFB1F722)
@@ -43,7 +43,7 @@ object GymColors {
     val OnSurface = Color(0xFFF0F0F4)
     val OnSurfaceVariant = Color(0xFFA8AAB0)
 
-    val Outline = Color(0xFF5D5E62)
+    val Outline = Color(0xFF6E6F73) // 3.71:1 on obsidian
     val OutlineVariant = Color(0xFF2F3034)
 
     val Success = Color(0xFF22C55E)
@@ -96,10 +96,11 @@ private val GymCoachColorScheme = darkColorScheme(
 )
 
 val GymCoachShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    extraSmall = GymTokens.Shape.ExtraSmall,
+    small = GymTokens.Shape.Small,
+    medium = GymTokens.Shape.Medium,
+    large = GymTokens.Shape.Large,
+    extraLarge = GymTokens.Shape.ExtraLarge
 )
 
 object GymMono {
@@ -148,6 +149,14 @@ val GymCoachTypography = Typography(
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
     ),
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 24.sp,
+        fontWeight = FontWeight.Bold,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum"
+    ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 24.sp,
@@ -162,6 +171,13 @@ val GymCoachTypography = Typography(
         lineHeight = 26.sp,
         letterSpacing = (-0.15).sp
     ),
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 24.sp,
+        letterSpacing = 0.sp
+    ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 18.sp,
@@ -174,6 +190,20 @@ val GymCoachTypography = Typography(
         fontSize = 16.sp,
         fontWeight = FontWeight.SemiBold,
         lineHeight = 22.sp,
+        letterSpacing = 0.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 18.sp,
+        letterSpacing = 0.1.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Normal,
+        lineHeight = 24.sp,
         letterSpacing = 0.sp
     ),
     bodyMedium = TextStyle(
@@ -226,6 +256,12 @@ object GymMotion {
     val EaseSurfaceExit: Easing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
 }
 
+/**
+ * Dark-first theme: obsidian/volt in every system mode (gym + camera use,
+ * and screens read [GymColors] directly). A light palette is staged in
+ * [GymTokens.Light]; enabling it requires migrating screen color reads to
+ * MaterialTheme.colorScheme first — do not just flip this scheme.
+ */
 @Composable
 fun GymCoachTheme(content: @Composable () -> Unit) {
     MaterialTheme(

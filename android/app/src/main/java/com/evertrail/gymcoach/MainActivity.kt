@@ -28,6 +28,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.evertrail.gymcoach.data.SettingsRepository
+import com.evertrail.gymcoach.feature.adaptation.AdaptationViewModel
+import com.evertrail.gymcoach.feature.readiness.ReadinessViewModel
+import com.evertrail.gymcoach.feature.reminders.WorkoutReminders
+import com.evertrail.gymcoach.ui.components.ReadinessCard
+import com.evertrail.gymcoach.ui.components.ReminderSettingsCard
 import com.evertrail.gymcoach.capture.LiveBodyScanScreen
 import com.evertrail.gymcoach.feature.body.BodyMetricsViewModel
 import com.evertrail.gymcoach.feature.library.LibraryViewModel
@@ -39,6 +45,8 @@ import com.evertrail.gymcoach.feature.today.TodayViewModel
 import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
 import com.evertrail.gymcoach.capture.LiveCaptureScreen
 import com.evertrail.gymcoach.data.FormAnalysisRepository
+import com.evertrail.gymcoach.feature.onboarding.OnboardingViewModel
+import com.evertrail.gymcoach.ui.screens.OnboardingScreen
 import com.evertrail.gymcoach.domain.FormHistory
 import com.evertrail.gymcoach.feature.form.FormHistoryViewModel
 import com.evertrail.gymcoach.llm.LlmCoachClient
@@ -126,6 +134,35 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // Onboarding (Batch 6): gate first launch until completed/skipped.
+    // initialValue=null avoids flashing onboarding for returning users.
+    val onboardingDone by remember(context) {
+        SettingsRepository(context).onboardingCompleted
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* result handled by live flow's own permission state */ }
+    when (onboardingDone) {
+        null -> {
+            Box(Modifier.fillMaxSize())
+            return
+        }
+        false -> {
+            val onboardingViewModel: OnboardingViewModel =
+                viewModel(factory = OnboardingViewModel.factory(context))
+            OnboardingScreen(
+                viewModel = onboardingViewModel,
+                onFinish = { /* flow flips onboardingDone; Today suggests routine */ },
+                onSkip = { /* partial picks persisted; flow flips onboardingDone */ },
+                onRequestCamera = {
+                    cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
+                }
+            )
+            return
+        }
+        true -> Unit
+    }
+
     // Persisted app/engine settings (Batch 0: DataStore via ViewModel).
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val exercise = settings.exercise
@@ -174,6 +211,28 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     var showCalculators by remember { mutableStateOf(false) }
     var showBodyMetrics by remember { mutableStateOf(false) }
     val bodyMetricsViewModel: BodyMetricsViewModel = viewModel()
+
+    // Adaptation + readiness (Batch 7): deterministic targets tuned by
+    // today's check-in; reminders scheduled from persisted settings.
+    val adaptationViewModel: AdaptationViewModel =
+        viewModel(factory = AdaptationViewModel.factory(context))
+    val adaptationTargets by adaptationViewModel.targets.collectAsStateWithLifecycle()
+    val adaptationTargetsById by adaptationViewModel.targetsByExerciseId.collectAsStateWithLifecycle()
+    val deloadActive by adaptationViewModel.deloadActive.collectAsStateWithLifecycle()
+    val readinessViewModel: ReadinessViewModel = viewModel()
+    val readinessState by readinessViewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(readinessState.score) {
+        adaptationViewModel.setReadinessScore(readinessState.score)
+    }
+    val settingsRepository = remember { SettingsRepository(context) }
+    LaunchedEffect(Unit) { WorkoutReminders.sync(context, settings) }
+    fun updateReminderSettings(transform: (com.evertrail.gymcoach.data.AppSettings) -> com.evertrail.gymcoach.data.AppSettings) {
+        val updated = transform(settings)
+        scope.launch {
+            settingsRepository.update { transform(it) }
+            WorkoutReminders.sync(context, updated)
+        }
+    }
     var showLiveBodyScan by remember { mutableStateOf(false) }
 
     // Body profile & scan state
@@ -820,7 +879,26 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onAnalysisQualityChange = { viewModel.setAnalysisQuality(it) },
                             onClearBenchmarks = { benchmarkHistory.clear() },
                             onDeepSeekKeyChange = { deepseekKey = it },
-                            onOverridesChange = { viewModel.setOverridesText(it) }
+                            onOverridesChange = { viewModel.setOverridesText(it) },
+                            extraContent = {
+                                ReminderSettingsCard(
+                                    enabled = settings.reminderEnabled,
+                                    days = settings.reminderDays,
+                                    hour = settings.reminderHour,
+                                    minute = settings.reminderMinute,
+                                    onEnabledChange = { enabled ->
+                                        updateReminderSettings { it.copy(reminderEnabled = enabled) }
+                                    },
+                                    onDaysChange = { days ->
+                                        updateReminderSettings { it.copy(reminderDays = days) }
+                                    },
+                                    onTimeChange = { hour, minute ->
+                                        updateReminderSettings {
+                                            it.copy(reminderHour = hour, reminderMinute = minute)
+                                        }
+                                    }
+                                )
+                            }
                         )
                     }
 
@@ -840,7 +918,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 showActiveWorkout = true
                             },
                             onStartRoutine = { routine ->
-                                activeWorkoutViewModel.startFromRoutine(routine)
+                                activeWorkoutViewModel.startFromRoutine(routine, adaptationTargetsById)
                                 showActiveWorkout = true
                             },
                             onResumeActive = { showActiveWorkout = true },
@@ -866,7 +944,17 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                     transferStatus = "Could not open file picker: ${it.message}"
                                 }
                             },
-                            transferStatus = transferStatus
+                            transferStatus = transferStatus,
+                            targets = adaptationTargets,
+                            deloadActive = deloadActive,
+                            onToggleDeload = adaptationViewModel::toggleDeload,
+                            showNextTargets = true,
+                            readinessContent = {
+                                ReadinessCard(
+                                    state = readinessState,
+                                    onSave = readinessViewModel::save
+                                )
+                            }
                         )
                     }
 

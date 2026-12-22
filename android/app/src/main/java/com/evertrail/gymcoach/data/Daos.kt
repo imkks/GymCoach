@@ -268,3 +268,34 @@ interface BodyMetricDao {
     @Query("UPDATE body_metrics SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
+
+@Dao
+interface ReadinessDao {
+    @Upsert suspend fun upsert(checkIn: ReadinessCheckInEntity)
+    @Upsert suspend fun upsertAll(checkIns: List<ReadinessCheckInEntity>)
+
+    @Query(
+        "SELECT * FROM readiness_checkins WHERE dateMillis = :dateMillis " +
+            "AND deletedAt IS NULL LIMIT 1"
+    )
+    fun observeForDay(dateMillis: Long): Flow<ReadinessCheckInEntity?>
+
+    @Query(
+        "SELECT * FROM readiness_checkins WHERE dateMillis = :dateMillis " +
+            "AND deletedAt IS NULL LIMIT 1"
+    )
+    suspend fun getForDay(dateMillis: Long): ReadinessCheckInEntity?
+
+    @Query(
+        "SELECT * FROM readiness_checkins WHERE deletedAt IS NULL " +
+            "ORDER BY dateMillis DESC LIMIT :limit"
+    )
+    fun observeRecent(limit: Int): Flow<List<ReadinessCheckInEntity>>
+
+    /** Every row including soft-deleted, for lossless export. */
+    @Query("SELECT * FROM readiness_checkins ORDER BY createdAt, id")
+    suspend fun getAllIncludingDeleted(): List<ReadinessCheckInEntity>
+
+    @Query("UPDATE readiness_checkins SET deletedAt = :now, updatedAt = :now WHERE id = :id")
+    suspend fun softDelete(id: String, now: Long)
+}

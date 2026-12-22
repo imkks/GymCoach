@@ -1,3 +1,56 @@
+# GymCoach
+
+**A form-first AI coach that is also your training log.** Every set you log
+can be checked by the camera; every form fault feeds your next workout.
+
+Native Android app (Kotlin + Jetpack Compose, minSdk 28 / targetSdk 36) in
+`android/`. Pose estimation runs **on-device** (MediaPipe Pose Landmarker,
+with an ONNX RTMPose lab backend) — video never leaves the phone. No account
+in V1: training data lives in a local Room database and moves only via
+user-initiated export/import (JSON/CSV).
+
+## What it does
+
+- **Train** — routines and starter templates, active workout logging
+  (sets, RPE, set types, rest timer, PRs), history with edit/duplicate.
+- **Form check** — live guided capture and video upload with per-rep
+  0–100 scoring and a single top fix per rep. Honest tiers: 10 exercises
+  get full checklist scoring (Tier A), others get rep counting + basic
+  checks (Tier B) or are log-only (Tier C). The 60-exercise catalog never
+  claims form scoring the camera can't honestly judge.
+- **Progress** — e1RM / volume / muscle-set charts, form-score trends,
+  streaks, body metrics, offline calculators (1RM, %1RM, warm-up, BMI,
+  TDEE, macros).
+- **Your data** — export/import, no ads, no tracking, no account.
+
+> GymCoach is a training tool, not medical advice. It does not diagnose
+> injury; if something hurts, stop and consider a qualified professional.
+
+## Build
+
+Requires JDK 17 and the Android SDK (platform 36). From `android/`:
+
+```
+./gradlew :app:testDebugUnitTest   # unit tests
+./gradlew :app:assembleDebug       # debug APK (applicationId .debug)
+./gradlew :app:assembleRelease     # R8-minified release build
+```
+
+Release signing is opt-in via `local.properties` / environment
+(`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`); without
+them the release build is unsigned. The debug-only DeepSeek key
+(`DEEPSEEK_API_KEY`) is never baked into release builds — the future LLM
+coach goes through a backend proxy. See `docs/release-checklist.md`.
+
+## Docs
+
+- `docs/privacy-policy.md` — privacy policy draft
+- `docs/play-store-listing.md` — store listing + data-safety draft
+- `docs/crash-reporting-decision.md` — crash reporting decision
+- `docs/release-checklist.md` — signing, versioning, Play release steps
+
+---
+
 # Engine: shared pose core + workout trainer
 
 A Python package that turns a phone video into per-rep form scores and a coached 9:16 video.

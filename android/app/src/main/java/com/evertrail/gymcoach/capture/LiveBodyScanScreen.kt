@@ -52,6 +52,7 @@ import com.evertrail.gymcoach.trainer.PoseTrack
 import com.evertrail.gymcoach.trainer.VideoMeta
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymMono
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -469,6 +470,20 @@ fun LiveBodyScanScreen(
                 pathEffect = dash
             )
 
+            // Framing corner guides (visual only)
+            val insetX = size.width * 0.10f
+            val insetY = size.height * 0.20f
+            val len = size.width * 0.09f
+            val guide = GymColors.Primary.copy(alpha = 0.55f)
+            drawLine(guide, Offset(insetX, insetY), Offset(insetX + len, insetY), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(insetX, insetY), Offset(insetX, insetY + len), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, insetY), Offset(size.width - insetX - len, insetY), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, insetY), Offset(size.width - insetX, insetY + len), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(insetX, size.height - insetY), Offset(insetX + len, size.height - insetY), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(insetX, size.height - insetY), Offset(insetX, size.height - insetY - len), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, size.height - insetY), Offset(size.width - insetX - len, size.height - insetY), 4f, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, size.height - insetY), Offset(size.width - insetX, size.height - insetY - len), 4f, StrokeCap.Round)
+
             val pf = latestFrame ?: return@Canvas
             if (!pf.valid || frameW <= 0 || frameH <= 0) return@Canvas
             val scale = min(size.width / frameW.toFloat(), size.height / frameH.toFloat())
@@ -535,7 +550,7 @@ fun LiveBodyScanScreen(
                         icon = GymIcons.ArrowBack,
                         contentDescription = "Back",
                         onClick = onBack,
-                        size = 34.dp,
+                        size = 48.dp,
                         containerColor = GymColors.Scrim.copy(alpha = 0.72f)
                     )
                     Box(
@@ -567,6 +582,35 @@ fun LiveBodyScanScreen(
                 }
             }
 
+            // Step telemetry: front -> side (or upper -> lower), calm dots
+            val stepIndex = when (phase) {
+                ScanPhase.FULL_SIDE, ScanPhase.SPLIT_WAIT_LOWER, ScanPhase.SPLIT_LOWER, ScanPhase.PROCESSING -> 1
+                else -> 0
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TelemetryLabel(
+                    text = if (splitMode) "Upper · Lower" else "Front pose · Side pose",
+                    color = GymTokens.Palette.Volt
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(2) { i ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = if (i == stepIndex) 22.dp else 8.dp, height = 8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (i <= stepIndex) GymTokens.Palette.Volt
+                                    else GymColors.SurfaceContainerHighest
+                                )
+                        )
+                    }
+                }
+            }
+
             val instructionText = when (phase) {
                 ScanPhase.IDLE -> if (!backendReady) modelStatus
                 else if (splitMode) "Frame head to hips to start upper scan"
@@ -584,10 +628,8 @@ fun LiveBodyScanScreen(
                 text = errorMsg ?: instructionText,
                 tone = when {
                     errorMsg != null -> BannerTone.ERROR
-                    phase == ScanPhase.SPLIT_WAIT_LOWER -> BannerTone.SUCCESS
                     phase == ScanPhase.IDLE && !backendReady -> BannerTone.WARNING
-                    phase == ScanPhase.IDLE -> BannerTone.NEUTRAL
-                    else -> BannerTone.SUCCESS
+                    else -> BannerTone.NEUTRAL
                 },
                 icon = when {
                     errorMsg != null -> GymIcons.Warning
@@ -623,6 +665,24 @@ fun LiveBodyScanScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = GymIcons.Lock,
+                    contentDescription = null,
+                    tint = GymTokens.Palette.Volt,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "On-device only. Ratios stored, video never saved.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

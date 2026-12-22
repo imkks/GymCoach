@@ -63,6 +63,12 @@ android {
         }
         release {
             buildConfigField("String", "DEEPSEEK_API_KEY", "\"\"")
+            // Release hardening: R8 minify + resource shrinking with the
+            // conservative keep rules in proguard-rules.pro (Room *_Impl,
+            // MediaPipe/ONNX JNI, DataStore). Explicitly non-debuggable
+            // so a stray manifest/property change can't ship a debug APK.
+            isDebuggable = false
+            isJniDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -129,6 +135,9 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+
+    // Batch 7: workout reminders (approximate delivery; no exact alarms).
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

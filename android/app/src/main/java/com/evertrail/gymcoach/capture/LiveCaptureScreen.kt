@@ -69,6 +69,7 @@ import com.evertrail.gymcoach.trainer.KP
 import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
@@ -613,6 +614,24 @@ fun LiveCaptureScreen(
             }
         }
 
+        // Framing corner guides (visual only — no pose logic)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val insetX = size.width * 0.10f
+            val insetY = size.height * 0.22f
+            val len = size.width * 0.09f
+            val guide = GymColors.Primary.copy(alpha = 0.55f)
+            val w = 4f
+            // top-left / top-right / bottom-left / bottom-right corners
+            drawLine(guide, Offset(insetX, insetY), Offset(insetX + len, insetY), w, StrokeCap.Round)
+            drawLine(guide, Offset(insetX, insetY), Offset(insetX, insetY + len), w, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, insetY), Offset(size.width - insetX - len, insetY), w, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, insetY), Offset(size.width - insetX, insetY + len), w, StrokeCap.Round)
+            drawLine(guide, Offset(insetX, size.height - insetY), Offset(insetX + len, size.height - insetY), w, StrokeCap.Round)
+            drawLine(guide, Offset(insetX, size.height - insetY), Offset(insetX, size.height - insetY - len), w, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, size.height - insetY), Offset(size.width - insetX - len, size.height - insetY), w, StrokeCap.Round)
+            drawLine(guide, Offset(size.width - insetX, size.height - insetY), Offset(size.width - insetX, size.height - insetY - len), w, StrokeCap.Round)
+        }
+
         // Top & Bottom gradient scrims (keeps center lifter completely unobstructed)
         Box(
             modifier = Modifier
@@ -659,7 +678,7 @@ fun LiveCaptureScreen(
                         icon = GymIcons.ArrowBack,
                         contentDescription = "Back to Home",
                         onClick = onBack,
-                        size = 34.dp,
+                        size = 48.dp,
                         containerColor = GymColors.Scrim.copy(alpha = 0.7f),
                         iconTint = GymColors.OnSurface,
                         borderColor = GymColors.OutlineVariant
@@ -682,6 +701,7 @@ fun LiveCaptureScreen(
                         )
                     }
                 }
+                TierBadge(formTier = "A")
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -739,8 +759,8 @@ fun LiveCaptureScreen(
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(GymColors.ErrorContainer)
-                                .border(1.dp, GymColors.Error, CircleShape)
+                                .background(GymColors.Scrim.copy(alpha = 0.78f))
+                                .border(1.dp, GymColors.Primary, CircleShape)
                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -749,12 +769,12 @@ fun LiveCaptureScreen(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(GymColors.Error)
+                                    .background(GymColors.Primary)
                             )
                             Text(
                                 text = String.format(Locale.US, "REC %02d:%02d", mm, ss),
                                 style = GymMono.Small,
-                                color = GymColors.OnErrorContainer
+                                color = GymColors.OnSurface
                             )
                         }
                     } else {
@@ -807,6 +827,19 @@ fun LiveCaptureScreen(
                             )
                         }
                     }
+                    if (!recording && preflight != null) {
+                        val pfState = preflight!!
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FramingChip(
+                                label = if (pfState.missingRequired.isEmpty()) "Whole body OK" else "Fit whole body",
+                                ok = pfState.missingRequired.isEmpty()
+                            )
+                            FramingChip(
+                                label = if (pfState.ready) "Framing OK" else "Adjust framing",
+                                ok = pfState.ready
+                            )
+                        }
+                    }
                 }
 
                 // Prominent Live Rep Counter Card with subtle pop animation
@@ -818,17 +851,10 @@ fun LiveCaptureScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.End
                 ) {
+                    TelemetryLabel(text = "Rep")
                     Text(
-                        text = "REP",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    Text(
-                        text = String.format(Locale.US, "%02d", liveReps),
-                        style = MaterialTheme.typography.displayLarge.tabular().copy(lineHeight = 36.sp),
+                        text = String.format(Locale.US, "%d", liveReps),
+                        style = GymTokens.Type.StatNumber.copy(fontSize = 64.sp, lineHeight = 64.sp),
                         color = GymColors.Primary,
                         modifier = Modifier.scale(repScale)
                     )
@@ -859,6 +885,24 @@ fun LiveCaptureScreen(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = GymIcons.Lock,
+                    contentDescription = null,
+                    tint = GymTokens.Palette.Volt,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "On-device analysis. Video never leaves your phone.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HudTogglePill(
@@ -887,7 +931,7 @@ fun LiveCaptureScreen(
 
             if (recording) {
                 GymPrimaryButton(
-                    text = "Stop & Score Set",
+                    text = "Stop & Finish Set",
                     icon = GymIcons.StopCircle,
                     onClick = { stopAndScore() },
                     modifier = Modifier.fillMaxWidth()
@@ -938,6 +982,7 @@ private fun HudTogglePill(
             .background(bg)
             .border(1.dp, border, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = GymTokens.Size.MinTouchTarget)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -959,6 +1004,36 @@ private fun HudTogglePill(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun FramingChip(label: String, ok: Boolean) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(GymColors.Scrim.copy(alpha = 0.72f))
+            .border(
+                1.dp,
+                if (ok) GymColors.Primary else GymColors.OutlineVariant,
+                CircleShape
+            )
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = if (ok) GymIcons.CheckCircle else GymIcons.Warning,
+            contentDescription = null,
+            tint = if (ok) GymColors.Primary else GymColors.OnSurfaceVariant,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = GymColors.OnSurface,
+            maxLines = 1
         )
     }
 }
