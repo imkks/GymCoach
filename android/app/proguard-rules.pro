@@ -27,3 +27,11 @@
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
 -dontwarn java.lang.instrument.**
+
+# Room SQLite
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn androidx.room.paging.**
+
+# Security Crypto / Tink
+-dontwarn androidx.security.crypto.**
+-dontwarn com.google.errorprone.annotations.**

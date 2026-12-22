@@ -1,43 +1,40 @@
 # 05 — Cloudflare R2 Exercise Media & Catalog Setup
 
-GymCoach keeps the APK tiny and offline-first by streaming exercise demos (`.webp`, animated `.webp`, `.gif`, `.png`, `.jpg`) and optional expanded exercise catalogs (`catalog.json`, including `yuhonas/free-exercise-db` format) directly from **Cloudflare R2** — with **zero egress fees** and automatic LRU disk caching on the phone.
+GymCoach keeps the APK tiny and offline-first by streaming exercise demos (`.webp` stills **and** muted looping `.mp4` clips) and the curated catalog (`catalog.json`) directly from **Cloudflare R2** — with **zero egress fees** and automatic LRU disk caching on the phone.
 
-## 1. Create the R2 Bucket
-1. In the Cloudflare Dashboard → **R2 Object Storage** → **Create bucket** (e.g. `gymcoach-media`).
-2. Under **Settings → Public Access**, enable either:
-   - A custom domain (recommended, e.g. `https://media.yourdomain.com`), **or**
-   - The `r2.dev` public development URL (e.g. `https://pub-xxxxxxxx.r2.dev`).
+## Live Bucket Configuration (Pre-Configured in App)
+- **Bucket Name:** `gymcoach-media`
+- **Public Base URL:** `https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev`
+- **Catalog URL:** `https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev/catalog.json`
+- **Published Catalog:** **248 entries** (`48` GymCoach built-in overlays + **`200` curated top exercises** balanced across all muscle groups), `~173 KB` minified JSON.
+- **Uploaded Media:** **All 400/400** Top-200 `.webp` stills and `.mp4` clips (plus ~7,000+ additional openGym media files already retained in the bucket).
+- **Default in App:** Configured as `CloudflareMediaConfig.DEFAULT_BASE_URL` in [WorkoutModels.kt](file:///Users/krish/Developer/tennis-engine/android/app/src/main/java/com/evertrail/gymcoach/tracker/WorkoutModels.kt) — GymCoach auto-syncs `catalog.json` on first launch.
 
-## 2. Upload Media & `catalog.json`
-Use the included helper script [cloudflare_r2_sync.py](file:///Users/krish/Developer/tennis-engine/scripts/cloudflare_r2_sync.py):
-
-```bash
-# Preview commands first
-python3 scripts/cloudflare_r2_sync.py \
-  --bucket gymcoach-media \
-  --media-dir ./my_exercise_media \
-  --free-exercise-db ./exercises.json \
-  --dry-run
-
-# Upload for real (requires `wrangler login`)
-python3 scripts/cloudflare_r2_sync.py \
-  --bucket gymcoach-media \
-  --media-dir ./my_exercise_media \
-  --free-exercise-db ./exercises.json
-```
-
-### Expected Bucket Layout
+## Bucket Layout
 ```text
 gymcoach-media/
-├── catalog.json                (supports GymCoach format OR free-exercise-db JSON)
+├── catalog.json                (48 GymCoach built-in overlays + 200 curated exercises, ~173 KB)
 └── media/
-    ├── bb_back_squat.webp      (static or animated WebP / GIF / PNG / JPG)
-    ├── bb_bench_press.webp
-    └── ...
+    ├── still/
+    │   ├── 0001.webp           (WebP stills, Cache-Control: immutable)
+    │   └── ...
+    └── clip/
+        ├── 0001.mp4            (muted looping MP4 clips, Cache-Control: immutable)
+        └── ...
 ```
 
-## 3. Connect GymCoach App
-1. Open **GymCoach → Profile & Engine Lab → Cloudflare R2 Media & Catalog**.
-2. Paste your public bucket URL (e.g. `https://media.yourdomain.com`).
-3. Tap **Sync Catalog** to merge your remote library (preserving all 16 built-in pose-check presets).
-4. Optionally tap **Download Media Pack** on Wi-Fi to cache all demos locally for basement gyms (LRU evicted automatically at the configured cache cap, default `150 MB`).
+## Uploading / Expanding with `--top-n`
+[cloudflare_r2_sync.py](file:///Users/krish/Developer/tennis-engine/scripts/cloudflare_r2_sync.py) reuses your `npx wrangler login` token with a `3.9 req/s` rate limiter (matching Cloudflare's `1,200 / 300s` REST API gateway cap) and resume checkpoint:
+
+```bash
+# Publish curated Top 200 (or increase --top-n anytime to expand)
+python3 scripts/cloudflare_r2_sync.py \
+  --bucket gymcoach-media \
+  --account-id f02ec2407bca11a7f93aa31704ead649 \
+  --opengym-catalogue /path/to/openGym/catalogue \
+  --out /tmp/r2_build/catalog.json \
+  --checkpoint /tmp/r2_build/uploaded.txt \
+  --top-n 200 \
+  --workers 8 \
+  --rate 3.9
+```

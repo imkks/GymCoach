@@ -33,6 +33,7 @@ data class PrefetchSummary(
  */
 object CloudflareMediaManager {
     private const val CACHE_DIR_NAME = "exercise_media"
+    const val DEFAULT_PUBLIC_R2_URL = CloudflareMediaConfig.DEFAULT_BASE_URL
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -52,6 +53,15 @@ object CloudflareMediaManager {
         return "$base/$path"
     }
 
+    fun resolveVideoUrl(def: ExerciseDef, config: CloudflareMediaConfig): String? {
+        val raw = def.videoPath?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        if (raw.startsWith("https://", true) || raw.startsWith("http://", true)) return raw
+        val base = config.baseUrl.trim().trimEnd('/')
+        if (base.isBlank()) return null
+        return "$base/${raw.trimStart('/')}"
+    }
+
     fun resolveCatalogUrl(config: CloudflareMediaConfig): String? {
         val base = config.baseUrl.trim().trimEnd('/')
         if (base.isBlank()) return null
@@ -61,7 +71,7 @@ object CloudflareMediaManager {
 
     private fun cacheFileFor(context: Context, url: String): File {
         val ext = url.substringBefore('?').substringAfterLast('.', "webp").lowercase()
-            .takeIf { it in setOf("webp", "gif", "png", "jpg", "jpeg") } ?: "webp"
+            .takeIf { it in setOf("webp", "gif", "png", "jpg", "jpeg", "mp4") } ?: "webp"
         val key = Integer.toHexString(url.hashCode())
         val safeTail = url.substringBefore('?').substringAfterLast('/')
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -75,43 +85,57 @@ object CloudflareMediaManager {
         return if (f.exists() && f.length() > 0L) f else null
     }
 
+    private suspend fun fetchUrlToCache(context: Context, url: String, capMb: Int): File? =
+        withContext(Dispatchers.IO) {
+            val target = cacheFileFor(context, url)
+            if (target.exists() && target.length() > 0L) {
+                target.setLastModified(System.currentTimeMillis())
+                return@withContext target
+            }
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            try {
+                val req = Request.Builder().url(url).get().build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext null
+                    val body = resp.body ?: return@withContext null
+                    body.byteStream().use { input ->
+                        tmp.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+                if (tmp.length() == 0L) {
+                    tmp.delete()
+                    return@withContext null
+                }
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+                enforceCacheCap(context, capMb)
+                target
+            } catch (_: Exception) {
+                tmp.delete()
+                null
+            }
+        }
+
     suspend fun fetchMediaFile(
         context: Context,
         def: ExerciseDef,
         config: CloudflareMediaConfig
-    ): File? = withContext(Dispatchers.IO) {
-        val url = resolveMediaUrl(def, config) ?: return@withContext null
-        val target = cacheFileFor(context, url)
-        if (target.exists() && target.length() > 0L) {
-            target.setLastModified(System.currentTimeMillis())
-            return@withContext target
-        }
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        try {
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val body = resp.body ?: return@withContext null
-                body.byteStream().use { input ->
-                    tmp.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            }
-            if (tmp.length() == 0L) {
-                tmp.delete()
-                return@withContext null
-            }
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            enforceCacheCap(context, config.cacheCapMb)
-            target
-        } catch (_: Exception) {
-            tmp.delete()
-            null
-        }
+    ): File? {
+        val url = resolveMediaUrl(def, config) ?: return null
+        return fetchUrlToCache(context, url, config.cacheCapMb)
+    }
+
+    suspend fun fetchVideoFile(
+        context: Context,
+        def: ExerciseDef,
+        config: CloudflareMediaConfig
+    ): File? {
+        val url = resolveVideoUrl(def, config) ?: return null
+        return fetchUrlToCache(context, url, config.cacheCapMb)
     }
 
     private fun enforceCacheCap(context: Context, capMb: Int) {
@@ -170,7 +194,8 @@ object CloudflareMediaManager {
         val name = obj.optString("name", "").trim().ifBlank { return null }
         val primArr = obj.optJSONArray("primaryMuscles") ?: JSONArray()
         val secArr = obj.optJSONArray("secondaryMuscles") ?: JSONArray()
-        val primary = mapMuscle(primArr.optString(0))
+        val rawPrimary = if (primArr.length() > 0) primArr.optString(0) else obj.optString("target", obj.optString("bodyPart", ""))
+        val primary = mapMuscle(rawPrimary)
         val secondaries = (0 until secArr.length()).mapNotNull {
             val m = mapMuscle(secArr.optString(it))
             if (m != primary) m else null

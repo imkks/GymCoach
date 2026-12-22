@@ -279,10 +279,12 @@ class TrainingEnginesTest {
 
     @Test
     fun cloudflareMediaManager_resolvesUrlsAndParsesBothCatalogFormats() {
-        val cfg = CloudflareMediaConfig(baseUrl = "https://media.example.com/")
-        val squat = ExerciseCatalog.findById("bb_back_squat")!!
-        assertEquals("https://media.example.com/media/bb_back_squat.webp", CloudflareMediaManager.resolveMediaUrl(squat, cfg))
-        assertEquals("https://media.example.com/catalog.json", CloudflareMediaManager.resolveCatalogUrl(cfg))
+        val cfg = CloudflareMediaConfig()
+        assertEquals("https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev", cfg.baseUrl)
+        val squat = ExerciseCatalog.findById("bb_back_squat")!!.copy(videoPath = "media/clip/0001.mp4")
+        assertEquals("https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev/media/bb_back_squat.webp", CloudflareMediaManager.resolveMediaUrl(squat, cfg))
+        assertEquals("https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev/media/clip/0001.mp4", CloudflareMediaManager.resolveVideoUrl(squat, cfg))
+        assertEquals("https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev/catalog.json", CloudflareMediaManager.resolveCatalogUrl(cfg))
 
         // Absolute URL overrides baseUrl
         val absDef = squat.copy(mediaPath = "https://cdn.other.com/squat.gif")

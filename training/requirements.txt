@@ -1,0 +1,10 @@
+# Core dependencies for real-video pose extraction & biomechanical training
+numpy>=1.24
+scipy>=1.10
+opencv-python-headless>=4.8
+mediapipe>=0.10
+
+# Optional alternatives / dataset helpers:
+# rtmlib>=0.0.10           # GPU/ONNX RTMW pose backend
+# onnxruntime>=1.16        # or onnxruntime-gpu for CUDA
+# kagglehub>=0.2           # optional helper for downloading Kaggle datasets

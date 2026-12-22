@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
+        android:name=".GymCoachApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -40,5 +41,8 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="workout_rest_timer" />
         </service>
+        <receiver
+            android:name=".tracker.RestAlarmReceiver"
+            android:exported="false" />
     </application>
 </manifest>

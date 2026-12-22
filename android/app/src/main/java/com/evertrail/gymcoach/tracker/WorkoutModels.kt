@@ -56,12 +56,35 @@ enum class SetType(val badge: String, val label: String) {
     BACKOFF("B", "Back-off"),
     DROP("D", "Drop"),
     FAILURE("F", "Failure"),
-    REST_PAUSE("RP", "Rest-Pause");
+    REST_PAUSE("RP", "Rest-Pause"),
+    CLUSTER("C", "Cluster");
 
     val isWarmup: Boolean get() = this == WARMUP
 
     companion object {
         fun fromName(name: String?): SetType = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: WORKING
+    }
+}
+
+enum class LogMode(val label: String) {
+    REPS("Reps"),
+    TIME("Timed Hold"),
+    CARDIO("Cardio");
+
+    companion object {
+        fun fromName(name: String?): LogMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: REPS
+    }
+}
+
+enum class SetScheme(val label: String) {
+    STRAIGHT("Straight"),
+    TOPSET_BACKOFF("Top + Back-off"),
+    PYRAMID("Pyramid");
+
+    companion object {
+        fun fromName(name: String?): SetScheme =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: STRAIGHT
     }
 }
 
@@ -105,7 +128,7 @@ enum class RestAlarmMode(val label: String) {
 }
 
 data class CloudflareMediaConfig(
-    val baseUrl: String = "",
+    val baseUrl: String = DEFAULT_BASE_URL,
     val catalogPath: String = "catalog.json",
     val mediaPrefix: String = "media/",
     val cacheCapMb: Int = 150,
@@ -120,8 +143,10 @@ data class CloudflareMediaConfig(
     }
 
     companion object {
+        const val DEFAULT_BASE_URL = "https://pub-4fc369c316ee4ef6ae61898ac43602dc.r2.dev"
+
         fun fromJson(obj: JSONObject): CloudflareMediaConfig = CloudflareMediaConfig(
-            baseUrl = obj.optString("base_url", ""),
+            baseUrl = obj.optString("base_url", DEFAULT_BASE_URL).ifBlank { DEFAULT_BASE_URL },
             catalogPath = obj.optString("catalog_path", "catalog.json"),
             mediaPrefix = obj.optString("media_prefix", "media/"),
             cacheCapMb = obj.optInt("cache_cap_mb", 150).coerceIn(25, 2000),
@@ -201,7 +226,11 @@ data class ExerciseDef(
     val aliases: List<String> = emptyList(),
     val isCustom: Boolean = false,
     val instructions: List<String> = emptyList(),
-    val mediaPath: String? = null
+    val mediaPath: String? = null,
+    val videoPath: String? = null,
+    val isAssisted: Boolean = false,
+    val logMode: LogMode = LogMode.REPS,
+    val unitOverride: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -219,6 +248,10 @@ data class ExerciseDef(
         put("is_custom", isCustom)
         put("instructions", JSONArray().apply { instructions.forEach { put(it) } })
         put("media_path", mediaPath ?: JSONObject.NULL)
+        put("video_path", videoPath ?: JSONObject.NULL)
+        put("is_assisted", isAssisted)
+        put("log_mode", logMode.name)
+        put("unit_override", unitOverride ?: JSONObject.NULL)
     }
 
     companion object {
@@ -244,7 +277,11 @@ data class ExerciseDef(
                 aliases = al,
                 isCustom = obj.optBoolean("is_custom", false),
                 instructions = ins,
-                mediaPath = obj.optString("media_path", "").takeIf { it.isNotBlank() && it != "null" }
+                mediaPath = obj.optString("media_path", "").takeIf { it.isNotBlank() && it != "null" },
+                videoPath = obj.optString("video_path", "").takeIf { it.isNotBlank() && it != "null" },
+                isAssisted = obj.optBoolean("is_assisted", false),
+                logMode = LogMode.fromName(obj.optString("log_mode")),
+                unitOverride = obj.optString("unit_override", "").takeIf { it.isNotBlank() && it != "null" }
             )
         }
     }
@@ -261,19 +298,35 @@ data class GymPlace(
     val ownedDumbbells: List<Double> = listOf(
         2.5, 5.0, 7.5, 10.0, 12.5, 15.0, 17.5, 20.0, 22.5, 25.0, 27.5, 30.0, 35.0, 40.0, 45.0, 50.0
     ),
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val barDefaults: Map<String, Double> = DEFAULT_BARS,
+    val stackWeights: Map<String, List<Double>> = emptyMap()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
-        put("bar_weight_kg", barWeightKg)
+        put("bar_weight_kg", barDefaults["barbell"] ?: barWeightKg)
         put("equipment", JSONArray().apply { equipment.forEach { put(it.name) } })
         put("plates", JSONObject().apply { plateInventory.forEach { (w, cnt) -> put(w.toString(), cnt) } })
         put("dumbbells", JSONArray().apply { ownedDumbbells.forEach { put(it) } })
         put("is_default", isDefault)
+        put("bar_defaults", JSONObject().apply { barDefaults.forEach { (k, v) -> put(k, v) } })
+        put("stack_weights", JSONObject().apply {
+            stackWeights.forEach { (exId, list) ->
+                put(exId, JSONArray().apply { list.forEach { put(it) } })
+            }
+        })
     }
 
     companion object {
+        val DEFAULT_BARS: Map<String, Double> = mapOf(
+            "barbell" to 20.0,
+            "womens" to 15.0,
+            "ez_bar" to 10.0,
+            "trap_bar" to 25.0,
+            "smith" to 10.0
+        )
+
         fun fromJson(obj: JSONObject): GymPlace {
             val eqArr = obj.optJSONArray("equipment")
             val eq = if (eqArr != null && eqArr.length() > 0) {
@@ -292,16 +345,40 @@ data class GymPlace(
             }
             val dbArr = obj.optJSONArray("dumbbells") ?: JSONArray()
             val dbs = (0 until dbArr.length()).mapNotNull { dbArr.optDouble(it).takeIf { d -> d.isFinite() && d > 0 } }.sorted()
+            val barWeight = obj.optDouble("bar_weight_kg", 20.0)
+            val barsObj = obj.optJSONObject("bar_defaults")
+            val bars = DEFAULT_BARS.toMutableMap().apply { put("barbell", barWeight) }
+            if (barsObj != null) {
+                val keys = barsObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = barsObj.optDouble(k)
+                    if (v.isFinite() && v >= 0.0) bars[k] = v
+                }
+            }
+            val stacksObj = obj.optJSONObject("stack_weights")
+            val stacks = linkedMapOf<String, List<Double>>()
+            if (stacksObj != null) {
+                val keys = stacksObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val arr = stacksObj.optJSONArray(k) ?: continue
+                    val vals = (0 until arr.length()).mapNotNull { arr.optDouble(it).takeIf { d -> d.isFinite() && d > 0 } }.sorted().distinct()
+                    if (vals.isNotEmpty()) stacks[k] = vals
+                }
+            }
             return GymPlace(
                 id = obj.getString("id"),
                 name = obj.getString("name"),
-                barWeightKg = obj.optDouble("bar_weight_kg", 20.0),
+                barWeightKg = bars["barbell"] ?: barWeight,
                 equipment = eq,
                 plateInventory = plates.ifEmpty {
                     mapOf(20.0 to 4, 10.0 to 4, 5.0 to 4, 2.5 to 2, 1.25 to 2)
                 },
                 ownedDumbbells = dbs.ifEmpty { listOf(5.0, 10.0, 15.0, 20.0, 25.0, 30.0) },
-                isDefault = obj.optBoolean("is_default", false)
+                isDefault = obj.optBoolean("is_default", false),
+                barDefaults = bars,
+                stackWeights = stacks
             )
         }
 
@@ -383,7 +460,11 @@ data class WorkoutSet(
     val completed: Boolean = false,
     val completedAtMs: Long? = null,
     val linkedForm: LinkedFormMetrics? = null,
-    val prBadges: List<PrKind> = emptyList()
+    val prBadges: List<PrKind> = emptyList(),
+    val durationSec: Int? = null,
+    val distanceKm: Double? = null,
+    val inclinePct: Double? = null,
+    val note: String = ""
 ) {
     /** For unilateral lifts, the weaker side governs progression and e1RM. */
     fun effectiveReps(isUnilateral: Boolean): Int {
@@ -420,6 +501,10 @@ data class WorkoutSet(
         put("completed_at_ms", completedAtMs ?: JSONObject.NULL)
         put("linked_form", linkedForm?.toJson() ?: JSONObject.NULL)
         put("pr_badges", JSONArray().apply { prBadges.forEach { put(it.name) } })
+        put("duration_sec", durationSec ?: JSONObject.NULL)
+        put("distance_km", distanceKm ?: JSONObject.NULL)
+        put("incline_pct", inclinePct ?: JSONObject.NULL)
+        put("note", note)
     }
 
     companion object {
@@ -441,7 +526,11 @@ data class WorkoutSet(
                 completed = obj.optBoolean("completed", false),
                 completedAtMs = if (obj.has("completed_at_ms") && !obj.isNull("completed_at_ms")) obj.optLong("completed_at_ms") else null,
                 linkedForm = obj.optJSONObject("linked_form")?.let { LinkedFormMetrics.fromJson(it) },
-                prBadges = prs
+                prBadges = prs,
+                durationSec = if (obj.has("duration_sec") && !obj.isNull("duration_sec")) obj.optInt("duration_sec") else null,
+                distanceKm = if (obj.has("distance_km") && !obj.isNull("distance_km")) obj.optDouble("distance_km") else null,
+                inclinePct = if (obj.has("incline_pct") && !obj.isNull("incline_pct")) obj.optDouble("incline_pct") else null,
+                note = obj.optString("note", "")
             )
         }
     }
@@ -463,7 +552,11 @@ data class WorkoutExercise(
     val restSeconds: Int = 120,
     val progressionPolicy: ProgressionPolicy = ProgressionPolicy.FORM_GATED,
     val notes: String = "",
-    val sets: List<WorkoutSet> = emptyList()
+    val sets: List<WorkoutSet> = emptyList(),
+    val backupExerciseIds: List<String> = emptyList(),
+    val logMode: LogMode = LogMode.REPS,
+    val unitOverride: String? = null,
+    val setScheme: SetScheme = SetScheme.STRAIGHT
 ) {
     fun workingSets(): List<WorkoutSet> = sets.filter { !it.setType.isWarmup }
     fun openWorkingSets(): List<WorkoutSet> = sets.filter { !it.setType.isWarmup && !it.completed }
@@ -486,12 +579,18 @@ data class WorkoutExercise(
         put("progression_policy", progressionPolicy.name)
         put("notes", notes)
         put("sets", JSONArray().apply { sets.forEach { put(it.toJson()) } })
+        put("backup_ids", JSONArray().apply { backupExerciseIds.forEach { put(it) } })
+        put("log_mode", logMode.name)
+        put("unit_override", unitOverride ?: JSONObject.NULL)
+        put("set_scheme", setScheme.name)
     }
 
     companion object {
         fun fromJson(obj: JSONObject): WorkoutExercise {
             val sArr = obj.optJSONArray("sets") ?: JSONArray()
             val sets = (0 until sArr.length()).mapNotNull { sArr.optJSONObject(it)?.let(WorkoutSet::fromJson) }
+            val bArr = obj.optJSONArray("backup_ids") ?: JSONArray()
+            val backups = (0 until bArr.length()).mapNotNull { bArr.optString(it).takeIf { s -> s.isNotBlank() } }
             return WorkoutExercise(
                 id = obj.getString("id"),
                 exerciseId = obj.getString("exercise_id"),
@@ -508,7 +607,11 @@ data class WorkoutExercise(
                 restSeconds = obj.optInt("rest_seconds", 120),
                 progressionPolicy = ProgressionPolicy.fromName(obj.optString("progression_policy")),
                 notes = obj.optString("notes", ""),
-                sets = sets
+                sets = sets,
+                backupExerciseIds = backups,
+                logMode = LogMode.fromName(obj.optString("log_mode")),
+                unitOverride = obj.optString("unit_override", "").takeIf { it.isNotBlank() && it != "null" },
+                setScheme = SetScheme.fromName(obj.optString("set_scheme"))
             )
         }
     }
@@ -527,13 +630,19 @@ data class WorkoutSession(
     val sleepScore: Int? = null,
     val energyScore: Int? = null,
     val notes: String = "",
-    val exercises: List<WorkoutExercise> = emptyList()
+    val exercises: List<WorkoutExercise> = emptyList(),
+    val pausedAtMs: Long? = null,
+    val pausedTotalMs: Long = 0L
 ) {
+    val isPaused: Boolean get() = pausedAtMs != null && finishedAtMs == null
+
     fun totalVolumeKg(): Double = exercises.sumOf { ex ->
         ex.sets.sumOf { it.volumeKg(ex.isPairedDumbbell, ex.isUnilateral) }
     }
 
     fun totalCompletedWorkingSets(): Int = exercises.sumOf { it.completedWorkingSets().size }
+
+    fun totalWorkingSetsPlanned(): Int = exercises.sumOf { it.workingSets().size }
 
     fun totalPrCount(): Int = exercises.sumOf { ex -> ex.sets.count { it.prBadges.isNotEmpty() } }
 
@@ -544,7 +653,9 @@ data class WorkoutSession(
 
     fun durationMinutes(nowMs: Long = System.currentTimeMillis()): Int {
         val end = finishedAtMs ?: nowMs
-        return ((end - startedAtMs) / 60_000L).toInt().coerceAtLeast(1)
+        val currentPause = if (pausedAtMs != null && finishedAtMs == null) (end - pausedAtMs).coerceAtLeast(0L) else 0L
+        val activeMs = (end - startedAtMs - pausedTotalMs - currentPause).coerceAtLeast(0L)
+        return (activeMs / 60_000L).toInt().coerceAtLeast(1)
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -561,6 +672,8 @@ data class WorkoutSession(
         put("energy_score", energyScore ?: JSONObject.NULL)
         put("notes", notes)
         put("exercises", JSONArray().apply { exercises.forEach { put(it.toJson()) } })
+        put("paused_at_ms", pausedAtMs ?: JSONObject.NULL)
+        put("paused_total_ms", pausedTotalMs)
     }
 
     companion object {
@@ -580,7 +693,9 @@ data class WorkoutSession(
                 sleepScore = if (obj.has("sleep_score") && !obj.isNull("sleep_score")) obj.optInt("sleep_score") else null,
                 energyScore = if (obj.has("energy_score") && !obj.isNull("energy_score")) obj.optInt("energy_score") else null,
                 notes = obj.optString("notes", ""),
-                exercises = exs
+                exercises = exs,
+                pausedAtMs = if (obj.has("paused_at_ms") && !obj.isNull("paused_at_ms")) obj.optLong("paused_at_ms") else null,
+                pausedTotalMs = obj.optLong("paused_total_ms", 0L)
             )
         }
     }
@@ -594,7 +709,10 @@ data class RoutineExerciseSlot(
     val targetRir: Double = 2.0,
     val restSeconds: Int = 120,
     val progressionPolicy: ProgressionPolicy = ProgressionPolicy.FORM_GATED,
-    val supersetGroupId: String? = null
+    val supersetGroupId: String? = null,
+    val backupExerciseIds: List<String> = emptyList(),
+    val setScheme: SetScheme = SetScheme.STRAIGHT,
+    val targetDurationSec: Int? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("exercise_id", exerciseId)
@@ -605,19 +723,29 @@ data class RoutineExerciseSlot(
         put("rest_seconds", restSeconds)
         put("progression_policy", progressionPolicy.name)
         put("superset_group_id", supersetGroupId ?: JSONObject.NULL)
+        put("backup_ids", JSONArray().apply { backupExerciseIds.forEach { put(it) } })
+        put("set_scheme", setScheme.name)
+        put("target_duration_sec", targetDurationSec ?: JSONObject.NULL)
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): RoutineExerciseSlot = RoutineExerciseSlot(
-            exerciseId = obj.getString("exercise_id"),
-            targetSets = obj.optInt("target_sets", 3),
-            targetRepMin = obj.optInt("target_rep_min", 8),
-            targetRepMax = obj.optInt("target_rep_max", 12),
-            targetRir = obj.optDouble("target_rir", 2.0),
-            restSeconds = obj.optInt("rest_seconds", 120),
-            progressionPolicy = ProgressionPolicy.fromName(obj.optString("progression_policy")),
-            supersetGroupId = obj.optString("superset_group_id", "").takeIf { it.isNotBlank() && it != "null" }
-        )
+        fun fromJson(obj: JSONObject): RoutineExerciseSlot {
+            val bArr = obj.optJSONArray("backup_ids") ?: JSONArray()
+            val backups = (0 until bArr.length()).mapNotNull { bArr.optString(it).takeIf { s -> s.isNotBlank() } }
+            return RoutineExerciseSlot(
+                exerciseId = obj.getString("exercise_id"),
+                targetSets = obj.optInt("target_sets", 3),
+                targetRepMin = obj.optInt("target_rep_min", 8),
+                targetRepMax = obj.optInt("target_rep_max", 12),
+                targetRir = obj.optDouble("target_rir", 2.0),
+                restSeconds = obj.optInt("rest_seconds", 120),
+                progressionPolicy = ProgressionPolicy.fromName(obj.optString("progression_policy")),
+                supersetGroupId = obj.optString("superset_group_id", "").takeIf { it.isNotBlank() && it != "null" },
+                backupExerciseIds = backups,
+                setScheme = SetScheme.fromName(obj.optString("set_scheme")),
+                targetDurationSec = if (obj.has("target_duration_sec") && !obj.isNull("target_duration_sec")) obj.optInt("target_duration_sec") else null
+            )
+        }
     }
 }
 
@@ -705,6 +833,7 @@ data class TrackerState(
             val rem = remoteById[local.id] ?: return@map local
             local.copy(
                 mediaPath = rem.mediaPath ?: local.mediaPath,
+                videoPath = rem.videoPath ?: local.videoPath,
                 instructions = rem.instructions.ifEmpty { local.instructions },
                 aliases = (local.aliases + rem.aliases).distinct()
             )

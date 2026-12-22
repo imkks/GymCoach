@@ -3,9 +3,12 @@ package com.evertrail.gymcoach.ui.components
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.widget.ImageView
+import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,11 +32,12 @@ import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /**
- * Renders an exercise demo image/GIF/animated WebP downloaded & cached from Cloudflare R2
- * using Android's native ImageDecoder (API 28+, zero extra image dependencies).
+ * Renders an exercise demo still (WebP/GIF/PNG/JPG) AND muted looping MP4 clip downloaded
+ * & cached from Cloudflare R2 using Android's native ImageDecoder + VideoView (zero extra deps).
  */
 @Composable
 fun ExerciseMediaBanner(
@@ -42,38 +46,72 @@ fun ExerciseMediaBanner(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val hasVideo = remember(def.videoPath, config.baseUrl) {
+        CloudflareMediaManager.resolveVideoUrl(def, config) != null
+    }
+    var playClip by remember(def.id, hasVideo) { mutableStateOf(hasVideo) }
     var drawable by remember(def.id, def.mediaPath, config.baseUrl) { mutableStateOf<Drawable?>(null) }
-    var loading by remember(def.id, def.mediaPath, config.baseUrl) { mutableStateOf(false) }
+    var videoFile by remember(def.id, def.videoPath, config.baseUrl) { mutableStateOf<File?>(null) }
+    var loading by remember(def.id, def.mediaPath, def.videoPath, config.baseUrl) { mutableStateOf(false) }
 
-    LaunchedEffect(def.id, def.mediaPath, config.baseUrl) {
-        if (CloudflareMediaManager.resolveMediaUrl(def, config) == null) {
+    LaunchedEffect(def.id, def.mediaPath, def.videoPath, config.baseUrl) {
+        val mediaUrl = CloudflareMediaManager.resolveMediaUrl(def, config)
+        val vidUrl = CloudflareMediaManager.resolveVideoUrl(def, config)
+        if (mediaUrl == null && vidUrl == null) {
             drawable = null
+            videoFile = null
             return@LaunchedEffect
         }
         loading = true
-        val file = CloudflareMediaManager.fetchMediaFile(context, def, config)
-        drawable = if (file != null) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val src = ImageDecoder.createSource(file)
-                    ImageDecoder.decodeDrawable(src)
-                }.getOrNull()
+        // Fetch fast WebP still first for instant preview
+        val still = CloudflareMediaManager.fetchMediaFile(context, def, config)
+        if (still != null) {
+            drawable = withContext(Dispatchers.IO) {
+                runCatching { ImageDecoder.decodeDrawable(ImageDecoder.createSource(still)) }.getOrNull()
             }
-        } else null
+        }
+        // Then fetch looping MP4 clip in background
+        if (vidUrl != null) {
+            videoFile = CloudflareMediaManager.fetchVideoFile(context, def, config)
+        }
         loading = false
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(190.dp)
+            .height(205.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(GymColors.SurfaceContainerLowest)
             .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
+        val vf = videoFile
         val current = drawable
         when {
+            playClip && vf != null -> {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                mp.setVolume(0f, 0f)
+                                start()
+                            }
+                            setVideoURI(Uri.fromFile(vf))
+                        }
+                    },
+                    update = { vv ->
+                        val desired = Uri.fromFile(vf)
+                        if (vv.tag != desired.toString()) {
+                            vv.tag = desired.toString()
+                            vv.setVideoURI(desired)
+                        }
+                        if (!vv.isPlaying) vv.start()
+                    },
+                    modifier = Modifier.fillMaxSize().padding(4.dp)
+                )
+            }
             current != null -> {
                 AndroidView(
                     factory = { ctx ->
@@ -116,6 +154,25 @@ fun ExerciseMediaBanner(
                         color = GymColors.OnSurfaceVariant
                     )
                 }
+            }
+        }
+
+        if (vf != null && current != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(GymColors.SurfaceContainer.copy(alpha = 0.88f))
+                    .border(1.dp, GymColors.OutlineVariant, CircleShape)
+                    .clickable { playClip = !playClip }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (playClip) "Still" else "Play Clip",
+                    style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
+                    color = GymColors.Primary
+                )
             }
         }
     }

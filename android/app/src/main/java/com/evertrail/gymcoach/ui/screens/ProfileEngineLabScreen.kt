@@ -79,6 +79,7 @@ fun ProfileEngineLabScreen(
     onMediaConfigChange: (CloudflareMediaConfig) -> Unit = {},
     onRemoteCatalogSynced: (List<ExerciseDef>, Long) -> Unit = { _, _ -> },
     onLlmConfigChange: (LlmProviderConfig) -> Unit = {},
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -113,17 +114,30 @@ fun ProfileEngineLabScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         // Header
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "Profile & Engine Lab",
-                style = MaterialTheme.typography.headlineLarge,
-                color = GymColors.OnSurface
-            )
-            Text(
-                text = "Body calibration, on-device pose runtimes, and coach diagnostics",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (onBack != null) {
+                GymIconCircleButton(
+                    icon = GymIcons.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onBack,
+                    size = 38.dp
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Engine Lab & Diagnostics",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = GymColors.OnSurface
+                )
+                Text(
+                    text = "Body calibration, on-device pose runtimes, and coach diagnostics",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
         }
 
         // Active Body Profile Card

@@ -27,7 +27,7 @@ object TemplateExtractor {
         }
     }
 
-    /** Linearly resample features[t0..t1] onto m evenly spaced phase points (0..100%). */
+    /** Linearly resample features from t0 to t1 onto m evenly spaced phase points (0..100%). */
     fun resampleCurve(features: Array<DoubleArray>, t0: Int, t1: Int, m: Int = CURVE_LEN): Array<DoubleArray> {
         val lo = t0.coerceIn(0, features.lastIndex)
         val hi = t1.coerceIn(lo, features.lastIndex)

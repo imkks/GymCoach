@@ -24,11 +24,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.evertrail.gymcoach.core.modules.AppModule
+import com.evertrail.gymcoach.core.modules.ModuleConfig
+import com.evertrail.gymcoach.core.units.UnitConverter
+import com.evertrail.gymcoach.core.units.WeightUnit
+import com.evertrail.gymcoach.domain.workout.EquipmentLoadSnapper
+import com.evertrail.gymcoach.domain.workout.ForgottenWorkoutGuard
+import com.evertrail.gymcoach.domain.workout.RoutineTemplateDiffEngine
+import com.evertrail.gymcoach.domain.workout.SupersetFlowEngine
+import com.evertrail.gymcoach.domain.workout.TypoWarning
+import com.evertrail.gymcoach.domain.workout.WeightTypoGuard
 import com.evertrail.gymcoach.llm.AdaptProposal
 import com.evertrail.gymcoach.llm.AdaptReason
 import com.evertrail.gymcoach.llm.MidWorkoutAdaptEngine
+import com.evertrail.gymcoach.platform.device.KeepScreenOnEffect
 import com.evertrail.gymcoach.tracker.*
 import com.evertrail.gymcoach.ui.components.*
+import com.evertrail.gymcoach.ui.screens.train.FocusWorkoutView
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import kotlinx.coroutines.delay
@@ -37,11 +49,15 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TrainScreen(
     state: TrackerState,
     deepseekKey: String,
+    modules: ModuleConfig = ModuleConfig(),
+    weightUnit: WeightUnit = WeightUnit.KG,
+    onOpenGymPlaces: () -> Unit = {},
+    onTogglePause: () -> Unit = {},
     onSelectPlace: (String) -> Unit,
     onSavePlace: (GymPlace) -> Unit = {},
     onSaveRoutine: (RoutineTemplate) -> Unit = {},
@@ -49,7 +65,7 @@ fun TrainScreen(
     onSaveStickyNote: (exerciseId: String, note: String) -> Unit = { _, _ -> },
     onStartRoutine: (RoutineTemplate?, Boolean) -> Unit,
     onUpdateActiveSession: (WorkoutSession) -> Unit,
-    onFinishWorkout: (sleepScore: Int?, energyScore: Int?) -> Unit,
+    onFinishWorkout: (sleepScore: Int?, energyScore: Int?, finishAtMsOverride: Long?, updatedRoutine: RoutineTemplate?) -> Unit,
     onDiscardWorkout: () -> Unit,
     onUpdateRestTimer: (ActiveRestTimer?) -> Unit,
     onLaunchFormCheck: (workoutExerciseId: String, setIndex: Int, posePresetKey: String, live: Boolean) -> Unit,
@@ -73,8 +89,11 @@ fun TrainScreen(
     var showExercisePicker by remember { mutableStateOf(false) }
     var swapTargetIdx by remember { mutableStateOf<Int?>(null) }
     var plateTargetWeight by remember { mutableStateOf<Double?>(null) }
+    var plateTargetBarKg by remember { mutableStateOf<Double?>(null) }
     var showAdaptSheet by remember { mutableStateOf(false) }
     var showFinishConfirm by remember { mutableStateOf(false) }
+    var finishOverrideMs by remember { mutableStateOf<Long?>(null) }
+    var applyRoutineUpdate by remember { mutableStateOf(true) }
     var editingRoutine by remember { mutableStateOf<RoutineTemplate?>(null) }
     var showRoutineEditor by remember { mutableStateOf(false) }
     var showPlaceEditor by remember { mutableStateOf(false) }
@@ -82,6 +101,19 @@ fun TrainScreen(
     var detailWorkoutExId by remember { mutableStateOf<String?>(null) }
     var finishSleep by remember { mutableStateOf<Int?>(null) }
     var finishEnergy by remember { mutableStateOf<Int?>(null) }
+
+    // M1 gym-floor state
+    var focusMode by remember { mutableStateOf(false) }
+    var focusedExIdx by remember { mutableIntStateOf(0) }
+    var keepAwake by remember { mutableStateOf(true) }
+    var touchLocked by remember { mutableStateOf(false) }
+    var showStartCountdown by remember { mutableStateOf(false) }
+    var pendingTypo by remember { mutableStateOf<Triple<Int, Int, TypoWarning>?>(null) }
+    var forgottenDismissed by remember(active?.id) { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
+
+    KeepScreenOnEffect(enabled = active != null && keepAwake)
 
     if (active == null) {
         // === IDLE: Routines, Gym Place Switcher & Recent Sessions ===
@@ -125,12 +157,20 @@ fun TrainScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = GymColors.OnSurfaceVariant
                     )
-                    Text(
-                        text = "+ Add Gym",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = GymColors.Primary,
-                        modifier = Modifier.clickable { showPlaceEditor = true }
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Manage Gyms",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = GymColors.OnSurfaceVariant,
+                            modifier = Modifier.clickable(onClick = onOpenGymPlaces)
+                        )
+                        Text(
+                            text = "+ Quick Add",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = GymColors.Primary,
+                            modifier = Modifier.clickable { showPlaceEditor = true }
+                        )
+                    }
                 }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -313,12 +353,67 @@ fun TrainScreen(
     val elapsedMin = active.durationMinutes(nowMs)
     val restTimer = state.activeRestTimer
     val restRemaining = restTimer?.remainingSeconds(nowMs)
+    val doneWorking = active.totalCompletedWorkingSets()
+    val totalWorking = active.totalWorkingSetsPlanned().coerceAtLeast(1)
+    val sessionProgress = (doneWorking.toFloat() / totalWorking).coerceIn(0f, 1f)
+    val forgottenAlert = remember(active.id, active.pausedAtMs, nowMs / 60_000L, forgottenDismissed) {
+        if (forgottenDismissed) null else ForgottenWorkoutGuard.check(active, nowMs)
+    }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(GymColors.Background)
-    ) {
+    fun completeSetWithSupersetAndPr(exIdx: Int, sIdx: Int, skipTypoCheck: Boolean = false) {
+        val curEx = active.exercises.getOrNull(exIdx) ?: return
+        val curSet = curEx.sets.getOrNull(sIdx) ?: return
+        val becomingDone = !curSet.completed
+        if (becomingDone && !curSet.setType.isWarmup && !skipTypoCheck) {
+            val warn = WeightTypoGuard.check(curEx.exerciseId, curSet.weightKg, state.history)
+            if (warn != null) {
+                pendingTypo = Triple(exIdx, sIdx, warn)
+                return
+            }
+        }
+        val updatedSetBase = curSet.copy(
+            completed = becomingDone,
+            completedAtMs = if (becomingDone) System.currentTimeMillis() else null
+        )
+        val prs = if (becomingDone) {
+            PrDetector.detectPrs(
+                curEx.exerciseId, updatedSetBase, curEx.isUnilateral, curEx.isPairedDumbbell,
+                state.history, curEx.sets
+            )
+        } else emptyList()
+        val updatedSet = updatedSetBase.copy(prBadges = prs)
+        val updatedSets = curEx.sets.toMutableList().apply { set(sIdx, updatedSet) }
+        val updatedEx = curEx.copy(sets = updatedSets)
+        val updatedExs = active.exercises.toMutableList().apply { set(exIdx, updatedEx) }
+        onUpdateActiveSession(active.copy(exercises = updatedExs))
+
+        if (becomingDone) {
+            val flow = SupersetFlowEngine.onSetCompleted(updatedExs, exIdx, updatedSet)
+            if (flow.shouldFireRest && flow.restSeconds > 0) {
+                val targetName = catMap[updatedExs.getOrNull(flow.nextExerciseIndex)?.exerciseId]?.name
+                    ?: catMap[curEx.exerciseId]?.name.orEmpty()
+                onUpdateRestTimer(
+                    ActiveRestTimer(
+                        endsAtEpochMs = System.currentTimeMillis() + flow.restSeconds * 1000L,
+                        totalSeconds = flow.restSeconds,
+                        exerciseName = targetName
+                    )
+                )
+            }
+            if (flow.nextExerciseIndex != exIdx) {
+                focusedExIdx = flow.nextExerciseIndex
+                if (flow.groupLabel != null && !flow.roundCompleted) {
+                    val partnerName = catMap[updatedExs[flow.nextExerciseIndex].exerciseId]?.name ?: "partner"
+                    uiScope.launch {
+                        snackbarHostState.showSnackbar("Superset ${flow.groupLabel}: Next up → $partnerName (no rest)")
+                    }
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(GymColors.Background)) {
+    Column(modifier = Modifier.fillMaxSize()) {
         // Sticky Header
         Column(
             modifier = Modifier
@@ -335,41 +430,85 @@ fun TrainScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = active.name,
+                        text = active.name + if (active.isPaused) " (Paused)" else "",
                         style = MaterialTheme.typography.titleLarge,
                         color = GymColors.OnSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${elapsedMin}m • ${active.totalCompletedWorkingSets()} sets • ${fmtWeight(active.totalVolumeKg())} kg" +
+                        text = "${elapsedMin}m • $doneWorking/$totalWorking sets • ${UnitConverter.formatWeight(active.totalVolumeKg(), weightUnit)}" +
                             if (active.isDeload) " • DELOAD" else "",
                         style = GymMono.XSmall,
                         color = if (active.isDeload) GymColors.Warning else GymColors.OnSurfaceVariant
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GymColors.PrimaryContainer)
-                            .border(1.dp, GymColors.Primary.copy(alpha = 0.7f), CircleShape)
-                            .clickable { showAdaptSheet = true }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(GymIcons.AiSparkle, contentDescription = null, tint = GymColors.Primary, modifier = Modifier.size(14.dp))
-                            Text("Adapt", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = GymColors.Primary)
+                    if (modules.isOn(AppModule.AI_COACH)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GymColors.PrimaryContainer)
+                                .border(1.dp, GymColors.Primary.copy(alpha = 0.7f), CircleShape)
+                                .clickable { showAdaptSheet = true }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(GymIcons.AiSparkle, contentDescription = null, tint = GymColors.Primary, modifier = Modifier.size(14.dp))
+                                Text("Adapt", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = GymColors.Primary)
+                            }
                         }
                     }
                     Button(
-                        onClick = { showFinishConfirm = true },
+                        onClick = { finishOverrideMs = null; applyRoutineUpdate = true; showFinishConfirm = true },
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = GymColors.Primary, contentColor = GymColors.OnPrimary),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
                         Text("Finish", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+            }
+
+            // Live Session Progress Bar + Gym-Floor Mode Pills
+            LinearProgressIndicator(
+                progress = { sessionProgress },
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+                color = GymColors.Primary,
+                trackColor = GymColors.SurfaceContainerHighest
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TimerPill(if (focusMode) "List View" else "Focus View") { focusMode = !focusMode }
+                TimerPill(if (active.isPaused) "Resume" else "Pause") { onTogglePause() }
+                TimerPill(if (keepAwake) "Awake ON" else "Awake OFF") { keepAwake = !keepAwake }
+                TimerPill("Lock") { touchLocked = true }
+                TimerPill("3-2-1") { showStartCountdown = true }
+            }
+
+            // Forgotten-Workout Overnight Guard Banner
+            forgottenAlert?.let { alert ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(GymColors.WarningContainer)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(alert.reason, style = MaterialTheme.typography.labelSmall, color = GymColors.OnWarningContainer)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TimerPill("Trim & Finish") {
+                            finishOverrideMs = alert.suggestedFinishAtMs
+                            showFinishConfirm = true
+                        }
+                        TimerPill("Keep Going") { forgottenDismissed = true }
+                        TimerPill("Discard") { onDiscardWorkout() }
                     }
                 }
             }
@@ -429,6 +568,41 @@ fun TrainScreen(
             HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
         }
 
+        // Body: Focus / Card View OR Full List View
+        if (focusMode) {
+            FocusWorkoutView(
+                session = active,
+                catalogMap = catMap,
+                place = place,
+                modules = modules,
+                globalUnit = weightUnit,
+                focusedIndex = focusedExIdx,
+                stickyNotes = state.exerciseNotes,
+                onFocusedIndexChange = { focusedExIdx = it },
+                onUpdateSet = { exIdx, sIdx, updatedSet ->
+                    val ex = active.exercises.getOrNull(exIdx) ?: return@FocusWorkoutView
+                    val sets = ex.sets.toMutableList().apply { set(sIdx, updatedSet) }
+                    val exs = active.exercises.toMutableList().apply { set(exIdx, ex.copy(sets = sets)) }
+                    onUpdateActiveSession(active.copy(exercises = exs))
+                },
+                onCompleteSet = { exIdx, sIdx -> completeSetWithSupersetAndPr(exIdx, sIdx) },
+                onLaunchFormCheck = onLaunchFormCheck,
+                onAddSet = { exIdx ->
+                    val ex = active.exercises.getOrNull(exIdx) ?: return@FocusWorkoutView
+                    val last = ex.sets.lastOrNull()
+                    val newSet = WorkoutSet(
+                        id = "set_${ex.id}_${System.currentTimeMillis()}",
+                        setIndex = ex.sets.size,
+                        weightKg = last?.weightKg ?: 0.0,
+                        reps = last?.reps ?: ex.targetRepMin,
+                        rir = last?.rir ?: ex.targetRir
+                    )
+                    val exs = active.exercises.toMutableList().apply { set(exIdx, ex.copy(sets = ex.sets + newSet)) }
+                    onUpdateActiveSession(active.copy(exercises = exs))
+                },
+                modifier = Modifier.weight(1f)
+            )
+        } else {
         // Scrollable Exercise List
         LazyColumn(
             modifier = Modifier
@@ -543,42 +717,52 @@ fun TrainScreen(
                     }
 
                     // Quick Action Chips
+                    val exUnit = ex.unitOverride?.let { WeightUnit.fromName(it) } ?: weightUnit
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SmallActionChip("+ Warmups", GymIcons.Bolt) {
-                            val refW = ex.openWorkingSets().firstOrNull { it.weightKg > 0 }?.weightKg
-                                ?: ex.sets.firstOrNull { it.weightKg > 0 }?.weightKg
-                                ?: rec.nextWeightKg
-                                ?: if (def.equipment == EquipmentKind.BARBELL) 60.0 else 20.0
-                            val rungs = WarmupRampEngine.buildRamp(refW, def.isCompound, def.equipment, place)
-                            if (rungs.isNotEmpty()) {
-                                val warmSets = rungs.mapIndexed { k, r ->
-                                    WorkoutSet(
-                                        id = "wu_${ex.id}_${System.currentTimeMillis()}_$k",
-                                        setIndex = k,
-                                        setType = SetType.WARMUP,
-                                        weightKg = r.weightKg,
-                                        reps = r.reps,
-                                        warmupPct = r.pct,
-                                        isBareBar = r.isBareBar
-                                    )
+                        if (modules.isOn(AppModule.PLATES_WARMUPS)) {
+                            SmallActionChip("+ Warmups", GymIcons.Bolt) {
+                                val refW = ex.openWorkingSets().firstOrNull { it.weightKg > 0 }?.weightKg
+                                    ?: ex.sets.firstOrNull { it.weightKg > 0 }?.weightKg
+                                    ?: rec.nextWeightKg
+                                    ?: if (def.equipment == EquipmentKind.BARBELL) 60.0 else 20.0
+                                val rungs = WarmupRampEngine.buildRamp(refW, def.isCompound, def.equipment, place)
+                                if (rungs.isNotEmpty()) {
+                                    val warmSets = rungs.mapIndexed { k, r ->
+                                        WorkoutSet(
+                                            id = "wu_${ex.id}_${System.currentTimeMillis()}_$k",
+                                            setIndex = k,
+                                            setType = SetType.WARMUP,
+                                            weightKg = r.weightKg,
+                                            reps = r.reps,
+                                            warmupPct = r.pct,
+                                            isBareBar = r.isBareBar
+                                        )
+                                    }
+                                    val existingWork = ex.workingSets()
+                                    val merged = (warmSets + existingWork).mapIndexed { i, s -> s.copy(setIndex = i) }
+                                    val updatedExs = active.exercises.toMutableList()
+                                    updatedExs[exIdx] = ex.copy(sets = merged)
+                                    onUpdateActiveSession(active.copy(exercises = updatedExs))
                                 }
-                                val existingWork = ex.workingSets()
-                                val merged = (warmSets + existingWork).mapIndexed { i, s -> s.copy(setIndex = i) }
-                                val updatedExs = active.exercises.toMutableList()
-                                updatedExs[exIdx] = ex.copy(sets = merged)
-                                onUpdateActiveSession(active.copy(exercises = updatedExs))
+                            }
+                            if (def.equipment == EquipmentKind.BARBELL || def.equipment == EquipmentKind.EZ_BAR) {
+                                SmallActionChip("Plates", GymIcons.Ruler) {
+                                    val w = ex.openWorkingSets().firstOrNull { it.weightKg > 0 }?.weightKg
+                                        ?: ex.sets.firstOrNull { it.weightKg > 0 }?.weightKg
+                                        ?: EquipmentLoadSnapper.barWeightFor(def, place)
+                                    plateTargetBarKg = EquipmentLoadSnapper.barWeightFor(def, place)
+                                    plateTargetWeight = w
+                                }
                             }
                         }
-                        if (def.equipment == EquipmentKind.BARBELL) {
-                            SmallActionChip("Plates", GymIcons.Ruler) {
-                                val w = ex.openWorkingSets().firstOrNull { it.weightKg > 0 }?.weightKg
-                                    ?: ex.sets.firstOrNull { it.weightKg > 0 }?.weightKg
-                                    ?: place.barWeightKg
-                                plateTargetWeight = w
-                            }
+                        SmallActionChip(exUnit.label.uppercase(), GymIcons.CustomTune) {
+                            val nextUnit = if (exUnit == WeightUnit.KG) WeightUnit.LB.name else WeightUnit.KG.name
+                            val updatedExs = active.exercises.toMutableList()
+                            updatedExs[exIdx] = ex.copy(unitOverride = nextUnit)
+                            onUpdateActiveSession(active.copy(exercises = updatedExs))
                         }
                         SmallActionChip("Swap", GymIcons.Swap) { swapTargetIdx = exIdx }
                         SmallActionChip("+ Set", GymIcons.Add) {
@@ -589,7 +773,8 @@ fun TrainScreen(
                                 setType = SetType.WORKING,
                                 weightKg = last?.weightKg ?: (rec.nextWeightKg ?: 0.0),
                                 reps = last?.reps ?: ex.targetRepMin,
-                                rir = last?.rir ?: ex.targetRir
+                                rir = last?.rir ?: ex.targetRir,
+                                durationSec = last?.durationSec
                             )
                             val updatedExs = active.exercises.toMutableList()
                             updatedExs[exIdx] = ex.copy(sets = ex.sets + newSet)
@@ -604,19 +789,31 @@ fun TrainScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("SET", style = GymMono.XSmall, color = GymColors.OnSurfaceVariant, modifier = Modifier.width(34.dp))
-                        Text("KG", style = GymMono.XSmall, color = GymColors.OnSurfaceVariant, modifier = Modifier.weight(1f))
                         Text(
-                            if (ex.isUnilateral) "L / R" else "REPS",
+                            if (ex.logMode == LogMode.CARDIO) "MIN" else exUnit.label.uppercase(),
                             style = GymMono.XSmall,
                             color = GymColors.OnSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        Text("RIR", style = GymMono.XSmall, color = GymColors.OnSurfaceVariant, modifier = Modifier.width(42.dp))
+                        Text(
+                            when {
+                                ex.logMode == LogMode.TIME -> "SEC"
+                                ex.logMode == LogMode.CARDIO -> "KM / %"
+                                ex.isUnilateral -> "L / R"
+                                else -> "REPS"
+                            },
+                            style = GymMono.XSmall,
+                            color = GymColors.OnSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (modules.isOn(AppModule.EFFORT)) {
+                            Text("RIR", style = GymMono.XSmall, color = GymColors.OnSurfaceVariant, modifier = Modifier.width(42.dp))
+                        }
                         Text("AI", style = GymMono.XSmall, color = GymColors.OnSurfaceVariant, modifier = Modifier.width(36.dp))
                         Spacer(Modifier.width(36.dp))
                     }
 
-                    // Set Rows
+                    // Set Rows (with swipe-to-delete + Undo and swipe-to-copy)
                     ex.sets.forEachIndexed { sIdx, set ->
                         val prevGhost = if (!set.setType.isWarmup) {
                             val wIdx = ex.workingSets().indexOfFirst { it.id == set.id }
@@ -627,7 +824,6 @@ fun TrainScreen(
                             val updatedSets = ex.sets.toMutableList()
                             val next = transform(updatedSets[sIdx])
                             updatedSets[sIdx] = next
-                            // Auto-reramp warmups when first working weight changes
                             val finalSets = if (!next.setType.isWarmup && next.weightKg != set.weightKg && next.weightKg > 0) {
                                 WarmupRampEngine.rerampWarmups(updatedSets, next.weightKg, def.equipment, place)
                             } else updatedSets
@@ -636,74 +832,137 @@ fun TrainScreen(
                             onUpdateActiveSession(active.copy(exercises = updatedExs))
                         }
 
-                        ActiveSetRow(
-                            set = set,
-                            isUnilateral = ex.isUnilateral,
-                            ghostText = prevGhost?.let { "${fmtWeight(it.weightKg)}×${it.effectiveReps(ex.isUnilateral)}" },
-                            hasPosePreset = def.posePresetKey != null,
-                            onCycleType = {
-                                val nextType = when (set.setType) {
-                                    SetType.WORKING -> SetType.TOP
-                                    SetType.TOP -> SetType.BACKOFF
-                                    SetType.BACKOFF -> SetType.DROP
-                                    SetType.DROP -> SetType.FAILURE
-                                    SetType.FAILURE -> SetType.WARMUP
-                                    SetType.WARMUP -> SetType.WORKING
-                                    SetType.REST_PAUSE -> SetType.WORKING
-                                }
-                                mutateSet { it.copy(setType = nextType) }
-                            },
-                            onWeightChange = { w -> mutateSet { it.copy(weightKg = w) } },
-                            onRepsChange = { r -> mutateSet { it.copy(reps = r) } },
-                            onUnilateralChange = { l, r -> mutateSet { it.copy(leftReps = l, rightReps = r, reps = minOf(l, r)) } },
-                            onCycleRir = {
-                                val nextRir = when (set.rir) {
-                                    null -> 2.0
-                                    2.0 -> 1.0
-                                    1.0 -> 0.0
-                                    0.0 -> 4.0
-                                    4.0 -> 3.0
-                                    else -> 2.0
-                                }
-                                mutateSet { it.copy(rir = nextRir, rpe = 10.0 - nextRir) }
-                            },
-                            onTapFormCheck = {
-                                val linkedRec = set.linkedForm?.recordId
-                                if (linkedRec != null) {
-                                    onOpenLinkedAnalysis(linkedRec)
-                                } else if (def.posePresetKey != null) {
-                                    onLaunchFormCheck(ex.id, sIdx, def.posePresetKey, false)
-                                }
-                            },
-                            onLongPressLiveFormCheck = {
-                                if (def.posePresetKey != null) {
-                                    onLaunchFormCheck(ex.id, sIdx, def.posePresetKey, true)
-                                }
-                            },
-                            onToggleComplete = {
-                                val becomingDone = !set.completed
-                                mutateSet { cur ->
-                                    val updated = cur.copy(
-                                        completed = becomingDone,
-                                        completedAtMs = if (becomingDone) System.currentTimeMillis() else null
-                                    )
-                                    val prs = if (becomingDone) {
-                                        PrDetector.detectPrs(
-                                            ex.exerciseId, updated, ex.isUnilateral, ex.isPairedDumbbell,
-                                            state.history, ex.sets
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                when (value) {
+                                    SwipeToDismissBoxValue.EndToStart -> {
+                                        if (ex.sets.size > 1) {
+                                            val removed = set
+                                            val updatedSets = ex.sets.filterIndexed { idx, _ -> idx != sIdx }
+                                                .mapIndexed { i, item -> item.copy(setIndex = i) }
+                                            val updatedExs = active.exercises.toMutableList()
+                                            updatedExs[exIdx] = ex.copy(sets = updatedSets)
+                                            onUpdateActiveSession(active.copy(exercises = updatedExs))
+                                            uiScope.launch {
+                                                val res = snackbarHostState.showSnackbar(
+                                                    message = "Set removed",
+                                                    actionLabel = "Undo",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                                if (res == SnackbarResult.ActionPerformed) {
+                                                    val curList = updatedSets.toMutableList()
+                                                    curList.add(sIdx.coerceAtMost(curList.size), removed)
+                                                    val reindexed = curList.mapIndexed { i, item -> item.copy(setIndex = i) }
+                                                    val restoredExs = active.exercises.toMutableList()
+                                                    if (exIdx in restoredExs.indices) {
+                                                        restoredExs[exIdx] = ex.copy(sets = reindexed)
+                                                        onUpdateActiveSession(active.copy(exercises = restoredExs))
+                                                    }
+                                                }
+                                            }
+                                            true
+                                        } else false
+                                    }
+                                    SwipeToDismissBoxValue.StartToEnd -> {
+                                        val copy = set.copy(
+                                            id = "set_${ex.id}_${System.currentTimeMillis()}",
+                                            setIndex = sIdx + 1,
+                                            completed = false,
+                                            completedAtMs = null,
+                                            linkedForm = null,
+                                            prBadges = emptyList()
                                         )
-                                    } else emptyList()
-                                    updated.copy(prBadges = prs)
+                                        val updatedSets = ex.sets.toMutableList().apply { add(sIdx + 1, copy) }
+                                            .mapIndexed { i, item -> item.copy(setIndex = i) }
+                                        val updatedExs = active.exercises.toMutableList()
+                                        updatedExs[exIdx] = ex.copy(sets = updatedSets)
+                                        onUpdateActiveSession(active.copy(exercises = updatedExs))
+                                        uiScope.launch { snackbarHostState.showSnackbar("Copied set below") }
+                                        false
+                                    }
+                                    else -> false
                                 }
-                                if (becomingDone && !set.setType.isWarmup) {
-                                    onUpdateRestTimer(
-                                        ActiveRestTimer(
-                                            endsAtEpochMs = System.currentTimeMillis() + ex.restSeconds * 1000L,
-                                            totalSeconds = ex.restSeconds,
-                                            exerciseName = def.name
+                            }
+                        )
+
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            backgroundContent = {
+                                val isCopy = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd
+                                val isDel = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            when {
+                                                isCopy -> GymColors.PrimaryContainer
+                                                isDel -> GymColors.ErrorContainer
+                                                else -> Color.Transparent
+                                            }
                                         )
-                                    )
+                                        .padding(horizontal = 14.dp),
+                                    horizontalArrangement = if (isCopy) Arrangement.Start else Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isCopy) Text("Copy Set", style = GymMono.XSmall, color = GymColors.Primary)
+                                    if (isDel) Text("Delete", style = GymMono.XSmall, color = GymColors.Error)
                                 }
+                            },
+                            content = {
+                                ActiveSetRow(
+                                    set = set,
+                                    logMode = ex.logMode,
+                                    displayUnit = exUnit,
+                                    showEffort = modules.isOn(AppModule.EFFORT),
+                                    isUnilateral = ex.isUnilateral,
+                                    ghostText = prevGhost?.let { "${UnitConverter.formatWeight(it.weightKg, exUnit, false)}×${it.effectiveReps(ex.isUnilateral)}" },
+                                    hasPosePreset = def.posePresetKey != null,
+                                    onCycleType = {
+                                        val nextType = when (set.setType) {
+                                            SetType.WORKING -> SetType.TOP
+                                            SetType.TOP -> SetType.BACKOFF
+                                            SetType.BACKOFF -> SetType.DROP
+                                            SetType.DROP -> SetType.FAILURE
+                                            SetType.FAILURE -> SetType.CLUSTER
+                                            SetType.CLUSTER -> SetType.REST_PAUSE
+                                            SetType.REST_PAUSE -> SetType.WARMUP
+                                            SetType.WARMUP -> SetType.WORKING
+                                        }
+                                        mutateSet { it.copy(setType = nextType) }
+                                    },
+                                    onWeightChange = { wKg -> mutateSet { it.copy(weightKg = wKg) } },
+                                    onRepsChange = { r -> mutateSet { it.copy(reps = r) } },
+                                    onDurationChange = { sec -> mutateSet { it.copy(durationSec = sec) } },
+                                    onCardioChange = { km, inc -> mutateSet { it.copy(distanceKm = km, inclinePct = inc) } },
+                                    onNoteChange = { noteTxt -> mutateSet { it.copy(note = noteTxt) } },
+                                    onUnilateralChange = { l, r -> mutateSet { it.copy(leftReps = l, rightReps = r, reps = minOf(l, r)) } },
+                                    onCycleRir = {
+                                        val nextRir = when (set.rir) {
+                                            null -> 2.0
+                                            2.0 -> 1.0
+                                            1.0 -> 0.0
+                                            0.0 -> 4.0
+                                            4.0 -> 3.0
+                                            else -> 2.0
+                                        }
+                                        mutateSet { it.copy(rir = nextRir, rpe = 10.0 - nextRir) }
+                                    },
+                                    onTapFormCheck = {
+                                        val linkedRec = set.linkedForm?.recordId
+                                        if (linkedRec != null) {
+                                            onOpenLinkedAnalysis(linkedRec)
+                                        } else if (def.posePresetKey != null) {
+                                            onLaunchFormCheck(ex.id, sIdx, def.posePresetKey, false)
+                                        }
+                                    },
+                                    onLongPressLiveFormCheck = {
+                                        if (def.posePresetKey != null) {
+                                            onLaunchFormCheck(ex.id, sIdx, def.posePresetKey, true)
+                                        }
+                                    },
+                                    onToggleComplete = { completeSetWithSupersetAndPr(exIdx, sIdx) }
+                                )
                             }
                         )
                     }
@@ -740,6 +999,73 @@ fun TrainScreen(
                 }
             }
         }
+        } // end else (List View)
+    }
+
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+    )
+
+    // Accidental Touch Lock Overlay
+    if (touchLocked) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable(enabled = true) {},
+            contentAlignment = Alignment.Center
+        ) {
+            GymCard(
+                containerColor = GymColors.SurfaceContainer,
+                borderColor = GymColors.Primary,
+                modifier = Modifier.fillMaxWidth(0.75f)
+            ) {
+                Text("Screen Locked", style = MaterialTheme.typography.titleLarge, color = GymColors.OnSurface)
+                Text("Prevents accidental taps while lifting or filming.", style = MaterialTheme.typography.bodySmall, color = GymColors.OnSurfaceVariant)
+                GymPrimaryButton(text = "Unlock", onClick = { touchLocked = false }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+
+    StartCountdownOverlay(
+        visible = showStartCountdown,
+        onFinished = { showStartCountdown = false },
+        onCancel = { showStartCountdown = false }
+    )
+    } // end outer Box
+
+    // Weight Typo Guard Dialog
+    pendingTypo?.let { (exIdx, sIdx, warning) ->
+        AlertDialog(
+            onDismissRequest = { pendingTypo = null },
+            containerColor = GymColors.SurfaceContainer,
+            title = { Text("Check Weight", color = GymColors.OnSurface) },
+            text = { Text(warning.message, color = GymColors.OnSurfaceVariant) },
+            confirmButton = {
+                if (warning.suggestedKg != null) {
+                    Button(
+                        onClick = {
+                            val ex = active.exercises.getOrNull(exIdx)
+                            val s = ex?.sets?.getOrNull(sIdx)
+                            if (ex != null && s != null) {
+                                val updatedSets = ex.sets.toMutableList().apply { set(sIdx, s.copy(weightKg = warning.suggestedKg)) }
+                                val updatedExs = active.exercises.toMutableList().apply { set(exIdx, ex.copy(sets = updatedSets)) }
+                                onUpdateActiveSession(active.copy(exercises = updatedExs))
+                            }
+                            pendingTypo = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GymColors.Primary, contentColor = GymColors.OnPrimary)
+                    ) { Text("Use ${fmtWeight(warning.suggestedKg)} kg") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingTypo = null
+                    completeSetWithSupersetAndPr(exIdx, sIdx, skipTypoCheck = true)
+                }) { Text("Keep ${fmtWeight(warning.enteredKg)} kg", color = GymColors.OnSurfaceVariant) }
+            }
+        )
     }
 
     // === Add Exercise Modal ===
@@ -774,14 +1100,15 @@ fun TrainScreen(
         )
     }
 
-    // === Slot-Safe Swap Modal ===
+    // === Slot-Safe Swap Modal (shows planned backups first!) ===
     swapTargetIdx?.let { targetIdx ->
         val origEx = active.exercises.getOrNull(targetIdx)
         if (origEx != null) {
+            val backupDefs = origEx.backupExerciseIds.mapNotNull { catMap[it] }
             ExercisePickerDialog(
-                catalog = catalog,
+                catalog = if (backupDefs.isNotEmpty()) backupDefs + catalog.filter { d -> backupDefs.none { it.id == d.id } } else catalog,
                 place = place,
-                title = "Swap Exercise (keeps slot)",
+                title = if (backupDefs.isNotEmpty()) "Swap (${backupDefs.size} Planned Backup${if (backupDefs.size == 1) "" else "s"} Top)" else "Swap Exercise (keeps slot)",
                 onDismiss = { swapTargetIdx = null },
                 onSelect = { newDef ->
                     val updated = active.exercises.toMutableList()
@@ -789,7 +1116,9 @@ fun TrainScreen(
                         exerciseId = newDef.id,
                         swappedFromExerciseId = origEx.swappedFromExerciseId ?: origEx.exerciseId,
                         isUnilateral = newDef.isUnilateral,
-                        isPairedDumbbell = newDef.isPairedDumbbell
+                        isPairedDumbbell = newDef.isPairedDumbbell,
+                        logMode = newDef.logMode,
+                        unitOverride = newDef.unitOverride
                     )
                     onUpdateActiveSession(active.copy(exercises = updated))
                     swapTargetIdx = null
@@ -802,8 +1131,9 @@ fun TrainScreen(
     plateTargetWeight?.let { initW ->
         PlateCalculatorDialog(
             initialWeightKg = initW,
+            barWeightKg = plateTargetBarKg ?: (place.barDefaults["barbell"] ?: place.barWeightKg),
             place = place,
-            onDismiss = { plateTargetWeight = null }
+            onDismiss = { plateTargetWeight = null; plateTargetBarKg = null }
         )
     }
 
@@ -825,6 +1155,10 @@ fun TrainScreen(
     }
 
     if (showFinishConfirm) {
+        val savedRoutine = state.routines.firstOrNull { it.id == active.routineId }
+        val routineOffer = remember(active, savedRoutine) {
+            RoutineTemplateDiffEngine.computeOffer(active, savedRoutine)
+        }
         AlertDialog(
             onDismissRequest = { showFinishConfirm = false },
             containerColor = GymColors.SurfaceContainer,
@@ -832,9 +1166,23 @@ fun TrainScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Save ${active.totalCompletedWorkingSets()} completed working sets (${fmtWeight(active.totalVolumeKg())} kg) to your log?",
+                        "Save ${active.totalCompletedWorkingSets()} completed working sets (${UnitConverter.formatWeight(active.totalVolumeKg(), weightUnit)}) to your log?",
                         color = GymColors.OnSurfaceVariant
                     )
+                    if (routineOffer != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(GymColors.SurfaceContainerHigh)
+                                .clickable { applyRoutineUpdate = !applyRoutineUpdate }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Checkbox(checked = applyRoutineUpdate, onCheckedChange = { applyRoutineUpdate = it })
+                            Text(routineOffer.summary, style = MaterialTheme.typography.bodySmall, color = GymColors.OnSurface)
+                        }
+                    }
                     Text("Sleep (1–5)", style = MaterialTheme.typography.labelSmall, color = GymColors.OnSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         (1..5).forEach { n ->
@@ -853,9 +1201,15 @@ fun TrainScreen(
                 Button(
                     onClick = {
                         showFinishConfirm = false
-                        onFinishWorkout(finishSleep, finishEnergy)
+                        onFinishWorkout(
+                            finishSleep,
+                            finishEnergy,
+                            finishOverrideMs,
+                            if (applyRoutineUpdate) routineOffer?.updatedRoutine else null
+                        )
                         finishSleep = null
                         finishEnergy = null
+                        finishOverrideMs = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = GymColors.Primary, contentColor = GymColors.OnPrimary)
                 ) { Text("Save & Debrief") }
@@ -946,6 +1300,7 @@ private fun RoutineEditorDialog(
     var splitTag by remember { mutableStateOf(existing?.splitTag ?: "Custom") }
     val slots = remember { mutableStateListOf<RoutineExerciseSlot>().apply { addAll(existing?.slots ?: emptyList()) } }
     var pickOpen by remember { mutableStateOf(false) }
+    var backupPickerSlotIdx by remember { mutableStateOf<Int?>(null) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         GymCard(
@@ -993,6 +1348,36 @@ private fun RoutineEditorDialog(
                                 val next = when (slot.supersetGroupId) { null -> "A"; "A" -> "B"; else -> null }
                                 slots[idx] = slot.copy(supersetGroupId = next)
                             }
+                            TimerPill(slot.setScheme.label) {
+                                val all = SetScheme.entries
+                                val next = all[(all.indexOf(slot.setScheme) + 1) % all.size]
+                                slots[idx] = slot.copy(setScheme = next)
+                            }
+                            TimerPill(
+                                if (slot.backupExerciseIds.isEmpty()) "+ Backup"
+                                else "${slot.backupExerciseIds.size} Backup${if (slot.backupExerciseIds.size == 1) "" else "s"}"
+                            ) {
+                                backupPickerSlotIdx = idx
+                            }
+                        }
+                        if (slot.backupExerciseIds.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                slot.backupExerciseIds.forEach { bkId ->
+                                    val bkName = catMap[bkId]?.name ?: bkId
+                                    Text(
+                                        text = "$bkName ×",
+                                        style = GymMono.XSmall,
+                                        color = GymColors.Primary,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(GymColors.PrimaryContainer)
+                                            .clickable {
+                                                slots[idx] = slot.copy(backupExerciseIds = slot.backupExerciseIds - bkId)
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1032,6 +1417,22 @@ private fun RoutineEditorDialog(
                 pickOpen = false
             }
         )
+    }
+
+    backupPickerSlotIdx?.let { slotIdx ->
+        val slot = slots.getOrNull(slotIdx)
+        if (slot != null) {
+            ExercisePickerDialog(
+                catalog = catalog.filter { it.id != slot.exerciseId && it.id !in slot.backupExerciseIds },
+                place = GymPlace.COMMERCIAL_DEFAULT,
+                title = "Add Planned Backup",
+                onDismiss = { backupPickerSlotIdx = null },
+                onSelect = { def ->
+                    slots[slotIdx] = slot.copy(backupExerciseIds = (slot.backupExerciseIds + def.id).distinct())
+                    backupPickerSlotIdx = null
+                }
+            )
+        }
     }
 }
 
@@ -1121,29 +1522,62 @@ private fun SmallActionChip(
 @Composable
 private fun ActiveSetRow(
     set: WorkoutSet,
+    logMode: LogMode = LogMode.REPS,
+    displayUnit: WeightUnit = WeightUnit.KG,
+    showEffort: Boolean = true,
     isUnilateral: Boolean,
     ghostText: String?,
     hasPosePreset: Boolean,
     onCycleType: () -> Unit,
     onWeightChange: (Double) -> Unit,
     onRepsChange: (Int) -> Unit,
+    onDurationChange: (Int) -> Unit = {},
+    onCardioChange: (Double?, Double?) -> Unit = { _, _ -> },
+    onNoteChange: (String) -> Unit = {},
     onUnilateralChange: (Int, Int) -> Unit,
     onCycleRir: () -> Unit,
     onTapFormCheck: () -> Unit,
     onLongPressLiveFormCheck: () -> Unit,
     onToggleComplete: () -> Unit
 ) {
-    var weightText by remember(set.id, set.weightKg) {
-        mutableStateOf(if (set.weightKg == 0.0) "" else fmtWeight(set.weightKg))
+    val dispWeight = UnitConverter.kgToDisplay(set.weightKg, displayUnit)
+    var weightText by remember(set.id, set.weightKg, displayUnit) {
+        mutableStateOf(if (set.weightKg == 0.0) "" else fmtWeight(dispWeight))
     }
     var repsText by remember(set.id, set.reps) {
         mutableStateOf(if (set.reps == 0) "" else set.reps.toString())
+    }
+    var durSecText by remember(set.id, set.durationSec) {
+        mutableStateOf((set.durationSec ?: 0).takeIf { it > 0 }?.toString() ?: "")
+    }
+    var cardioMinText by remember(set.id, set.durationSec) {
+        mutableStateOf((set.durationSec ?: 0).takeIf { it > 0 }?.let { fmtWeight(it / 60.0) } ?: "")
+    }
+    var cardioDistText by remember(set.id, set.distanceKm) {
+        mutableStateOf(set.distanceKm?.takeIf { it > 0.0 }?.let { fmtWeight(it) } ?: "")
+    }
+    var cardioIncText by remember(set.id, set.inclinePct) {
+        mutableStateOf(set.inclinePct?.let { fmtWeight(it) } ?: "")
     }
     var leftText by remember(set.id, set.leftReps) {
         mutableStateOf((set.leftReps ?: set.reps).takeIf { it > 0 }?.toString() ?: "")
     }
     var rightText by remember(set.id, set.rightReps) {
         mutableStateOf((set.rightReps ?: set.reps).takeIf { it > 0 }?.toString() ?: "")
+    }
+    var holdRunning by remember(set.id) { mutableStateOf(false) }
+    var holdElapsedSec by remember(set.id) { mutableIntStateOf(set.durationSec ?: 0) }
+    var showNoteEditor by remember(set.id) { mutableStateOf(false) }
+
+    LaunchedEffect(holdRunning) {
+        if (holdRunning) {
+            while (holdRunning) {
+                delay(1000L)
+                holdElapsedSec += 1
+                durSecText = holdElapsedSec.toString()
+                onDurationChange(holdElapsedSec)
+            }
+        }
     }
 
     val rowBg = if (set.completed) GymColors.SuccessContainer.copy(alpha = 0.35f) else Color.Transparent
@@ -1178,66 +1612,135 @@ private fun ActiveSetRow(
                 )
             }
 
-            // Weight Input
-            CompactNumField(
-                value = weightText,
-                placeholder = ghostText?.substringBefore('×') ?: "0",
-                modifier = Modifier.weight(1f),
-                decimal = true
-            ) { txt ->
-                weightText = txt
-                txt.toDoubleOrNull()?.let { onWeightChange(it) }
-            }
-
-            // Reps Input (or split L/R for unilateral)
-            if (isUnilateral) {
-                Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    CompactNumField(
-                        value = leftText,
-                        placeholder = "L",
-                        modifier = Modifier.weight(1f),
-                        decimal = false
-                    ) { txt ->
-                        leftText = txt
-                        onUnilateralChange(txt.toIntOrNull() ?: 0, rightText.toIntOrNull() ?: 0)
-                    }
-                    CompactNumField(
-                        value = rightText,
-                        placeholder = "R",
-                        modifier = Modifier.weight(1f),
-                        decimal = false
-                    ) { txt ->
-                        rightText = txt
-                        onUnilateralChange(leftText.toIntOrNull() ?: 0, txt.toIntOrNull() ?: 0)
-                    }
+            // Primary input column (Weight in displayUnit, or Minutes for CARDIO)
+            if (logMode == LogMode.CARDIO) {
+                CompactNumField(
+                    value = cardioMinText,
+                    placeholder = "min",
+                    modifier = Modifier.weight(1f),
+                    decimal = true
+                ) { txt ->
+                    cardioMinText = txt
+                    txt.toDoubleOrNull()?.let { mins -> onDurationChange((mins * 60.0).roundToInt().coerceAtLeast(0)) }
                 }
             } else {
                 CompactNumField(
-                    value = repsText,
-                    placeholder = ghostText?.substringAfter('×') ?: "0",
+                    value = weightText,
+                    placeholder = ghostText?.substringBefore('×') ?: "0",
                     modifier = Modifier.weight(1f),
-                    decimal = false
+                    decimal = true
                 ) { txt ->
-                    repsText = txt
-                    txt.toIntOrNull()?.let { onRepsChange(it) }
+                    weightText = txt
+                    txt.toDoubleOrNull()?.let { v -> onWeightChange(UnitConverter.displayToKg(v, displayUnit)) }
                 }
             }
 
-            // RIR Pill
-            Box(
-                modifier = Modifier
-                    .width(42.dp)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(GymColors.SurfaceContainerHigh)
-                    .clickable(onClick = onCycleRir),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = set.rir?.let { if (it == 0.0) "0" else it.toInt().toString() } ?: "-",
-                    style = GymMono.Small,
-                    color = if ((set.rir ?: 5.0) <= 1.0) GymColors.Warning else GymColors.OnSurface
-                )
+            // Secondary input column (REPS / L-R / TIME SEC + hold toggle / CARDIO KM & %)
+            when {
+                logMode == LogMode.TIME -> {
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CompactNumField(
+                            value = durSecText,
+                            placeholder = "sec",
+                            modifier = Modifier.weight(1f),
+                            decimal = false
+                        ) { txt ->
+                            durSecText = txt
+                            val s = txt.toIntOrNull() ?: 0
+                            holdElapsedSec = s
+                            onDurationChange(s)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (holdRunning) GymColors.WarningContainer else GymColors.PrimaryContainer)
+                                .clickable { holdRunning = !holdRunning }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (holdRunning) "Stop" else "Go",
+                                style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (holdRunning) GymColors.Warning else GymColors.Primary
+                            )
+                        }
+                    }
+                }
+                logMode == LogMode.CARDIO -> {
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        CompactNumField(
+                            value = cardioDistText,
+                            placeholder = "km",
+                            modifier = Modifier.weight(1f),
+                            decimal = true
+                        ) { txt ->
+                            cardioDistText = txt
+                            onCardioChange(txt.toDoubleOrNull(), cardioIncText.toDoubleOrNull())
+                        }
+                        CompactNumField(
+                            value = cardioIncText,
+                            placeholder = "%",
+                            modifier = Modifier.weight(0.8f),
+                            decimal = true
+                        ) { txt ->
+                            cardioIncText = txt
+                            onCardioChange(cardioDistText.toDoubleOrNull(), txt.toDoubleOrNull())
+                        }
+                    }
+                }
+                isUnilateral -> {
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        CompactNumField(
+                            value = leftText,
+                            placeholder = "L",
+                            modifier = Modifier.weight(1f),
+                            decimal = false
+                        ) { txt ->
+                            leftText = txt
+                            onUnilateralChange(txt.toIntOrNull() ?: 0, rightText.toIntOrNull() ?: 0)
+                        }
+                        CompactNumField(
+                            value = rightText,
+                            placeholder = "R",
+                            modifier = Modifier.weight(1f),
+                            decimal = false
+                        ) { txt ->
+                            rightText = txt
+                            onUnilateralChange(leftText.toIntOrNull() ?: 0, txt.toIntOrNull() ?: 0)
+                        }
+                    }
+                }
+                else -> {
+                    CompactNumField(
+                        value = repsText,
+                        placeholder = ghostText?.substringAfter('×') ?: "0",
+                        modifier = Modifier.weight(1f),
+                        decimal = false
+                    ) { txt ->
+                        repsText = txt
+                        txt.toIntOrNull()?.let { onRepsChange(it) }
+                    }
+                }
+            }
+
+            // RIR Pill (module-gated by EFFORT)
+            if (showEffort) {
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(GymColors.SurfaceContainerHigh)
+                        .clickable(onClick = onCycleRir),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = set.rir?.let { if (it == 0.0) "0" else it.toInt().toString() } ?: "-",
+                        style = GymMono.Small,
+                        color = if ((set.rir ?: 5.0) <= 1.0) GymColors.Warning else GymColors.OnSurface
+                    )
+                }
             }
 
             // 1-Tap AI Form Check (shows score badge if analyzed)
@@ -1281,7 +1784,10 @@ private fun ActiveSetRow(
                     .height(34.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (set.completed) GymColors.Success else GymColors.SurfaceContainerHigh)
-                    .clickable(onClick = onToggleComplete),
+                    .clickable(onClick = {
+                        holdRunning = false
+                        onToggleComplete()
+                    }),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1293,40 +1799,57 @@ private fun ActiveSetRow(
             }
         }
 
-        // PR Badges + Linked Form VBT Note
+        // PR Badges + Linked Form VBT Note + Per-Set Note Toggle
         val linked = set.linkedForm
-        if (set.prBadges.isNotEmpty() || linked != null || hasPosePreset) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.padding(start = 40.dp)
-            ) {
-                set.prBadges.forEach { pr ->
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(GymColors.PrimaryContainer)
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    ) {
-                        Text(pr.label, style = GymMono.XSmall.copy(fontSize = 9.sp), color = GymColors.Primary)
-                    }
-                }
-                if (linked != null) {
-                    val vTxt = linked.velocityLossPct?.let { "Vel -${it.roundToInt()}%" } ?: ""
-                    val rTxt = linked.estimatedRir?.let { "≈${it.toInt()} RIR" } ?: ""
-                    val meta = listOf(vTxt, rTxt).filter { it.isNotBlank() }.joinToString(" • ")
-                    if (meta.isNotBlank()) {
-                        Text(meta, style = GymMono.XSmall.copy(fontSize = 9.5.sp), color = GymColors.Primary)
-                    }
-                } else if (hasPosePreset && !set.completed) {
-                    Text(
-                        text = "Live cam",
-                        style = GymMono.XSmall.copy(fontSize = 9.5.sp),
-                        color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.clickable(onClick = onLongPressLiveFormCheck)
-                    )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(start = 40.dp)
+        ) {
+            set.prBadges.forEach { pr ->
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(GymColors.PrimaryContainer)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(pr.label, style = GymMono.XSmall.copy(fontSize = 9.sp), color = GymColors.Primary)
                 }
             }
+            if (linked != null) {
+                val vTxt = linked.velocityLossPct?.let { "Vel -${it.roundToInt()}%" } ?: ""
+                val rTxt = linked.estimatedRir?.let { "≈${it.toInt()} RIR" } ?: ""
+                val meta = listOf(vTxt, rTxt).filter { it.isNotBlank() }.joinToString(" • ")
+                if (meta.isNotBlank()) {
+                    Text(meta, style = GymMono.XSmall.copy(fontSize = 9.5.sp), color = GymColors.Primary)
+                }
+            } else if (hasPosePreset && !set.completed) {
+                Text(
+                    text = "Live cam",
+                    style = GymMono.XSmall.copy(fontSize = 9.5.sp),
+                    color = GymColors.OnSurfaceVariant,
+                    modifier = Modifier.clickable(onClick = onLongPressLiveFormCheck)
+                )
+            }
+            Text(
+                text = if (set.note.isNotBlank()) "Note: ${set.note.take(24)}" else "+ Note",
+                style = GymMono.XSmall.copy(fontSize = 9.5.sp),
+                color = if (set.note.isNotBlank()) GymColors.Primary else GymColors.OnSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.clickable { showNoteEditor = !showNoteEditor }
+            )
+        }
+
+        if (showNoteEditor) {
+            OutlinedTextField(
+                value = set.note,
+                onValueChange = onNoteChange,
+                placeholder = { Text("Set note (e.g. paused bottom, belt on)", style = GymMono.XSmall) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 40.dp, end = 4.dp, top = 2.dp)
+            )
         }
     }
 }
@@ -1375,13 +1898,14 @@ private fun CompactNumField(
 @Composable
 private fun PlateCalculatorDialog(
     initialWeightKg: Double,
+    barWeightKg: Double = 20.0,
     place: GymPlace,
     onDismiss: () -> Unit
 ) {
     var targetText by remember { mutableStateOf(fmtWeight(initialWeightKg)) }
     val targetKg = targetText.toDoubleOrNull() ?: initialWeightKg
-    val sol = remember(targetKg, place) {
-        PlateSolver.solve(targetKg, place.barWeightKg, place.plateInventory)
+    val sol = remember(targetKg, barWeightKg, place) {
+        PlateSolver.solve(targetKg, barWeightKg, place.plateInventory)
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1395,7 +1919,7 @@ private fun PlateCalculatorDialog(
                 GymIconCircleButton(icon = GymIcons.Close, contentDescription = "Close", onClick = onDismiss, size = 32.dp)
             }
             Text(
-                text = "${place.name} • ${fmtWeight(place.barWeightKg)} kg bar • Quarter-unit exact solver",
+                text = "${place.name} • ${fmtWeight(barWeightKg)} kg bar • Quarter-unit exact solver",
                 style = GymMono.XSmall,
                 color = GymColors.OnSurfaceVariant
             )

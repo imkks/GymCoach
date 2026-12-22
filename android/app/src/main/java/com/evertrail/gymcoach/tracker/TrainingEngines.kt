@@ -704,8 +704,13 @@ object StructuralBalanceEngine {
                     if (ex.exerciseId !in ids) continue
                     val def = catMap[ex.exerciseId] ?: continue
                     for (set in ex.completedWorkingSets()) {
-                        // Add stamped session bodyweight for weighted bodyweight lifts (dips, pull-ups)
-                        val load = if (def.isBodyweight) s.bodyweightKg + set.weightKg else set.weightKg
+                        // Weighted/assisted bodyweight math using stamped session bodyweight
+                        val load = com.evertrail.gymcoach.domain.workout.AssistedBodyweightMath.effectiveLoadKg(
+                            setWeightKg = set.weightKg,
+                            sessionBodyweightKg = s.bodyweightKg,
+                            isBodyweight = def.isBodyweight,
+                            isAssisted = def.isAssisted
+                        )
                         val est = RpeE1rm.estimate1Rm(load, set.reps, set.rpe, set.rir, ex.isUnilateral, set.leftReps, set.rightReps) ?: continue
                         if (best == null || est > best) best = est
                     }
@@ -893,6 +898,52 @@ data class CsvImportResult(
 )
 
 object MultiFormatCsvImporter {
+    private val DATE_FORMATTERS: List<java.time.format.DateTimeFormatter> = listOf(
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("MM/dd/yyyy HH:mm:ss", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm", java.util.Locale.US)
+    )
+    private val DATE_ONLY_FORMATTERS: List<java.time.format.DateTimeFormatter> = listOf(
+        java.time.format.DateTimeFormatter.ISO_LOCAL_DATE,
+        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("MM/dd/yyyy", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", java.util.Locale.US),
+        java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd", java.util.Locale.US)
+    )
+
+    /** Parses ISO, Strong, Hevy, and common locale date strings into epoch ms; null if unparseable. */
+    fun parseDateToEpochMs(raw: String?): Long? {
+        val cleaned = raw?.trim()?.trim('"').orEmpty()
+        if (cleaned.isEmpty()) return null
+        val zone = java.time.ZoneId.systemDefault()
+        // ISO Offset / Zoned timestamps
+        runCatching { return java.time.OffsetDateTime.parse(cleaned).toInstant().toEpochMilli() }
+        runCatching { return java.time.ZonedDateTime.parse(cleaned).toInstant().toEpochMilli() }
+        runCatching { return java.time.LocalDateTime.parse(cleaned).atZone(zone).toInstant().toEpochMilli() }
+        // Date + time patterns
+        for (fmt in DATE_FORMATTERS) {
+            runCatching {
+                return java.time.LocalDateTime.parse(cleaned, fmt).atZone(zone).toInstant().toEpochMilli()
+            }
+        }
+        // Date-only patterns (also test first 10 chars for ISO prefix like "2026-12-01 ...")
+        val candidates = if (cleaned.length >= 10) listOf(cleaned, cleaned.take(10)) else listOf(cleaned)
+        for (cand in candidates) {
+            for (fmt in DATE_ONLY_FORMATTERS) {
+                runCatching {
+                    return java.time.LocalDate.parse(cand, fmt).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                }
+            }
+        }
+        return null
+    }
+
     fun parseCsv(csvText: String, catalog: List<ExerciseDef>): CsvImportResult {
         val lines = csvText.lines().map { it.trim() }.filter { it.isNotBlank() }
         if (lines.size < 2) return CsvImportResult("Unknown", emptyList(), 0, emptySet())
@@ -925,6 +976,7 @@ object MultiFormatCsvImporter {
         val isLbs = weightIdx >= 0 && headers[weightIdx].contains("lb")
 
         val grouped = linkedMapOf<String, MutableList<Pair<ExerciseDef, WorkoutSet>>>()
+        val parsedTimestamps = mutableMapOf<String, Long>()
         val unmatched = linkedSetOf<String>()
         var importedSets = 0
 
@@ -937,9 +989,18 @@ object MultiFormatCsvImporter {
                 unmatched.add(rawEx)
                 continue
             }
-            val rawDate = cols.getOrNull(dateIdx)?.take(10).orEmpty().ifBlank { "Imported" }
+            val rawDateFull = cols.getOrNull(dateIdx).orEmpty().trim()
+            val parsedMs = parseDateToEpochMs(rawDateFull)
+            val rawDateKey = rawDateFull.ifBlank { "Imported" }
             val rawTitle = cols.getOrNull(titleIdx).orEmpty().ifBlank { "Imported Workout" }
-            val key = "$rawDate|$rawTitle"
+            val dateBucket = if (parsedMs != null && rawDateFull.length >= 10) {
+                java.time.Instant.ofEpochMilli(parsedMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+            } else rawDateKey.take(10)
+            val key = "$dateBucket|$rawTitle"
+            if (parsedMs != null && !parsedTimestamps.containsKey(key)) {
+                parsedTimestamps[key] = parsedMs
+            }
+
             val rawW = cols.getOrNull(weightIdx)?.toDoubleOrNull() ?: 0.0
             val wKg = round((if (isLbs) rawW * 0.45359237 else rawW) * 10.0) / 10.0
             val reps = cols.getOrNull(repsIdx)?.toDoubleOrNull()?.roundToInt() ?: 0
@@ -961,15 +1022,16 @@ object MultiFormatCsvImporter {
                 rpe = rpe,
                 rir = rir,
                 completed = true,
-                completedAtMs = System.currentTimeMillis()
+                completedAtMs = parsedMs ?: System.currentTimeMillis()
             )
             grouped.getOrPut(key) { mutableListOf() }.add(matched to set)
             importedSets++
         }
 
-        val baseTime = System.currentTimeMillis() - grouped.size * 86_400_000L
+        val fallbackBaseTime = System.currentTimeMillis() - grouped.size * 86_400_000L
         val sessions = grouped.entries.mapIndexed { sIdx, (key, items) ->
             val title = key.substringAfter('|')
+            val startedMs = parsedTimestamps[key] ?: (fallbackBaseTime + sIdx * 86_400_000L)
             val byEx = items.groupBy { it.first.id }
             val exList = byEx.entries.mapIndexed { eIdx, (_, pairs) ->
                 val def = pairs.first().first
@@ -985,13 +1047,13 @@ object MultiFormatCsvImporter {
                 )
             }
             WorkoutSession(
-                id = "imp_sess_$sIdx",
+                id = "imp_sess_${startedMs}_$sIdx",
                 name = title,
-                startedAtMs = baseTime + sIdx * 86_400_000L,
-                finishedAtMs = baseTime + sIdx * 86_400_000L + 3_600_000L,
+                startedAtMs = startedMs,
+                finishedAtMs = startedMs + 3_600_000L,
                 exercises = exList
             )
-        }
+        }.sortedBy { it.startedAtMs }
         return CsvImportResult(format, sessions, importedSets, unmatched)
     }
 
