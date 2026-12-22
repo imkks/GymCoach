@@ -1,18 +1,18 @@
 package com.evertrail.gymcoach.ui.screens
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,7 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
@@ -42,7 +42,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -68,7 +67,6 @@ import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
 import com.evertrail.gymcoach.ui.components.SectionHeader
 import com.evertrail.gymcoach.ui.components.StatBlock
-import com.evertrail.gymcoach.ui.components.TelemetryLabel
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymTokens
@@ -79,9 +77,9 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Body metrics (Batch 3): latest-value summary cards per metric, a weight
- * trend chart, and history for the selected metric with add/edit/delete.
- * Navigation is the coordinator's concern; this screen is self-contained.
+ * Body metrics: merged weight hero + trend, latest measurements for logged
+ * types, history for the selected metric with add/edit/delete, and a
+ * sticky Add entry bar. Navigation is the coordinator's concern.
  */
 @Composable
 fun BodyMetricsScreen(
@@ -93,59 +91,26 @@ fun BodyMetricsScreen(
     var editingEntry by remember { mutableStateOf<BodyMetricEntity?>(null) }
     var pendingDelete by remember { mutableStateOf<BodyMetricEntity?>(null) }
 
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(
             start = GymTokens.Spacing.ScreenPadding,
             end = GymTokens.Spacing.ScreenPadding,
             top = 20.dp,
-            bottom = 24.dp
+            // Clear the sticky Add entry bar.
+            bottom = 96.dp
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Body Metrics",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = GymColors.OnSurface
-                    )
-                    Row(
-                        modifier = Modifier
-                            .clip(GymTokens.Shape.Pill)
-                            .background(GymColors.SurfaceContainerHigh)
-                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Pill)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = GymIcons.Lock,
-                            contentDescription = null,
-                            tint = GymColors.Primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "On-device private",
-                            style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
-                            color = GymColors.OnSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Text(
-                    text = "Track weight and measurements over time.",
-                    style = GymMono.Small,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
+            Text(
+                text = "Body Metrics",
+                style = MaterialTheme.typography.headlineLarge,
+                color = GymColors.OnSurface
+            )
         }
 
         if (state.isLoading) {
@@ -165,21 +130,20 @@ fun BodyMetricsScreen(
                     title = "No measurements yet",
                     body = "Log your weight or a circumference to start " +
                         "seeing trends here.",
-                    icon = GymIcons.Ruler,
-                    telemetryLabel = "BODY METRICS",
-                    actionLabel = "Add entry",
-                    onAction = { showAddDialog = true }
+                    icon = GymIcons.Ruler
                 )
             }
         } else {
-            if (state.latestPerType[BodyMetricType.WEIGHT] != null) {
-                item { LatestWeightHero(state = state) }
+            item { WeightCard(state = state) }
+            val loggedOthers = BodyMetricType.entries.filter {
+                it != BodyMetricType.WEIGHT && state.latestPerType[it] != null
             }
-            item { WeightTrendCard(state = state) }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(title = "Latest measurements")
-                    LatestSummaryGrid(state = state, onSelectType = viewModel::selectType)
+            if (loggedOthers.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionHeader(title = "Latest measurements")
+                        LatestMeasurementsList(state = state, types = loggedOthers)
+                    }
                 }
             }
         }
@@ -207,11 +171,8 @@ fun BodyMetricsScreen(
                 item {
                     EmptyState(
                         title = "No ${state.selectedType.label.lowercase()} entries yet",
-                        body = "Tap “Add entry” to log your first one.",
-                        icon = GymIcons.Ruler,
-                        telemetryLabel = state.selectedType.label.uppercase(),
-                        actionLabel = "Add entry",
-                        onAction = { showAddDialog = true }
+                        body = "Tap “Add entry” below to log your first one.",
+                        icon = GymIcons.Ruler
                     )
                 }
             } else {
@@ -223,17 +184,29 @@ fun BodyMetricsScreen(
                     )
                 }
             }
-
-            // One-thumb primary action at the bottom of the scroll.
-            item(key = "add-entry") {
-                GymPrimaryButton(
-                    text = "Add entry",
-                    icon = GymIcons.Add,
-                    onClick = { showAddDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
         }
+    }
+
+    if (!state.isLoading) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(GymColors.Background)
+                .navigationBarsPadding()
+                .padding(
+                    horizontal = GymTokens.Spacing.ScreenPadding,
+                    vertical = 12.dp
+                )
+        ) {
+            GymPrimaryButton(
+                text = "Add entry",
+                icon = GymIcons.Add,
+                onClick = { showAddDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
     }
 
     if (showAddDialog) {
@@ -311,14 +284,23 @@ fun BodyMetricsScreen(
 }
 
 /**
- * Latest-bodyweight hero (Stitch): huge tabular value, delta vs previous
- * and vs 30 days ago, recorded date. Only rendered when weight exists.
+ * Merged bodyweight hero + trend: latest value, one delta line
+ * (vs previous and vs 30 days, stated once), borderless chart.
  */
 @Composable
-private fun LatestWeightHero(state: BodyMetricsUiState) {
-    val latest = state.latestPerType[BodyMetricType.WEIGHT] ?: return
+private fun WeightCard(state: BodyMetricsUiState) {
+    val latest = state.latestPerType[BodyMetricType.WEIGHT]
+    val points = state.weightTrend
     GymCard(contentPadding = PaddingValues(16.dp)) {
         SectionHeader(title = "Bodyweight")
+        if (latest == null) {
+            Text(
+                text = "Log your weight to see the trend here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant
+            )
+            return@GymCard
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -334,167 +316,92 @@ private fun LatestWeightHero(state: BodyMetricsUiState) {
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                TelemetryLabel(text = formatMetricDate(latest.recordedAt))
-                state.deltaVsPreviousPerType[BodyMetricType.WEIGHT]?.let { delta ->
+                Text(
+                    text = formatMetricDate(latest.recordedAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+                val deltas = buildList {
+                    state.deltaVsPreviousPerType[BodyMetricType.WEIGHT]?.let {
+                        add("${formatDelta(it)} kg vs prev")
+                    }
+                    state.weightDeltaVs30Days?.let {
+                        add("${formatDelta(it)} kg / 30d")
+                    }
+                }
+                if (deltas.isNotEmpty()) {
                     Text(
-                        text = "${formatDelta(delta)} kg vs prev",
-                        style = GymMono.Small.copy(fontWeight = FontWeight.Bold),
+                        text = deltas.joinToString("  ·  "),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
                         color = GymColors.Primary,
                         maxLines = 1
                     )
                 }
-                state.weightDeltaVs30Days?.let { delta ->
-                    Text(
-                        text = "${formatDelta(delta)} kg / 30d",
-                        style = GymMono.Small,
-                        color = GymColors.OnSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
             }
         }
-    }
-}
-
-/** Two-column grid of latest-value cards; tapping one selects that metric. */
-@Composable
-private fun LatestSummaryGrid(
-    state: BodyMetricsUiState,
-    onSelectType: (BodyMetricType) -> Unit
-) {
-    // Weight already has the hero above; don't repeat it in the grid.
-    val gridTypes = if (state.latestPerType[BodyMetricType.WEIGHT] != null) {
-        BodyMetricType.entries.filter { it != BodyMetricType.WEIGHT }
-    } else {
-        BodyMetricType.entries
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        gridTypes.chunked(2).forEach { rowTypes ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                rowTypes.forEach { type ->
-                    val latest = state.latestPerType[type]
-                    val selected = type == state.selectedType
-                    GymCard(
-                        modifier = Modifier.weight(1f),
-                        containerColor = if (selected) {
-                            GymColors.PrimaryContainer
-                        } else {
-                            GymColors.SurfaceContainer
-                        },
-                        borderColor = if (selected) {
-                            GymColors.Primary
-                        } else {
-                            GymColors.OutlineVariant
-                        },
-                        onClick = { onSelectType(type) },
-                        contentPadding = PaddingValues(14.dp)
-                    ) {
-                        if (latest == null) {
-                            TelemetryLabel(text = type.label)
-                            Text(
-                                text = "—",
-                                style = GymTokens.Type.StatNumberCompact,
-                                color = GymColors.OnSurfaceVariant
-                            )
-                            TelemetryLabel(text = "Not logged")
-                        } else {
-                            StatBlock(
-                                label = type.label,
-                                value = formatMetricValue(latest.value),
-                                unit = type.unit,
-                                compact = true
-                            )
-                            val delta = state.deltaVsPreviousPerType[type]
-                            Text(
-                                text = if (delta != null) {
-                                    "${formatDelta(delta)} ${type.unit} vs prev"
-                                } else {
-                                    formatMetricDate(latest.recordedAt)
-                                },
-                                style = GymMono.XSmall.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (delta != null) {
-                                    GymColors.Primary
-                                } else {
-                                    GymColors.OnSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (rowTypes.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun WeightTrendCard(state: BodyMetricsUiState) {
-    val points = state.weightTrend
-    GymCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SectionHeader(title = "Weight trend", modifier = Modifier.weight(1f))
-            state.weightDeltaVs30Days?.let { delta ->
-                Box(
-                    modifier = Modifier
-                        .clip(GymTokens.Shape.Pill)
-                        .background(GymColors.PrimaryContainer)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "${formatDelta(delta)} kg / 30d",
-                        style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
-                        color = GymColors.OnPrimaryContainer,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        when {
-            points.isEmpty() -> Text(
-                text = "Log your weight to see the trend here.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = GymColors.OnSurfaceVariant
-            )
-            points.size == 1 -> {
-                TrendChartFrame(points = points)
+        if (points.isNotEmpty()) {
+            WeightTrendChart(points = points)
+            if (points.size == 1) {
                 Text(
                     text = "One entry so far — add another weigh-in to see a trend line.",
                     style = MaterialTheme.typography.bodySmall,
                     color = GymColors.OnSurfaceVariant
                 )
             }
-            else -> {
-                TrendChartFrame(points = points)
-                Text(
-                    text = "Weight moves daily. Judge the trend, not a single weigh-in.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
         }
     }
 }
 
-/** Inset frame around the weight trend chart. */
+/**
+ * Latest values for logged non-weight types as quiet divider rows.
+ * Display only — the type chips below are the single selector, and
+ * unlogged types are reachable from the Add entry dialog.
+ */
 @Composable
-private fun TrendChartFrame(points: List<BodyMetricEntity>) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(GymTokens.Shape.Medium)
-            .background(GymColors.SurfaceContainerLow)
-            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-        WeightTrendChart(points = points)
+private fun LatestMeasurementsList(
+    state: BodyMetricsUiState,
+    types: List<BodyMetricType>
+) {
+    GymCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        types.forEachIndexed { index, type ->
+            val latest = state.latestPerType[type] ?: return@forEachIndexed
+            if (index > 0) HorizontalDivider(color = GymColors.OutlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = type.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
+                    )
+                    Text(
+                        text = state.deltaVsPreviousPerType[type]?.let { delta ->
+                            "${formatDelta(delta)} ${type.unit} vs prev"
+                        } ?: formatMetricDate(latest.recordedAt),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "${formatMetricValue(latest.value)} ${type.unit}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -616,9 +523,18 @@ private fun WeightTrendChart(points: List<BodyMetricEntity>) {
 @Composable
 private fun SelectedDeltaLine(state: BodyMetricsUiState) {
     val unit = state.selectedType.unit
-    val parts = buildList {
-        state.selectedDeltaVsPrevious?.let { add("${formatDelta(it)} $unit vs previous") }
-        state.selectedDeltaVs30Days?.let { add("${formatDelta(it)} $unit vs 30 days ago") }
+    // Weight deltas live in the merged weight card; don't repeat them here.
+    val parts = if (state.selectedType == BodyMetricType.WEIGHT) {
+        emptyList()
+    } else {
+        buildList {
+            state.selectedDeltaVsPrevious?.let {
+                add("${formatDelta(it)} $unit vs previous")
+            }
+            state.selectedDeltaVs30Days?.let {
+                add("${formatDelta(it)} $unit vs 30 days ago")
+            }
+        }
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -643,12 +559,12 @@ private fun HistoryRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    GymCard(
-        onClick = onEdit,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-    ) {
+    Column {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onEdit)
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -673,7 +589,11 @@ private fun HistoryRow(
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
-                TelemetryLabel(text = formatMetricDate(entry.recordedAt))
+                Text(
+                    text = formatMetricDate(entry.recordedAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
                 if (entry.notes.isNotBlank()) {
                     Text(
                         text = entry.notes,
@@ -692,6 +612,7 @@ private fun HistoryRow(
                 iconTint = GymColors.OnSurfaceVariant
             )
         }
+        HorizontalDivider(color = GymColors.OutlineVariant)
     }
 }
 

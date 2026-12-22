@@ -76,6 +76,7 @@ fun ProfileEngineLabScreen(
     extraContent: @Composable () -> Unit = {}
 ) {
     var showOverrides by remember { mutableStateOf(false) }
+    var showEngineLabExpanded by remember { mutableStateOf(false) }
     var showKeyInput by remember { mutableStateOf(!hasEnvKey && deepseekKey.isBlank()) }
 
     val jsonValidationError = remember(overridesText) {
@@ -98,157 +99,168 @@ fun ProfileEngineLabScreen(
             .padding(top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Header
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = if (showEngineLab) "Profile & Engine Lab" else "Profile",
-                style = MaterialTheme.typography.headlineLarge,
-                color = GymColors.OnSurface
-            )
-            Text(
-                text = if (showEngineLab) {
-                    "Body calibration, on-device pose runtimes, and coach diagnostics"
-                } else {
-                    "Body calibration and training preferences"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
-            if (showEngineLab) {
-                TelemetryLabel(text = "Engine Lab · Debug / Advanced", color = GymTokens.Palette.Volt)
-            }
-        }
+        Text(
+            text = "Profile",
+            style = MaterialTheme.typography.headlineLarge,
+            color = GymColors.OnSurface
+        )
 
         extraContent()
 
-        // Tools (Batch 3): calculators + body metrics
-        GymCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SectionHeader(title = "Settings · Tools")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    GymPrimaryButton(
-                        text = "Calculators",
-                        onClick = onOpenCalculators,
-                        modifier = Modifier.weight(1f)
+        // Settings list: navigation rows, no primary button, no cards.
+        GymCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            SettingsRow(
+                title = "Calculators",
+                subtitle = "1RM, plates, warm-ups, BMI/TDEE, protein",
+                onClick = onOpenCalculators
+            )
+            HorizontalDivider(color = GymColors.OutlineVariant)
+            SettingsRow(
+                title = "Body metrics",
+                subtitle = "Weight and measurement tracking",
+                onClick = onOpenBodyMetrics
+            )
+            HorizontalDivider(color = GymColors.OutlineVariant)
+            SettingsRow(
+                title = "Body scan",
+                subtitle = if (bodyProfile != null) {
+                    String.format(
+                        Locale.US,
+                        "%.0f cm • Femur/Torso %.2f • Yaw ±25°",
+                        bodyProfile.heightCm,
+                        bodyProfile.thighToTorso
                     )
-                    GymSecondaryButton(
-                        text = "Body metrics",
-                        onClick = onOpenBodyMetrics,
-                        modifier = Modifier.weight(1f)
+                } else {
+                    "Not set — run a 5s scan to calibrate femur/torso ratios"
+                },
+                trailingLabel = if (bodyProfile != null) "Re-scan" else "Setup",
+                onClick = onOpenBodyScan
+            )
+        }
+
+        // Training Style Control
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(title = "Training Style (Tempo)")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GymColors.SurfaceContainerLow)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TrainingStyle.entries.forEach { style ->
+                    val selected = trainingStyle == style
+                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+                    val segBg by animateColorAsState(
+                        if (selected) GymColors.Primary else Color.Transparent,
+                        animationSpec = animSpec, label = "styleBg"
                     )
+                    val segFg by animateColorAsState(
+                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                        animationSpec = animSpec, label = "styleFg"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(segBg)
+                            .clickable { onTrainingStyleChange(style) }
+                            .semantics { role = Role.Tab; this.selected = selected }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = style.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = segFg
+                        )
+                    }
                 }
-                Text(
-                    text = "1RM, plates, warm-ups, BMI/TDEE, protein — plus weight and measurement tracking.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
-                )
             }
         }
 
-        // Active Body Profile Card
-        GymCard {
+        // Video Analysis Quality Control
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(title = "Video Analysis Quality")
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GymColors.SurfaceContainerLow)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                AnalysisQuality.entries.forEach { quality ->
+                    val selected = analysisQuality == quality
+                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+                    val segBg by animateColorAsState(
+                        if (selected) GymColors.Primary else Color.Transparent,
+                        animationSpec = animSpec, label = "qualityBg"
+                    )
+                    val segFg by animateColorAsState(
+                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                        animationSpec = animSpec, label = "qualityFg"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(segBg)
+                            .clickable { onAnalysisQualityChange(quality) }
+                            .semantics { role = Role.Tab; this.selected = selected }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (bodyProfile != null) GymIcons.CheckCircle else GymIcons.Warning,
-                            contentDescription = null,
-                            tint = if (bodyProfile != null) GymTokens.Palette.Volt else GymTokens.Palette.OnSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
                         Text(
-                            text = if (bodyProfile != null) "Active Body Profile" else "Body Profile Not Set",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = GymColors.OnSurface
+                            text = quality.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = segFg
                         )
                     }
-                    Text(
-                        text = if (bodyProfile != null) {
-                            String.format(
-                                Locale.US,
-                                "%.0f cm • Femur/Torso %.2f • Yaw ±25°",
-                                bodyProfile.heightCm,
-                                bodyProfile.thighToTorso
-                            )
-                        } else {
-                            "Run a 5s scan to calibrate femur/torso ratios"
-                        },
-                        style = GymMono.Small,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = GymTokens.Size.MinTouchTarget)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(GymColors.SurfaceContainerHigh)
-                        .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenBodyScan)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = if (bodyProfile != null) "Re-scan" else "Setup",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = GymColors.OnSurface
-                    )
                 }
             }
         }
 
         if (showEngineLab) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SectionHeader(title = "Engine Lab", modifier = Modifier.weight(1f))
-                Box(
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(GymTokens.Palette.VoltContainer)
-                        .border(1.dp, GymTokens.Palette.Volt, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = GymTokens.Size.MinTouchTarget)
+                        .clickable { showEngineLabExpanded = !showEngineLabExpanded }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "DEBUG",
-                        style = GymMono.XSmall,
-                        color = GymTokens.Palette.OnVoltContainer
+                        text = "Engine Lab (debug)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
+                    )
+                    Icon(
+                        imageVector = if (showEngineLabExpanded) {
+                            GymIcons.ChevronUp
+                        } else {
+                            GymIcons.ChevronDown
+                        },
+                        contentDescription = if (showEngineLabExpanded) {
+                            "Collapse Engine Lab"
+                        } else {
+                            "Expand Engine Lab"
+                        },
+                        tint = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-            }
-            Text(
-                text = "Engine Lab is for diagnostics. Scores still show confidence and what was not measured.",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
-            // Calibration telemetry row (real state only)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                TelemetryLabel(text = "Camera calibration")
-                Text(
-                    text = if (bodyProfile != null) "Body scan calibrated" else "Not calibrated",
-                    style = GymMono.Small,
-                    color = if (bodyProfile != null) GymTokens.Palette.Volt else GymColors.OnSurfaceVariant
-                )
-            }
-        }
+                AnimatedVisibility(
+                    visible = showEngineLabExpanded,
+                    enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
+                    exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         // On-Device Pose Engine Picker
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeader(title = "On-Device Pose Engine")
@@ -266,7 +278,7 @@ fun ProfileEngineLabScreen(
                         animationSpec = animSpec, label = "engineBg"
                     )
                     val cardBorder by animateColorAsState(
-                        if (selected) GymColors.Primary else GymColors.OutlineVariant,
+                        if (selected) GymColors.Primary else Color.Transparent,
                         animationSpec = animSpec, label = "engineBorder"
                     )
                     Row(
@@ -330,7 +342,6 @@ fun ProfileEngineLabScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(GymColors.SurfaceContainerLow)
-                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -366,97 +377,7 @@ fun ProfileEngineLabScreen(
             }
         }
 
-        } // end Engine Lab: pose engine + accelerator
 
-        // Training Style Control
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader(title = "Training Style (Tempo)")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(GymColors.SurfaceContainerLow)
-                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TrainingStyle.entries.forEach { style ->
-                    val selected = trainingStyle == style
-                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
-                    val segBg by animateColorAsState(
-                        if (selected) GymColors.Primary else Color.Transparent,
-                        animationSpec = animSpec, label = "styleBg"
-                    )
-                    val segFg by animateColorAsState(
-                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
-                        animationSpec = animSpec, label = "styleFg"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(segBg)
-                            .clickable { onTrainingStyleChange(style) }
-                            .semantics { role = Role.Tab; this.selected = selected }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = style.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = segFg
-                        )
-                    }
-                }
-            }
-        }
-
-        // Video Analysis Quality Control
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader(title = "Video Analysis Quality")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(GymColors.SurfaceContainerLow)
-                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                AnalysisQuality.entries.forEach { quality ->
-                    val selected = analysisQuality == quality
-                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
-                    val segBg by animateColorAsState(
-                        if (selected) GymColors.Primary else Color.Transparent,
-                        animationSpec = animSpec, label = "qualityBg"
-                    )
-                    val segFg by animateColorAsState(
-                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
-                        animationSpec = animSpec, label = "qualityFg"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(segBg)
-                            .clickable { onAnalysisQualityChange(quality) }
-                            .semantics { role = Role.Tab; this.selected = selected }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = quality.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = segFg
-                        )
-                    }
-                }
-            }
-        }
-
-        if (showEngineLab) {
         // Benchmark Comparison (Same Video) Table
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -470,7 +391,9 @@ fun ProfileEngineLabScreen(
                         text = "Clear",
                         style = MaterialTheme.typography.labelMedium,
                         color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.clickable(onClick = onClearBenchmarks)
+                        modifier = Modifier.heightIn(min = GymTokens.Size.MinTouchTarget)
+                            .clickable(onClick = onClearBenchmarks)
+                            .padding(horizontal = 8.dp)
                     )
                 }
             }
@@ -617,6 +540,7 @@ fun ProfileEngineLabScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = GymTokens.Size.MinTouchTarget)
                     .clickable { showOverrides = !showOverrides }
                     .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -672,7 +596,7 @@ fun ProfileEngineLabScreen(
                                     )
                                     .border(
                                         1.dp,
-                                        if (jsonValidationError == null) GymTokens.Palette.Volt else GymColors.Error,
+                                        if (jsonValidationError == null) Color.Transparent else GymColors.Error,
                                         CircleShape
                                     )
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -698,7 +622,57 @@ fun ProfileEngineLabScreen(
                 }
             }
         }
-        } // end Engine Lab: benchmarks, API key, overrides
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    title: String,
+    subtitle: String,
+    trailingLabel: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = GymTokens.Size.MinTouchTarget)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = GymColors.OnSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+        if (trailingLabel != null) {
+            Text(
+                text = trailingLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = GymColors.Primary
+            )
+        }
+        Icon(
+            imageVector = GymIcons.ChevronRight,
+            contentDescription = null,
+            tint = GymColors.OnSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

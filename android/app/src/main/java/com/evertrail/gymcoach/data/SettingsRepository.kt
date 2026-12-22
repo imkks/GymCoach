@@ -151,14 +151,26 @@ private object SettingsKeys {
 internal fun Preferences.toAppSettings(): AppSettings {
     val defaults = AppSettings()
     return AppSettings(
-        exercise = this[SettingsKeys.EXERCISE] ?: defaults.exercise,
-        backend = backendKindOrDefault(this[SettingsKeys.BACKEND]),
-        accel = accelModeOrDefault(this[SettingsKeys.ACCEL]),
-        trainingStyle = trainingStyleOrDefault(this[SettingsKeys.TRAINING_STYLE]),
-        analysisQuality = analysisQualityOrDefault(this[SettingsKeys.ANALYSIS_QUALITY]),
+        // Exercise selection is session-only, as in the original app:
+        // every launch starts on "auto" (auto-detect). Persisting it
+        // (Batch 0) meant one form check from the library/workout
+        // (Batches 1/4 set a specific preset) silently disabled
+        // auto-detection forever. Ignore any legacy stored value.
+        exercise = defaults.exercise,
+        // Engine Lab picks are session-only too, as in the original app
+        // (all in-memory, reset every launch). Persisting them (Batch 0)
+        // meant one experiment — RTMPose backend, GPU accel, 480p Fast
+        // quality, preset overrides — silently degraded every later
+        // pose track, which can make auto-ID fail ("could not
+        // identify") long after the experiment was forgotten. Ignore
+        // any legacy stored values; defaults are the original ones.
+        backend = defaults.backend,
+        accel = defaults.accel,
+        trainingStyle = defaults.trainingStyle,
+        analysisQuality = defaults.analysisQuality,
         heightText = this[SettingsKeys.HEIGHT_TEXT] ?: defaults.heightText,
         heightPersisted = this.contains(SettingsKeys.HEIGHT_TEXT),
-        overridesText = this[SettingsKeys.OVERRIDES_TEXT] ?: defaults.overridesText,
+        overridesText = defaults.overridesText,
         onboardingCompleted = this[SettingsKeys.ONBOARDING_COMPLETED] ?: false,
         goal = trainingGoalOrNull(this[SettingsKeys.GOAL]),
         experience = experienceLevelOrNull(this[SettingsKeys.EXPERIENCE]),
@@ -183,17 +195,21 @@ internal fun Preferences.toAppSettings(): AppSettings {
 }
 
 internal fun MutablePreferences.applySettings(settings: AppSettings) {
-    this[SettingsKeys.EXERCISE] = settings.exercise
-    this[SettingsKeys.BACKEND] = settings.backend.name
-    this[SettingsKeys.ACCEL] = settings.accel.name
-    this[SettingsKeys.TRAINING_STYLE] = settings.trainingStyle.name
-    this[SettingsKeys.ANALYSIS_QUALITY] = settings.analysisQuality.name
+    // Session-only (see toAppSettings): never persist the exercise pick,
+    // and clear any legacy value so auto-detect returns on next launch.
+    remove(SettingsKeys.EXERCISE)
+    // Session-only engine picks (see toAppSettings): never persist,
+    // and clear legacy values so original defaults return on launch.
+    remove(SettingsKeys.BACKEND)
+    remove(SettingsKeys.ACCEL)
+    remove(SettingsKeys.TRAINING_STYLE)
+    remove(SettingsKeys.ANALYSIS_QUALITY)
     // Only persist height once explicitly set, so a body-scan profile height
     // is not frozen over by the "178" default.
     if (settings.heightPersisted) {
         this[SettingsKeys.HEIGHT_TEXT] = settings.heightText
     }
-    this[SettingsKeys.OVERRIDES_TEXT] = settings.overridesText
+    remove(SettingsKeys.OVERRIDES_TEXT)
     this[SettingsKeys.ONBOARDING_COMPLETED] = settings.onboardingCompleted
     // Nullable onboarding picks: absent key = not picked yet.
     if (settings.goal != null) this[SettingsKeys.GOAL] = settings.goal.name

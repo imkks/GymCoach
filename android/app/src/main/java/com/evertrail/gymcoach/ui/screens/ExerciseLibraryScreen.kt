@@ -1,12 +1,18 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,11 +38,17 @@ import com.evertrail.gymcoach.feature.library.LibraryUiState
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.GymTokens
 
 /**
- * Exercise catalog library (Batch 1). Stateless: all state lives in
+ * Exercise catalog library. Stateless: all state lives in
  * [LibraryUiState] and every interaction is hoisted to the caller.
+ *
+ * Decluttered: title + search first, only the muscle filter row shows
+ * by default (equipment / difficulty / favorites live behind one
+ * Filters expand), results are flat divider rows, and the tier
+ * explainer is a quiet footer instead of a card on every visit.
  */
 @Composable
 fun ExerciseLibraryScreen(
@@ -49,6 +64,13 @@ fun ExerciseLibraryScreen(
     modifier: Modifier = Modifier
 ) {
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    // Filters hidden behind the expand (muscle stays visible by default).
+    val hiddenFilterCount = listOf(
+        state.selectedEquipment != null,
+        state.selectedDifficulty != null,
+        state.favoritesOnly
+    ).count { it }
 
     Column(
         modifier = modifier
@@ -59,62 +81,20 @@ fun ExerciseLibraryScreen(
             .padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
+        // Header: title only (search placeholder carries the count).
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Text(
+                text = "Exercises",
+                style = MaterialTheme.typography.headlineLarge,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(GymColors.Primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = GymIcons.Dumbbell,
-                        contentDescription = null,
-                        tint = GymColors.OnPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TelemetryLabel(text = "Catalog · honest form tiers")
-                    Text(
-                        text = "Exercise Library",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = GymColors.OnSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(GymTokens.Shape.Pill)
-                            .background(GymColors.SurfaceContainerHigh)
-                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Pill)
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = when {
-                                state.isLoading && state.allCount == 0 -> "Loading catalog…"
-                                state.exercises.size != state.allCount ->
-                                    "${state.exercises.size} of ${state.allCount} exercises"
-                                state.allCount == 1 -> "1 exercise"
-                                else -> "${state.allCount} exercises"
-                            },
-                            style = GymMono.Small,
-                            color = GymColors.OnSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+            )
             GymIconCircleButton(
                 icon = GymIcons.Add,
                 contentDescription = "Add custom exercise",
@@ -161,43 +141,107 @@ fun ExerciseLibraryScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Favorites toggle
+        // One Filters expand for equipment / difficulty / favorites;
+        // only the muscle row shows by default.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GymPillChip(
-                label = "★ Favorites",
-                selected = state.favoritesOnly,
-                onClick = { onFavoritesOnlyChange(!state.favoritesOnly) }
-            )
-            TelemetryLabel(text = "Tap ★ to pin")
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (hiddenFilterCount > 0) GymColors.Primary
+                        else GymColors.SurfaceContainerHigh
+                    )
+                    .border(
+                        1.dp,
+                        if (hiddenFilterCount > 0) GymColors.Primary
+                        else GymColors.OutlineVariant,
+                        CircleShape
+                    )
+                    .clickable { filtersExpanded = !filtersExpanded }
+                    .semantics {
+                        role = Role.Button
+                        stateDescription = if (filtersExpanded) "Expanded" else "Collapsed"
+                        contentDescription = if (hiddenFilterCount > 0) {
+                            "Filters, $hiddenFilterCount active"
+                        } else {
+                            "Filters"
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (hiddenFilterCount > 0) "Filters · $hiddenFilterCount" else "Filters",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (hiddenFilterCount > 0) GymColors.OnPrimary else GymColors.OnSurface,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = if (filtersExpanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = if (hiddenFilterCount > 0) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            if (state.isLoading && state.allCount == 0) {
+                Text(
+                    text = "Loading catalog…",
+                    style = GymMono.Small,
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1
+                )
+            } else if (state.exercises.size != state.allCount) {
+                Text(
+                    text = "${state.exercises.size} of ${state.allCount}",
+                    style = GymMono.Small,
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
 
-        // Filters
+        AnimatedVisibility(
+            visible = filtersExpanded,
+            enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
+            exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                GymPillChip(
+                    label = "★ Favorites",
+                    selected = state.favoritesOnly,
+                    onClick = { onFavoritesOnlyChange(!state.favoritesOnly) }
+                )
+                if (state.equipments.isNotEmpty()) {
+                    LibraryFilterRow(
+                        label = "Equipment",
+                        options = state.equipments,
+                        selected = state.selectedEquipment,
+                        onSelect = onEquipmentChange
+                    )
+                }
+                if (state.difficulties.isNotEmpty()) {
+                    LibraryFilterRow(
+                        label = "Difficulty",
+                        options = state.difficulties,
+                        selected = state.selectedDifficulty,
+                        onSelect = onDifficultyChange
+                    )
+                }
+            }
+        }
+
         if (state.muscles.isNotEmpty()) {
             LibraryFilterRow(
                 label = "Muscle",
                 options = state.muscles,
                 selected = state.selectedMuscle,
                 onSelect = onMuscleChange
-            )
-        }
-        if (state.equipments.isNotEmpty()) {
-            LibraryFilterRow(
-                label = "Equipment",
-                options = state.equipments,
-                selected = state.selectedEquipment,
-                onSelect = onEquipmentChange
-            )
-        }
-        if (state.difficulties.isNotEmpty()) {
-            LibraryFilterRow(
-                label = "Difficulty",
-                options = state.difficulties,
-                selected = state.selectedDifficulty,
-                onSelect = onDifficultyChange
             )
         }
 
@@ -242,7 +286,6 @@ fun ExerciseLibraryScreen(
                                 "the full catalog."
                         },
                         icon = GymIcons.Dumbbell,
-                        telemetryLabel = "NO MATCHES",
                         actionLabel = "Clear search & filters",
                         onAction = {
                             onQueryChange("")
@@ -252,12 +295,6 @@ fun ExerciseLibraryScreen(
                             onFavoritesOnlyChange(false)
                         }
                     )
-                    GymSecondaryButton(
-                        text = "Add custom exercise",
-                        icon = GymIcons.Add,
-                        onClick = { showCreateDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
 
@@ -266,11 +303,15 @@ fun ExerciseLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    item(key = "tier-explainer") { TierExplainerCard() }
-                    items(state.exercises, key = { it.id }) { exercise ->
+                    itemsIndexed(state.exercises, key = { _, it -> it.id }) { index, exercise ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = GymColors.OutlineVariant
+                            )
+                        }
                         ExerciseLibraryRow(
                             exercise = exercise,
                             onToggleFavorite = { onToggleFavorite(exercise.id) },
@@ -278,13 +319,14 @@ fun ExerciseLibraryScreen(
                         )
                     }
                     item(key = "add-custom") {
-                        GymPrimaryButton(
-                            text = "Create custom exercise",
-                            icon = GymIcons.Add,
+                        TextButton(
                             onClick = { showCreateDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("+ Create custom exercise")
+                        }
                     }
+                    item(key = "tier-explainer") { TierExplainerFooter() }
                 }
             }
         }
@@ -311,7 +353,11 @@ private fun LibraryFilterRow(
     onSelect: (String?) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TelemetryLabel(text = label)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = GymColors.OnSurfaceVariant
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -341,54 +387,46 @@ private fun ExerciseLibraryRow(
     onToggleFavorite: () -> Unit,
     onOpen: () -> Unit
 ) {
-    GymCard(onClick = onOpen, contentPadding = PaddingValues(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onOpen)
+            .semantics { role = Role.Button }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = exercise.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = listOf(
-                        prettyExerciseValue(exercise.primaryMuscle),
-                        prettyExerciseValue(exercise.equipment),
-                        prettyExerciseValue(exercise.difficulty),
-                        if (exercise.isCustom) "Custom" else ""
-                    ).filter { it.isNotBlank() }.joinToString(" • ").uppercase(),
-                    style = GymMono.Small,
-                    color = GymColors.OnSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ExerciseFormTierBadge(formTier = exercise.formTier)
-                Text(
-                    text = tierCapabilityCaption(exercise.formTier),
-                    style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            ExerciseFavoriteStar(
-                exerciseName = exercise.name,
-                isFavorite = exercise.isFavorite,
-                onToggleFavorite = onToggleFavorite
+            Text(
+                text = exercise.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = GymColors.OnSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = listOf(
+                    prettyExerciseValue(exercise.primaryMuscle),
+                    prettyExerciseValue(exercise.equipment),
+                    if (exercise.isCustom) "Custom" else ""
+                ).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        // Badge only — its label already states the honest capability.
+        ExerciseFormTierBadge(formTier = exercise.formTier)
+        ExerciseFavoriteStar(
+            exerciseName = exercise.name,
+            isFavorite = exercise.isFavorite,
+            onToggleFavorite = onToggleFavorite
+        )
     }
 }
 
@@ -400,35 +438,21 @@ internal fun tierCapabilityCaption(formTier: String): String =
         else -> "Can't judge"
     }
 
-/** Stitch tier explainer: what each honest capability badge means. */
+/**
+ * Quiet footer version of the tier explainer: honest capability info
+ * stays on the screen, as one small line at the end of the list
+ * instead of a card above the first result on every visit.
+ */
 @Composable
-private fun TierExplainerCard() {
-    GymCard(
-        containerColor = GymColors.SurfaceContainerLow,
-        contentPadding = PaddingValues(14.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = GymIcons.Verified,
-                contentDescription = null,
-                tint = GymColors.Primary,
-                modifier = Modifier
-                    .size(20.dp)
-                    .padding(top = 1.dp)
-            )
-            Text(
-                text = "Form AI = full form scoring · Rep count = counting, " +
-                    "no form score · Log only = camera cannot judge. " +
-                    "We never fake a score.",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
+private fun TierExplainerFooter() {
+    Text(
+        text = "Form AI = full form scoring · Rep count = counting, " +
+            "no form score · Log only = camera cannot judge. " +
+            "We never fake a score.",
+        style = MaterialTheme.typography.bodySmall,
+        color = GymColors.OnSurfaceVariant,
+        modifier = Modifier.padding(top = 16.dp)
+    )
 }
 
 @Composable

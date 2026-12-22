@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.cos
@@ -161,6 +162,47 @@ class TrainerUnitTest {
         val json = res.toJson()
         assertEquals("2D", json.getString("angle_mode"))
         assertTrue(json.getJSONArray("not_measured").length() >= 1)
+    }
+
+    @Test
+    fun autoDetectFailureThrowsTypedExceptionAndOverrideRecovers() {
+        // Standing still: no joint ranges, so identifyExercise returns
+        // "unknown"/"no clear pattern". Auto must surface the typed
+        // fallback exception (UI offers pick-and-rerun), never a raw
+        // IllegalArgumentException string; an explicit pick on the
+        // same track must analyze fine.
+        val fps = 30.0
+        val tCount = 90
+        val x = Array(tCount) { DoubleArray(17) { 300.0 } }
+        val y = Array(tCount) { DoubleArray(17) { 400.0 } }
+        val conf = Array(tCount) { DoubleArray(17) { 0.95 } }
+        val valid = BooleanArray(tCount) { true }
+        for (t in 0 until tCount) {
+            x[t][KP.NOSE] = 300.0; y[t][KP.NOSE] = 180.0
+            x[t][KP.L_SHO] = 295.0; y[t][KP.L_SHO] = 260.0
+            x[t][KP.R_SHO] = 305.0; y[t][KP.R_SHO] = 260.0
+            x[t][KP.L_ELB] = 290.0; y[t][KP.L_ELB] = 360.0
+            x[t][KP.R_ELB] = 310.0; y[t][KP.R_ELB] = 360.0
+            x[t][KP.L_WRI] = 290.0; y[t][KP.L_WRI] = 460.0
+            x[t][KP.R_WRI] = 310.0; y[t][KP.R_WRI] = 460.0
+            x[t][KP.L_HIP] = 295.0; y[t][KP.L_HIP] = 480.0
+            x[t][KP.R_HIP] = 305.0; y[t][KP.R_HIP] = 480.0
+            x[t][KP.L_KNEE] = 295.0; y[t][KP.L_KNEE] = 680.0
+            x[t][KP.R_KNEE] = 305.0; y[t][KP.R_KNEE] = 680.0
+            x[t][KP.L_ANK] = 295.0; y[t][KP.L_ANK] = 880.0
+            x[t][KP.R_ANK] = 305.0; y[t][KP.R_ANK] = 880.0
+        }
+        val track = PoseTrack(VideoMeta("synth_still", fps, 720, 1280, tCount), x, y, conf, valid)
+        try {
+            WorkoutAnalyzer.analyze(track, heightCm = 175.0, exerciseOverride = "auto")
+            fail("expected ExerciseNotIdentifiedException")
+        } catch (e: ExerciseNotIdentifiedException) {
+            assertEquals("no clear pattern", e.identWhy)
+            assertTrue("squat" in e.presetKeys)
+            assertFalse(e.message!!.contains("IllegalArgument"))
+        }
+        val res = WorkoutAnalyzer.analyze(track, heightCm = 175.0, exerciseOverride = "squat")
+        assertEquals("squat", res.exercise)
     }
 
     @Test

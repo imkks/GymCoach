@@ -1,7 +1,7 @@
 package com.evertrail.gymcoach.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -41,10 +43,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.domain.Calculators
 import com.evertrail.gymcoach.ui.components.GymCard
+import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.SectionHeader
 import com.evertrail.gymcoach.ui.components.StatBlock
-import com.evertrail.gymcoach.ui.components.TelemetryLabel
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymTokens
@@ -59,6 +61,8 @@ import java.util.Locale
  */
 @Composable
 fun CalculatorsScreen(modifier: Modifier = Modifier) {
+    val tools = listOf("1RM", "Plates", "Warm-up", "Body", "Volume")
+    var selectedTool by rememberSaveable { mutableIntStateOf(0) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -69,44 +73,43 @@ fun CalculatorsScreen(modifier: Modifier = Modifier) {
             .padding(top = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Calculators",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = GymColors.OnSurface
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(GymTokens.Shape.Pill)
-                        .background(GymColors.SurfaceContainerHigh)
-                        .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Pill)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "● Works offline · Instant",
-                        style = GymMono.XSmall.copy(fontWeight = FontWeight.Bold),
-                        color = GymColors.OnSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Calculators",
+                style = MaterialTheme.typography.headlineLarge,
+                color = GymColors.OnSurface
+            )
             Text(
                 text = "Estimates to plan training — not medical advice",
-                style = GymMono.Small,
+                style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
         }
 
-        OneRepMaxSection()
-        PlateLoaderSection()
-        WarmupSection()
-        BodySection()
-        VolumeSection()
+        // One tool at a time; each section's inputs are rememberSaveable,
+        // so switching away and back keeps what was typed.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            tools.forEachIndexed { index, tool ->
+                GymPillChip(
+                    label = tool,
+                    selected = index == selectedTool,
+                    onClick = { selectedTool = index }
+                )
+            }
+        }
+
+        when (selectedTool) {
+            0 -> OneRepMaxSection()
+            1 -> PlateLoaderSection()
+            2 -> WarmupSection()
+            3 -> BodySection()
+            else -> VolumeSection()
+        }
     }
 }
 
@@ -119,6 +122,7 @@ private fun OneRepMaxSection() {
     var weightText by rememberSaveable { mutableStateOf("100") }
     var repsText by rememberSaveable { mutableStateOf("5") }
     var useLb by rememberSaveable { mutableStateOf(false) }
+    var showTables by rememberSaveable { mutableStateOf(false) }
     val unit = if (useLb) "lb" else "kg"
 
     val weightInput = weightText.positiveDoubleOrNull()
@@ -131,9 +135,9 @@ private fun OneRepMaxSection() {
     fun display(kg: Double): String =
         fmt1(if (useLb) Calculators.kgToLb(kg) else kg) + " " + unit
 
-    CalcSection(title = "1RM Estimator", subtitle = "From a recent hard set") {
+    CalcSection(title = "1RM Estimator") {
         ChipRow(
-            label = "Unit",
+            label = null,
             options = listOf("kg", "lb"),
             selectedIndex = if (useLb) 1 else 0,
             onSelect = { useLb = it == 1 }
@@ -166,26 +170,16 @@ private fun OneRepMaxSection() {
                 unit = unit,
                 caption = "${display(weightKg ?: 0.0)} × $reps = e1RM"
             )
-            ResultRow("Epley", display(estimate.epleyKg))
-            ResultRow("Brzycki", display(estimate.brzyckiKg))
-            val confidence = estimate.confidence.name
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TelemetryLabel(text = "Confidence")
-                Text(
-                    text = prettyEnum(confidence),
-                    style = GymMono.Small.copy(fontWeight = FontWeight.Bold),
-                    color = if (confidence.contains("HIGH")) {
-                        GymColors.Primary
-                    } else {
-                        GymColors.OnSurfaceVariant
-                    }
-                )
-            }
+            Text(
+                text = "Epley ${display(estimate.epleyKg)} · " +
+                    "Brzycki ${display(estimate.brzyckiKg)} · " +
+                    "Confidence ${prettyEnum(estimate.confidence.name)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
 
+            ExpandRow("Tables", showTables) { showTables = !showTables }
+            if (showTables) {
             val percentRows = runCatching {
                 Calculators.percentTable(estimate.averageKg)
             }.getOrNull().orEmpty()
@@ -206,6 +200,7 @@ private fun OneRepMaxSection() {
                     cells = repRows.map { "${it.reps}RM" to display(it.weightKg) }
                 )
             }
+            }
         }
     }
 }
@@ -221,6 +216,7 @@ private fun PlateLoaderSection() {
     var targetText by rememberSaveable { mutableStateOf("100") }
     var barChoice by rememberSaveable { mutableIntStateOf(0) } // 0=20, 1=15, 2=custom
     var customBarText by rememberSaveable { mutableStateOf("10") }
+    var showPerSide by rememberSaveable { mutableStateOf(false) }
 
     val targetKg = targetText.positiveDoubleOrNull()
     val barKg = when (barChoice) {
@@ -234,7 +230,7 @@ private fun PlateLoaderSection() {
         }.getOrNull()
     } else null
 
-    CalcSection(title = "Plate Loader", subtitle = "Plates per side, standard kg plates") {
+    CalcSection(title = "Plate Loader") {
         NumberField(
             label = "Target weight (kg)",
             value = targetText,
@@ -242,7 +238,7 @@ private fun PlateLoaderSection() {
             modifier = Modifier.fillMaxWidth()
         )
         ChipRow(
-            label = "Bar",
+            label = null,
             options = listOf("20 kg", "15 kg", "Custom"),
             selectedIndex = barChoice,
             onSelect = { barChoice = it }
@@ -278,7 +274,8 @@ private fun PlateLoaderSection() {
                 )
                 if (loading.perSideKg.isNotEmpty()) {
                     PlateBarDiagram(perSideKg = loading.perSideKg, barKg = barKg)
-                    SubHeading("Per side")
+                    ExpandRow("Per side", showPerSide) { showPerSide = !showPerSide }
+                    if (showPerSide) {
                     // Group identical plates: 25, 25, 10 -> "25 kg ×2", "10 kg"
                     val grouped = loading.perSideKg.groupingBy { it }.eachCount()
                     CompactGrid(
@@ -290,6 +287,7 @@ private fun PlateLoaderSection() {
                             }
                     )
                 }
+                    }
                 if (loading.remainderKg > 0.01) {
                     Text(
                         text = "${fmt1(loading.remainderKg)} kg short of target " +
@@ -318,7 +316,7 @@ private fun WarmupSection() {
         runCatching { Calculators.warmupSets(workingKg, barKg) }.getOrNull().orEmpty()
     } else emptyList()
 
-    CalcSection(title = "Warm-up Sets", subtitle = "Ramp up to your working weight") {
+    CalcSection(title = "Warm-up Sets") {
         NumberField(
             label = "Working weight (kg)",
             value = workingText,
@@ -326,7 +324,7 @@ private fun WarmupSection() {
             modifier = Modifier.fillMaxWidth()
         )
         ChipRow(
-            label = "Bar",
+            label = null,
             options = listOf("20 kg", "15 kg"),
             selectedIndex = barChoice,
             onSelect = { barChoice = it }
@@ -364,21 +362,12 @@ private fun WarmupSection() {
                                             GymColors.SurfaceContainerLow
                                         }
                                     )
-                                    .border(
-                                        1.dp,
-                                        if (isTop) {
-                                            GymColors.Primary
-                                        } else {
-                                            GymColors.OutlineVariant
-                                        },
-                                        GymTokens.Shape.Medium
-                                    )
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = caption.uppercase(),
-                                    style = GymMono.XSmall,
+                                    text = caption,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = if (isTop) {
                                         GymColors.OnPrimary
                                     } else {
@@ -434,12 +423,9 @@ private fun BodySection() {
     val weightKg = weightText.positiveDoubleOrNull()
     val valid = age != null && heightCm != null && weightKg != null
 
-    CalcSection(
-        title = "Body & Nutrition",
-        subtitle = "BMI, BMR/TDEE, calorie & protein targets"
-    ) {
+    CalcSection(title = "Body & Nutrition") {
         ChipRow(
-            label = "Sex",
+            label = null,
             options = sexes.map { prettyEnum(it.name) },
             selectedIndex = sexes.indexOf(sex),
             onSelect = { sexIndex = it }
@@ -495,40 +481,35 @@ private fun BodySection() {
                 Calculators.proteinTarget(weightKg, goal)
             }.getOrNull()
 
-            if (bmi != null) {
+            if (calories != null) {
                 ResultHero(
-                    label = "Body Mass Index",
-                    value = fmt1(bmi.value),
-                    unit = null,
-                    caption = bmi.category,
-                    accent = false
+                    label = "Calorie target",
+                    value = fmt0(calories),
+                    unit = "kcal/day",
+                    caption = protein?.let {
+                        "Protein ${fmt0(it.minGrams.toDouble())}–" +
+                            "${fmt0(it.maxGrams.toDouble())} g/day"
+                    }
+                )
+            }
+            if (bmi != null) {
+                Text(
+                    text = "BMI ${fmt1(bmi.value)} · ${bmi.category}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurface
                 )
                 if (bmi.caveat.isNotBlank()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(GymTokens.Shape.Medium)
-                            .background(GymColors.SurfaceContainerLow)
-                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        TelemetryLabel(text = "Honest caveat")
-                        Text(
-                            text = bmi.caveat,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = bmi.caveat,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
                 }
             }
-            // BMR / TDEE / calorie / protein as glanceable stat tiles.
+            // BMR / TDEE / protein as glanceable stat tiles.
             val tiles = buildList {
                 if (bmr != null) add(Triple("BMR", fmt0(bmr), "kcal/day"))
                 if (tdee != null) add(Triple("TDEE", fmt0(tdee), "kcal/day"))
-                if (calories != null) {
-                    add(Triple("Calorie target", fmt0(calories), "kcal/day"))
-                }
                 if (protein != null) {
                     add(
                         Triple(
@@ -547,33 +528,13 @@ private fun BodySection() {
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(GymTokens.Shape.Medium)
-                                .background(
-                                    if (label == "Calorie target") {
-                                        GymColors.PrimaryContainer
-                                    } else {
-                                        GymColors.SurfaceContainerLow
-                                    }
-                                )
-                                .border(
-                                    1.dp,
-                                    if (label == "Calorie target") {
-                                        GymColors.Primary
-                                    } else {
-                                        GymColors.OutlineVariant
-                                    },
-                                    GymTokens.Shape.Medium
-                                )
+                                .background(GymColors.SurfaceContainerLow)
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             StatBlock(
                                 label = label,
                                 value = value,
                                 unit = unit,
-                                accentColor = if (label == "Calorie target") {
-                                    GymColors.OnPrimaryContainer
-                                } else {
-                                    GymColors.OnSurface
-                                },
                                 compact = true
                             )
                         }
@@ -599,10 +560,7 @@ private fun VolumeSection() {
     val experience = levels.getOrNull(experienceIndex) ?: levels.first()
     val landmark = runCatching { Calculators.volumeLandmark(experience) }.getOrNull()
 
-    CalcSection(
-        title = "Volume Landmarks",
-        subtitle = "Weekly sets per muscle group"
-    ) {
+    CalcSection(title = "Volume Landmarks") {
         ChipRow(
             label = "Experience",
             options = levels.map { prettyEnum(it.name) },
@@ -636,15 +594,37 @@ private fun VolumeSection() {
 @Composable
 private fun CalcSection(
     title: String,
-    subtitle: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
     GymCard {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            SectionHeader(title = title)
-            TelemetryLabel(text = subtitle)
-        }
+        SectionHeader(title = title)
         content()
+    }
+}
+
+/** Quiet expand/collapse row for secondary tables and grids. */
+@Composable
+private fun ExpandRow(label: String, expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = GymTokens.Size.MinTouchTarget)
+            .clickable(onClick = onToggle)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = GymColors.OnSurface
+        )
+        Icon(
+            imageVector = if (expanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
+            contentDescription = if (expanded) "Collapse $label" else "Expand $label",
+            tint = GymColors.OnSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -685,13 +665,19 @@ private fun NumberField(
 
 @Composable
 private fun ChipRow(
-    label: String,
+    label: String?,
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TelemetryLabel(text = label)
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -710,29 +696,13 @@ private fun ChipRow(
 }
 
 @Composable
-private fun ResultRow(label: String, value: String, emphasis: Boolean = false) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TelemetryLabel(text = label, modifier = Modifier.weight(1f))
-        Text(
-            text = value,
-            style = GymMono.Medium.copy(
-                fontWeight = if (emphasis) FontWeight.Bold else FontWeight.Medium,
-                fontSize = if (emphasis) 16.sp else 13.sp
-            ),
-            color = if (emphasis) GymColors.Primary else GymColors.OnSurface,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
 private fun SubHeading(text: String) {
     Spacer(Modifier.height(2.dp))
-    TelemetryLabel(text = text)
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = GymColors.OnSurface
+    )
 }
 
 /**
@@ -752,7 +722,6 @@ private fun ResultHero(
             .fillMaxWidth()
             .clip(GymTokens.Shape.Medium)
             .background(GymColors.SurfaceContainerLow)
-            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -789,7 +758,6 @@ private fun PlateBarDiagram(perSideKg: List<Double>, barKg: Double) {
             .fillMaxWidth()
             .clip(GymTokens.Shape.Medium)
             .background(GymColors.SurfaceContainerLowest)
-            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Medium)
             .padding(horizontal = 12.dp, vertical = 16.dp)
             .clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
@@ -860,11 +828,15 @@ private fun CompactGrid(cells: List<Pair<String, String>>) {
                             .weight(1f)
                             .clip(GymTokens.Shape.Small)
                             .background(GymColors.SurfaceContainerLow)
-                            .border(1.dp, GymColors.OutlineVariant, GymTokens.Shape.Small)
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        TelemetryLabel(text = caption)
+                        Text(
+                            text = caption,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnSurfaceVariant,
+                            maxLines = 1
+                        )
                         Text(
                             text = value,
                             style = GymMono.Medium.copy(fontWeight = FontWeight.Bold),

@@ -50,7 +50,51 @@ class SettingsRepositoryTest {
         )
         val prefs = mutablePreferencesOf()
         prefs.applySettings(original)
-        assertEquals(original, prefs.toAppSettings())
+        // Exercise + Engine Lab picks are session-only (original app
+        // reset them every launch); height round-trips, the rest come
+        // back as original defaults (auto/MediaPipe/CPU/Balanced).
+        assertEquals(
+            AppSettings(heightText = "182", heightPersisted = true),
+            prefs.toAppSettings()
+        )
+    }
+
+    @Test
+    fun legacyStoredExerciseIsIgnoredSoAutoDetectReturns() {
+        // Regression: Batch 0 persisted the exercise pick, so one
+        // library/workout form check (which sets a specific preset)
+        // disabled auto-detection on every later launch.
+        val prefs = mutablePreferencesOf()
+        prefs[stringPreferencesKey("exercise")] = "squat"
+        assertEquals("auto", prefs.toAppSettings().exercise)
+        prefs.applySettings(AppSettings(exercise = "curl"))
+        assertFalse(prefs.contains(stringPreferencesKey("exercise")))
+        assertEquals("auto", prefs.toAppSettings().exercise)
+    }
+
+    @Test
+    fun legacyStoredEnginePicksAreIgnoredSoDefaultsReturn() {
+        // Regression: Batch 0 persisted Engine Lab picks, so one
+        // experiment (RTMPose/GPU/480p Fast/overrides) degraded every
+        // later pose track and could make auto-ID fail forever.
+        val prefs = mutablePreferencesOf()
+        prefs[stringPreferencesKey("backend")] = "RTMPOSE_S"
+        prefs[stringPreferencesKey("accel")] = "GPU"
+        prefs[stringPreferencesKey("training_style")] = "EXPLOSIVE"
+        prefs[stringPreferencesKey("analysis_quality")] = "FAST"
+        prefs[stringPreferencesKey("overrides_text")] = "{\"curl\":{}}"
+        val settings = prefs.toAppSettings()
+        assertEquals(BackendKind.MEDIAPIPE_FULL, settings.backend)
+        assertEquals(AccelMode.CPU, settings.accel)
+        assertEquals(TrainingStyle.BALANCED, settings.trainingStyle)
+        assertEquals(AnalysisQuality.BALANCED, settings.analysisQuality)
+        assertEquals("", settings.overridesText)
+        prefs.applySettings(AppSettings(backend = BackendKind.RTMPOSE_S))
+        for (key in listOf(
+            "backend", "accel", "training_style", "analysis_quality", "overrides_text"
+        )) {
+            assertFalse(prefs.contains(stringPreferencesKey(key)))
+        }
     }
 
     @Test

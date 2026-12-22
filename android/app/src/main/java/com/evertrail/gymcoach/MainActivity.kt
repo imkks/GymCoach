@@ -56,6 +56,7 @@ import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodyProfileStore
 import com.evertrail.gymcoach.profile.BodyScanProcessor
 import com.evertrail.gymcoach.reference.CustomExerciseScreen
+import com.evertrail.gymcoach.trainer.ExerciseNotIdentifiedException
 import com.evertrail.gymcoach.trainer.Exercises
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
@@ -253,6 +254,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     var analyzeStatus by remember { mutableStateOf("") }
     var analyzeProgress by remember { mutableFloatStateOf(0f) }
     var analyzeError by remember { mutableStateOf<String?>(null) }
+    // Auto-ID failure is not an error dump: plain-words reason, and the
+    // Coach screen offers one-tap preset picks that re-run lastVideoUri.
+    var autoDetectWhy by remember { mutableStateOf<String?>(null) }
 
     // History & analyzed sets
     val recentSets = remember { mutableStateListOf<AnalyzedSetRecord>() }
@@ -320,11 +324,16 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         activeAnalysisId = id
     }
 
-    fun runVideoAnalysis(uri: Uri, link: PendingFormLink? = pendingFormLink) {
+    fun runVideoAnalysis(
+        uri: Uri,
+        link: PendingFormLink? = pendingFormLink,
+        exerciseOverride: String? = null
+    ) {
         lastVideoUri = uri
         val h = heightText.toDoubleOrNull() ?: 178.0
         analyzing = true
         analyzeError = null
+        autoDetectWhy = null
         analyzeProgress = 0.02f
         analyzeStatus = "Preparing video analysis..."
         scope.launch {
@@ -333,7 +342,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     context = context,
                     videoUri = uri,
                     heightCm = h,
-                    exercise = exercise,
+                    exercise = exerciseOverride ?: exercise,
                     backendKind = backend,
                     accelMode = accel,
                     maxDimension = analysisQuality.maxDimension,
@@ -349,8 +358,13 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                 recordOutput(res, sourceLabel = "Video", source = "upload", link = link, videoUri = uri.toString())
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (e: ExerciseNotIdentifiedException) {
+                // Friendly fallback (preset picker on Coach), never a
+                // raw exception name. pendingFormLink stays set so a
+                // pick re-runs linked to the same workout set.
+                autoDetectWhy = e.identWhy
             } catch (t: Throwable) {
-                analyzeError = "${t.javaClass.simpleName}: ${t.message ?: "Unexpected error"}"
+                analyzeError = t.message ?: "Something went wrong analyzing that video."
             } finally {
                 analyzing = false
             }
@@ -972,6 +986,13 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             analyzeProgress = analyzeProgress,
                             analyzeStatus = analyzeStatus,
                             analyzeError = analyzeError,
+                            autoDetectWhy = autoDetectWhy,
+                            onPickExerciseForLastVideo = { key ->
+                                viewModel.setExercise(key)
+                                lastVideoUri?.let {
+                                    runVideoAnalysis(it, exerciseOverride = key)
+                                }
+                            },
                             onSelectExercise = { viewModel.setExercise(it) },
                             onStartLiveCoaching = { selectedTab = AppTab.LIVE },
                             onAnalyzeVideo = {

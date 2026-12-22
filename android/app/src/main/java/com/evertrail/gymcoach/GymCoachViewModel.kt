@@ -33,10 +33,23 @@ class GymCoachViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { stored ->
+                // Exercise + Engine Lab picks are session-only (original
+                // app: in-memory, reset to auto/MediaPipe/CPU/Balanced
+                // every launch); a stored-settings emission must not
+                // reset picks the user made this session.
+                val session = _settings.value
+                val merged = stored.copy(
+                    exercise = session.exercise,
+                    backend = session.backend,
+                    accel = session.accel,
+                    trainingStyle = session.trainingStyle,
+                    analysisQuality = session.analysisQuality,
+                    overridesText = session.overridesText
+                )
                 _settings.value = if (!stored.heightPersisted && profileHeightText != null) {
-                    stored.copy(heightText = profileHeightText!!)
+                    merged.copy(heightText = profileHeightText!!)
                 } else {
-                    stored
+                    merged
                 }
             }
         }
@@ -47,13 +60,26 @@ class GymCoachViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepository.update(transform) }
     }
 
-    fun setExercise(exercise: String) = update { it.copy(exercise = exercise) }
-    fun setBackend(backend: BackendKind) = update { it.copy(backend = backend) }
-    fun setAccel(accel: AccelMode) = update { it.copy(accel = accel) }
-    fun setTrainingStyle(style: TrainingStyle) = update { it.copy(trainingStyle = style) }
-    fun setAnalysisQuality(quality: AnalysisQuality) =
-        update { it.copy(analysisQuality = quality) }
-    fun setOverridesText(text: String) = update { it.copy(overridesText = text) }
+    /** Session-only: in-memory, never persisted (auto-detect on launch). */
+    fun setExercise(exercise: String) {
+        _settings.update { it.copy(exercise = exercise) }
+    }
+    // Engine Lab picks: session-only, never persisted (see init).
+    fun setBackend(backend: BackendKind) {
+        _settings.update { it.copy(backend = backend) }
+    }
+    fun setAccel(accel: AccelMode) {
+        _settings.update { it.copy(accel = accel) }
+    }
+    fun setTrainingStyle(style: TrainingStyle) {
+        _settings.update { it.copy(trainingStyle = style) }
+    }
+    fun setAnalysisQuality(quality: AnalysisQuality) {
+        _settings.update { it.copy(analysisQuality = quality) }
+    }
+    fun setOverridesText(text: String) {
+        _settings.update { it.copy(overridesText = text) }
+    }
 
     fun setHeightText(text: String) =
         update { it.copy(heightText = text, heightPersisted = true) }
