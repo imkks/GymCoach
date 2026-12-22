@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import numpy as np
 
+from training.checkpoint import CheckpointStore
 from training.compare import compare_track_to_standard
 from training.datasets import (
     FitnessAqaIngester,
@@ -28,12 +29,13 @@ from training.pose_extract import (
     get_rtmlib_model,
     save_pose_track_json,
 )
-from training.run_training import _make_synthetic_track, process_candidate
+from training.run_training import _make_synthetic_track, process_candidate, run_training_loop
 from training.store import StandardStore, load_standard_from_path
 from training.top200_exercises import BY_ID, TOP_200_EXERCISES, match_exercise_name
 from training.trainer import (
     CURVE_LEN,
     FEATURE_NAMES,
+    ClipExtractionResult,
     extract_clip_reps,
     train_exercise_standard,
 )
@@ -482,6 +484,289 @@ class TestMultiDatasetIngesters(unittest.TestCase):
 
             all_cands, _ = FitnessAqaIngester([root], exclude_errors=False).scan()
             self.assertEqual(len(all_cands), 2)
+
+    def test_hierarchical_median_and_clip_outlier_rejection(self) -> None:
+        spec = BY_ID["bb_back_squat"]
+        # 3 clean clips (3 reps each) + 1 large shifted clip (12 reps) that would skew a pooled mean/median
+        clean_clips = [
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=2.8, lean_bias_deg=0.0, rng_seed=11), spec, source="clean"),
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=3.0, lean_bias_deg=0.0, rng_seed=12), spec, source="clean"),
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=3.1, lean_bias_deg=0.0, rng_seed=13), spec, source="clean"),
+        ]
+        rogue_clip = extract_clip_reps(
+            _make_synthetic_track("squat", n_reps=12, rep_s=2.9, depth_scale=0.55, lean_bias_deg=35.0, rng_seed=99),
+            spec,
+            source="rogue",
+        )
+        baseline = train_exercise_standard(spec, clean_clips)
+        combined = train_exercise_standard(spec, clean_clips + [rogue_clip])
+
+        self.assertGreaterEqual(combined.clip_outliers_removed, 1)
+        self.assertEqual(combined.ref_clip_count, 3)
+        self.assertIsNotNone(combined.canonical_within_std)
+        self.assertEqual(len(combined.canonical_within_std), CURVE_LEN)
+        # Canonical turning-point knee angle should match the 3 clean clips, not the 12-rep shifted clip
+        base_knee = baseline.joint_stats["knee_deg"]["turning_point_deg"]
+        comb_knee = combined.joint_stats["knee_deg"]["turning_point_deg"]
+        self.assertAlmostEqual(comb_knee, base_knee, delta=3.0)
+        self.assertIn("within_std_deg", combined.joint_stats["knee_deg"])
+
+    def test_android_template_includes_stats_and_asset_sync(self) -> None:
+        spec = BY_ID["bb_back_squat"]
+        clips = [
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=2.8, rng_seed=31), spec, source="s1"),
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=3.1, rng_seed=32), spec, source="s2"),
+        ]
+        std = train_exercise_standard(spec, clips)
+        tpl = std.to_android_template_dict()
+        self.assertTrue(ANDROID_REQUIRED_KEYS.issubset(set(tpl.keys())))
+        for k in ("truth_tier", "quality_score", "ref_clip_count", "canonical_std", "canonical_within_std", "canonical_p10", "canonical_p90", "tempo_stats", "joint_stats"):
+            self.assertIn(k, tpl)
+        self.assertEqual(tpl["ref_clip_count"], 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StandardStore(Path(tmp) / "out")
+            store.save_all([std], sources=["s1", "s2"], videos_processed=2)
+            assets_dir = Path(tmp) / "android_assets"
+            count = store.sync_android_assets(assets_dir)
+            self.assertEqual(count, 1)
+            self.assertTrue((assets_dir / "bb_back_squat.json").exists())
+            idx_path = assets_dir / "index.json"
+            self.assertTrue(idx_path.exists())
+            idx = json.loads(idx_path.read_text(encoding="utf-8"))
+            self.assertEqual(idx["count"], 1)
+            self.assertEqual(idx["templates"][0]["id"], "bb_back_squat")
+            self.assertEqual(idx["templates"][0]["ref_clip_count"], 2)
+
+    def test_compare_emits_set_medians_z_scores_and_rms_z(self) -> None:
+        spec = BY_ID["bb_back_squat"]
+        ref_clips = [
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=2.8, rng_seed=121), spec, source="ref1"),
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=3.0, rng_seed=122), spec, source="ref2"),
+            extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rep_s=3.2, rng_seed=123), spec, source="ref3"),
+        ]
+        std = train_exercise_standard(spec, ref_clips)
+        good_res = compare_track_to_standard(_make_synthetic_track("squat", n_reps=3, rep_s=2.9, rng_seed=221), std)
+        bad_res = compare_track_to_standard(
+            _make_synthetic_track("squat", n_reps=3, rep_s=2.9, depth_scale=0.52, lean_bias_deg=26.0, rng_seed=222),
+            std,
+        )
+
+        self.assertIn("trait_comparisons", good_res)
+        self.assertGreater(len(good_res["trait_comparisons"]), 0)
+        good_rms = good_res["set"]["rms_z_score"]
+        bad_rms = bad_res["set"]["rms_z_score"]
+        self.assertIsNotNone(good_rms)
+        self.assertIsNotNone(bad_rms)
+        self.assertLess(good_rms, 1.5)
+        self.assertGreater(bad_rms, good_rms + 1.0)
+        self.assertIsNotNone(bad_res["set"]["fix_first"])
+        self.assertIn("median", bad_res["set"]["fix_first"])
+        self.assertIn("z=", bad_res["set"]["fix_first"])
+        self.assertEqual(good_res["set"]["ref_clip_count"], 3)
+        self.assertEqual(good_res["set"]["ref_truth_tier"], "gold_multi_video")
+
+    def test_per_clip_checkpoint_resume_after_mid_exercise_disconnect(self) -> None:
+        spec = BY_ID["bb_back_squat"]
+        cands = [
+            VideoCandidate(
+                exercise_id="bb_back_squat",
+                source="local",
+                source_name="squat_1",
+                url_or_path="/tmp/vm1_cache/squat_1.mp4",
+                is_local=True,
+                license="CC-BY-4.0",
+                match_score=1.0,
+            ),
+            VideoCandidate(
+                exercise_id="bb_back_squat",
+                source="local",
+                source_name="squat_2",
+                url_or_path="/tmp/vm1_cache/squat_2.mp4",
+                is_local=True,
+                license="CC-BY-4.0",
+                match_score=0.95,
+            ),
+            VideoCandidate(
+                exercise_id="bb_back_squat",
+                source="local",
+                source_name="squat_3",
+                url_or_path="/tmp/vm1_cache/squat_3.mp4",
+                is_local=True,
+                license="CC-BY-4.0",
+                match_score=0.90,
+            ),
+        ]
+        # Different VM path for the exact same local filenames must still hit cache
+        cands_vm2 = [
+            VideoCandidate(
+                exercise_id=c.exercise_id,
+                source=c.source,
+                source_name=c.source_name,
+                url_or_path=f"/root/new_kaggle_cache/{Path(c.url_or_path).name}",
+                is_local=True,
+                license=c.license,
+                match_score=c.match_score,
+            )
+            for c in cands
+        ]
+        calls_run1: list[str] = []
+
+        def flaky_process(cand: VideoCandidate, **kw) -> ClipExtractionResult:
+            calls_run1.append(cand.source_name)
+            if cand.source_name == "squat_3":
+                raise RuntimeError("simulated Colab disconnect")
+            seed = 10 if cand.source_name == "squat_1" else 20
+            return extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rng_seed=seed), spec, source="local", source_name=cand.source_name)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StandardStore(Path(tmp))
+            ckpt = CheckpointStore(Path(tmp))
+            with self.assertRaisesRegex(RuntimeError, "simulated Colab disconnect"):
+                run_training_loop(
+                    store=store,
+                    checkpoint=ckpt,
+                    grouped={"bb_back_squat": cands},
+                    ordered_ids=["bb_back_squat"],
+                    sources=["local"],
+                    save_every=1,
+                    resume=True,
+                    process_fn=flaky_process,
+                )
+            self.assertEqual(calls_run1, ["squat_1", "squat_2", "squat_3"])
+            # First 2 clips must already be persisted even though clip 3 crashed
+            cached = ckpt.load_clip_cache("bb_back_squat")
+            self.assertEqual(len(cached), 2)
+            self.assertIsNone(store.get_standard("bb_back_squat"))
+
+            calls_run2: list[str] = []
+
+            def healthy_process(cand: VideoCandidate, **kw) -> ClipExtractionResult:
+                calls_run2.append(cand.source_name)
+                return extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rng_seed=30), spec, source="local", source_name=cand.source_name)
+
+            report = run_training_loop(
+                store=store,
+                checkpoint=ckpt,
+                grouped={"bb_back_squat": cands_vm2},
+                ordered_ids=["bb_back_squat"],
+                sources=["local"],
+                save_every=1,
+                resume=True,
+                process_fn=healthy_process,
+            )
+            # Only squat_3 should be re-extracted; squat_1 and squat_2 came from clip cache
+            self.assertEqual(calls_run2, ["squat_3"])
+            self.assertEqual(report["trained_count"], 1)
+            std = store.get_standard("bb_back_squat")
+            self.assertIsNotNone(std)
+            self.assertEqual(std.ref_clip_count, 3)
+            progress = ckpt.load_progress()
+            self.assertEqual(progress["status"], "completed")
+            self.assertEqual(progress["trained_count"], 1)
+
+    def test_resume_skips_previously_failed_exercise_unless_retry_skipped(self) -> None:
+        cands = [
+            VideoCandidate(
+                exercise_id="bb_back_squat",
+                source="wger",
+                source_name="bad_1",
+                url_or_path="https://example.invalid/bad1.mp4",
+                is_local=False,
+                license="CC-BY-4.0",
+            ),
+            VideoCandidate(
+                exercise_id="bb_back_squat",
+                source="wger",
+                source_name="bad_2",
+                url_or_path="https://example.invalid/bad2.mp4",
+                is_local=False,
+                license="CC-BY-4.0",
+            ),
+        ]
+        call_count = 0
+
+        def failing_process(cand: VideoCandidate, **kw) -> ClipExtractionResult:
+            nonlocal call_count
+            call_count += 1
+            return ClipExtractionResult(
+                exercise_id="bb_back_squat",
+                accepted=False,
+                reason="no_complete_reps_detected",
+                source=cand.source,
+                license=cand.license,
+                source_name=cand.source_name,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StandardStore(Path(tmp))
+            ckpt = CheckpointStore(Path(tmp))
+            run_training_loop(
+                store=store,
+                checkpoint=ckpt,
+                grouped={"bb_back_squat": cands},
+                ordered_ids=["bb_back_squat"],
+                sources=["wger"],
+                resume=True,
+                process_fn=failing_process,
+            )
+            self.assertEqual(call_count, 2)
+            self.assertIn("bb_back_squat", ckpt.get_skipped())
+            self.assertTrue(ckpt.rejected_path.exists())
+            rejs = json.loads(ckpt.rejected_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(rejs), 2)
+
+            # Second run with resume=True skips it without calling process_fn
+            run_training_loop(
+                store=store,
+                checkpoint=ckpt,
+                grouped={"bb_back_squat": cands},
+                ordered_ids=["bb_back_squat"],
+                sources=["wger"],
+                resume=True,
+                retry_skipped=False,
+                no_clip_cache=True,
+                process_fn=failing_process,
+            )
+            self.assertEqual(call_count, 2)
+
+            # Third run with retry_skipped=True retries the exercise
+            run_training_loop(
+                store=store,
+                checkpoint=ckpt,
+                grouped={"bb_back_squat": cands},
+                ordered_ids=["bb_back_squat"],
+                sources=["wger"],
+                resume=True,
+                retry_skipped=True,
+                no_clip_cache=True,
+                process_fn=failing_process,
+            )
+            self.assertEqual(call_count, 4)
+
+    def test_store_recovers_from_corrupted_json_using_sqlite(self) -> None:
+        spec_sq = BY_ID["bb_back_squat"]
+        spec_cu = BY_ID["db_bicep_curl"]
+        sq_std = train_exercise_standard(
+            spec_sq,
+            [extract_clip_reps(_make_synthetic_track("squat", n_reps=3, rng_seed=11), spec_sq, source="s1")],
+        )
+        cu_std = train_exercise_standard(
+            spec_cu,
+            [extract_clip_reps(_make_synthetic_track("curl", n_reps=3, rng_seed=22), spec_cu, source="s2")],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StandardStore(Path(tmp))
+            store.save_all([sq_std], sources=["s1"], videos_processed=1, merge_existing=True)
+            # Simulate truncated/corrupted JSON from abrupt runtime disconnect
+            store.json_path.write_text("{corrupted truncated", encoding="utf-8")
+
+            report = store.save_all([cu_std], sources=["s2"], videos_processed=1, merge_existing=True)
+            self.assertEqual(report["trained_count"], 2)
+            self.assertIsNotNone(store.get_standard("bb_back_squat"))
+            self.assertIsNotNone(store.get_standard("db_bicep_curl"))
+            repaired = json.loads(store.json_path.read_text(encoding="utf-8"))
+            self.assertEqual(repaired["trained_count"], 2)
 
 
 if __name__ == "__main__":

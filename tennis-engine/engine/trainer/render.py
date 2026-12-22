@@ -147,7 +147,7 @@ def _bottom_panel(img, result, S, reps, t, cur, shown, graph, gmin, gmax, fps):
     put(img, '%.2f m/s' % abs(sp), 30, BOT_Y + 100, 1.8, col, 4)
     put(img, label, 30, BOT_Y + 135, 0.9, col, 2)
     rows = [('ELBOW', '%.0f deg' % S['elbow'][t]), ('TORSO LEAN', '%+.0f deg' % S['lean_change'][t]),
-            ('HIPS MOVED', '%+.0f cm' % S['hip_dx'][t]), ('HEIGHT', '%.0f cm' % S['h'][t])]
+            ('HIPS MOVED', '%+.0f cm' % S['hip_dx'][t]), (result.get('signal_row', 'HEIGHT'), '%.0f cm' % S['h'][t])]
     for i, (k, v) in enumerate(rows):
         y = BOT_Y + 180 + i * 40
         put(img, k, 30, y, 0.75, GREY, 2)
@@ -167,7 +167,7 @@ def _bottom_panel(img, result, S, reps, t, cur, shown, graph, gmin, gmax, fps):
                 put(img, it['label'], 600, y, 0.62, WHITE, 1)
     gx0, gx1, gy0, gy1 = 30, W - 30, BOT_Y + 330, BOT_Y + 430       # height graph
     cv2.rectangle(img, (gx0, gy0), (gx1, gy1), (40, 38, 34), -1)
-    put(img, 'WEIGHT HEIGHT (cm)', gx0 + 8, gy0 + 22, 0.55, GREY, 1)
+    put(img, '%s (cm)' % result.get('signal_label', 'WEIGHT HEIGHT'), gx0 + 8, gy0 + 22, 0.55, GREY, 1)
     xs = np.linspace(gx0, gx1, min(len(graph), gx1 - gx0)).astype(int)
     idx = np.linspace(0, len(graph) - 1, len(xs)).astype(int)
     ys = gy1 - 8 - (graph[idx] - gmin) / max(gmax - gmin, 1e-6) * (gy1 - gy0 - 36)

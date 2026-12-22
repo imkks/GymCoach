@@ -836,4 +836,84 @@ class TrainerUnitTest {
         assertEquals(0.12, pf.conf[6], 1e-4)
         assertTrue("Expected occluded joint < 0.3", pf.conf[6] < 0.3)
     }
+
+    @Test
+    fun referenceTemplateRoundTripsStatisticalFieldsFromTrainingSchema() {
+        val base = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 45.0)
+        val tpl = TemplateExtractor.extract(base, name = "Stats Curl", heightCm = 180.0)
+        val pyJson = tpl.toJson().apply {
+            put("truth_tier", "gold_multi_video")
+            put("quality_score", 92.5)
+            put("ref_clip_count", 4)
+            put("tempo_stats", org.json.JSONObject().apply {
+                put("avg_lift_s", tpl.avgLiftS)
+                put("lift_std_s", 0.32)
+                put("avg_lower_s", tpl.avgLowerS)
+                put("lower_std_s", 0.41)
+            })
+            remove("lift_std_s")
+            remove("lower_std_s")
+        }
+        val parsed = ReferenceTemplate.fromJson(pyJson)
+        assertEquals("gold_multi_video", parsed.truthTier)
+        assertEquals(92.5, parsed.qualityScore!!, 1e-4)
+        assertEquals(4, parsed.refClipCount)
+        assertEquals(0.32, parsed.liftStdS!!, 1e-4)
+        assertEquals(0.41, parsed.lowerStdS!!, 1e-4)
+        assertTrue(parsed.hasStatisticalSpread())
+        assertNotNull(parsed.canonicalWithinStd)
+        assertNotNull(parsed.canonicalP10)
+        assertNotNull(parsed.canonicalP90)
+        assertEquals(TemplateExtractor.CURVE_LEN, parsed.canonicalWithinStd!!.size)
+
+        val roundTrip = ReferenceTemplate.fromJson(parsed.toJson())
+        assertEquals(parsed.truthTier, roundTrip.truthTier)
+        assertEquals(parsed.refClipCount, roundTrip.refClipCount)
+        assertEquals(parsed.liftStdS!!, roundTrip.liftStdS!!, 1e-4)
+        assertEquals(parsed.lowerStdS!!, roundTrip.lowerStdS!!, 1e-4)
+        assertEquals(parsed.canonicalP10!![25][0], roundTrip.canonicalP10!![25][0], 1e-4)
+    }
+
+    @Test
+    fun dtwAlignerComputesSetMediansZScoresAndRmsZ() {
+        val refClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 45.0)
+        val tpl = TemplateExtractor.extract(refClip, name = "Demo Curl", heightCm = 180.0, toleranceDeg = 14.0)
+        val cleanClip = makeCurlTrack(durationS = 8.0, periodS = 2.6, topElbowDeg = 47.0)
+        val flawedClip = makeCurlTrack(durationS = 8.0, periodS = 2.5, topElbowDeg = 95.0)
+
+        val goodRes = DtwAligner.analyzeAgainstTemplate(cleanClip, tpl, heightCm = 180.0)
+        val badRes = DtwAligner.analyzeAgainstTemplate(flawedClip, tpl, heightCm = 180.0)
+
+        assertNotNull(goodRes.rmsZScore)
+        assertNotNull(badRes.rmsZScore)
+        assertTrue("Expected low RMS z for clean curl, got ${goodRes.rmsZScore}", goodRes.rmsZScore!! < 1.5)
+        assertTrue("Expected high RMS z for flawed half curl, got ${badRes.rmsZScore}", badRes.rmsZScore!! > 2.0)
+        assertTrue("Expected traitComparisons populated", badRes.traitComparisons.isNotEmpty())
+        val worstAngle = badRes.traitComparisons.first { it.unit == "deg" && it.outsideTolerance }
+        assertNotNull(worstAngle.zScore)
+        assertTrue("Expected fix text with z=, got '${badRes.topRepeatedFix}'", badRes.topRepeatedFix?.contains("z=") == true)
+
+        val json = badRes.toJson()
+        assertTrue(json.has("trait_comparisons"))
+        val report = CoachReport(
+            summary = "Top elbow angle was higher than reference median.",
+            fixes = listOf(
+                CoachFix(
+                    title = "Curl higher",
+                    why = "At turning point, elbow angle median deviated from reference.",
+                    cue = "Pull wrists to shoulders",
+                    drill = "Pause at top",
+                    evidence = listOf(
+                        CoachEvidence("ref_median", worstAngle.refMedian),
+                        CoachEvidence("z_score", worstAngle.zScore!!)
+                    )
+                )
+            ),
+            goodNews = "Steady tempo",
+            notMeasuredNote = "",
+            safetyNote = "Stop if anything hurts."
+        )
+        val problems = CoachValidator.validate(report, json)
+        assertTrue("Expected CoachValidator to accept z_score and ref_median, got $problems", problems.isEmpty())
+    }
 }

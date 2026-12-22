@@ -12,6 +12,7 @@ import com.evertrail.gymcoach.core.modules.ModuleConfig
 import com.evertrail.gymcoach.core.units.AppThemeMode
 import com.evertrail.gymcoach.core.units.LengthUnit
 import com.evertrail.gymcoach.core.units.WeightUnit
+import com.evertrail.gymcoach.domain.planning.TrainingSchedule
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.tracker.ActiveRestTimer
@@ -45,7 +46,8 @@ data class AppPreferences(
     val analysisQuality: AnalysisQuality = AnalysisQuality.BALANCED,
     val overridesText: String = "",
     val heightText: String = "178",
-    val legacyMigratedV1: Boolean = false
+    val legacyMigratedV1: Boolean = false,
+    val trainingSchedule: TrainingSchedule = TrainingSchedule()
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -68,6 +70,7 @@ class AppPreferencesStore(private val context: Context) {
         val OVERRIDES_TEXT = stringPreferencesKey("overrides_text")
         val HEIGHT_TEXT = stringPreferencesKey("height_text")
         val LEGACY_MIGRATED_V1 = booleanPreferencesKey("legacy_migrated_v1")
+        val TRAINING_SCHEDULE = stringPreferencesKey("training_schedule_json")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.gymCoachDataStore.data.map { p ->
@@ -83,6 +86,9 @@ class AppPreferencesStore(private val context: Context) {
         val modules = p[Keys.MODULES]?.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { ModuleConfig.fromJson(JSONObject(raw)) }.getOrNull()
         } ?: ModuleConfig()
+        val schedule = p[Keys.TRAINING_SCHEDULE]?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { TrainingSchedule.fromJson(JSONObject(raw)) }.getOrNull()
+        } ?: TrainingSchedule()
 
         AppPreferences(
             activePlaceId = p[Keys.ACTIVE_PLACE_ID] ?: GymPlace.COMMERCIAL_DEFAULT.id,
@@ -101,7 +107,8 @@ class AppPreferencesStore(private val context: Context) {
             analysisQuality = enumOrDefault(p[Keys.ANALYSIS_QUALITY], AnalysisQuality.BALANCED),
             overridesText = p[Keys.OVERRIDES_TEXT] ?: "",
             heightText = p[Keys.HEIGHT_TEXT] ?: "178",
-            legacyMigratedV1 = p[Keys.LEGACY_MIGRATED_V1] ?: false
+            legacyMigratedV1 = p[Keys.LEGACY_MIGRATED_V1] ?: false,
+            trainingSchedule = schedule
         )
     }
 
@@ -177,6 +184,10 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun setHeightText(text: String) {
         context.gymCoachDataStore.edit { it[Keys.HEIGHT_TEXT] = text }
+    }
+
+    suspend fun setTrainingSchedule(schedule: TrainingSchedule) {
+        context.gymCoachDataStore.edit { it[Keys.TRAINING_SCHEDULE] = schedule.toJson().toString() }
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, fallback: T): T =

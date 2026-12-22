@@ -45,7 +45,11 @@ import com.evertrail.gymcoach.ui.components.ActiveWorkoutDock
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.components.RestGlowOverlay
+import com.evertrail.gymcoach.domain.planning.ScheduleEngine
+import com.evertrail.gymcoach.tracker.WorkoutSession
 import com.evertrail.gymcoach.ui.screens.BodyScanScreen
+import com.evertrail.gymcoach.ui.screens.train.history.WorkoutDetailScreen
+import com.evertrail.gymcoach.ui.screens.train.library.ExerciseDetailScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
 import com.evertrail.gymcoach.ui.screens.GymPlacesScreen
 import com.evertrail.gymcoach.ui.screens.ModulesScreen
@@ -71,8 +75,12 @@ object GymRoutes {
     const val LIVE_BODY_SCAN = "live_body_scan"
     const val CUSTOM_STUDIO = "custom_studio"
     const val SET_ANALYSIS = "set_analysis/{recordId}"
+    const val EXERCISE_DETAIL = "exercise_detail/{exerciseId}"
+    const val WORKOUT_DETAIL = "workout_detail/{sessionId}"
 
     fun setAnalysis(recordId: Long) = "set_analysis/$recordId"
+    fun exerciseDetail(exerciseId: String) = "exercise_detail/$exerciseId"
+    fun workoutDetail(sessionId: String) = "workout_detail/$sessionId"
 }
 
 @Composable
@@ -178,6 +186,9 @@ fun GymCoachNavHost(viewModel: GymCoachViewModel) {
                 startDestination = GymRoutes.HOME
             ) {
                 composable(GymRoutes.HOME) {
+                    val todayPlan = remember(state.prefs.trainingSchedule, state.trackerState.routines) {
+                        ScheduleEngine.resolveDay(state.prefs.trainingSchedule, state.trackerState.routines)
+                    }
                     CoachHomeScreen(
                         bodyProfile = state.bodyProfile,
                         selectedExercise = state.selectedExercise,
@@ -207,7 +218,15 @@ fun GymCoachNavHost(viewModel: GymCoachViewModel) {
                         hasActiveWorkout = state.trackerState.activeSession != null,
                         readyMuscleCount = state.readyMuscleCount,
                         onOpenTrain = { navigateTopTab(AppTab.TRAIN) },
-                        onOpenCustomStudio = { navController.navigate(GymRoutes.CUSTOM_STUDIO) }
+                        onOpenCustomStudio = { navController.navigate(GymRoutes.CUSTOM_STUDIO) },
+                        todayPlanLabel = todayPlan.routine?.let { todayPlan.label },
+                        todayPlanIsDeload = todayPlan.isDeloadWeek,
+                        onStartTodayWorkout = todayPlan.routine?.let { rt ->
+                            {
+                                viewModel.startRoutine(rt, todayPlan.isDeloadWeek)
+                                navigateTopTab(AppTab.TRAIN)
+                            }
+                        }
                     )
                 }
 
@@ -217,12 +236,49 @@ fun GymCoachNavHost(viewModel: GymCoachViewModel) {
                         deepseekKey = state.activeApiKey,
                         modules = state.prefs.modules,
                         weightUnit = state.prefs.weightUnit,
+                        schedule = state.prefs.trainingSchedule,
+                        programmes = state.programmes,
                         onOpenGymPlaces = { navController.navigate(GymRoutes.GYM_PLACES) },
                         onTogglePause = viewModel::togglePauseWorkout,
                         onSelectPlace = viewModel::selectPlace,
                         onSavePlace = viewModel::savePlace,
                         onSaveRoutine = viewModel::saveRoutine,
                         onDeleteRoutine = viewModel::deleteRoutine,
+                        onDuplicateRoutine = viewModel::duplicateRoutine,
+                        onReorderRoutines = viewModel::reorderRoutines,
+                        onSaveFolder = { name -> viewModel.saveFolder(name) },
+                        onDeleteFolder = viewModel::deleteFolder,
+                        onUpdateSchedule = viewModel::setTrainingSchedule,
+                        onMoveScheduleDay = viewModel::moveScheduleDay,
+                        onShiftDeload = viewModel::shiftDeload,
+                        onSkipDeloadWeek = viewModel::skipDeloadWeek,
+                        onInstallStarterProgram = { prog -> viewModel.installStarterProgram(prog) },
+                        onSaveProgramme = viewModel::saveProgramme,
+                        onActivateProgramme = viewModel::activateProgramme,
+                        onAdvanceProgrammeWeek = viewModel::advanceProgrammeWeek,
+                        onToggleProgrammePause = viewModel::toggleProgrammePause,
+                        onDeleteProgramme = viewModel::deleteProgramme,
+                        onOpenExerciseDetail = { exId -> navController.navigate(GymRoutes.exerciseDetail(exId)) },
+                        onToggleExerciseFavorite = viewModel::toggleExerciseFavorite,
+                        onSaveCustomExercise = viewModel::saveCustomExercise,
+                        onMergeExercises = viewModel::mergeExercises,
+                        onOpenDtwStudio = { navController.navigate(GymRoutes.CUSTOM_STUDIO) },
+                        onOpenWorkoutDetail = { sId -> navController.navigate(GymRoutes.workoutDetail(sId)) },
+                        onBackfillWorkout = {
+                            val now = System.currentTimeMillis()
+                            val sessId = "backfill_$now"
+                            viewModel.backfillHistorySession(
+                                WorkoutSession(
+                                    id = sessId,
+                                    name = "Backfilled Workout",
+                                    startedAtMs = now - 86_400_000L,
+                                    finishedAtMs = now - 86_400_000L + 3_600_000L,
+                                    gymPlaceId = state.trackerState.activePlaceId,
+                                    bodyweightKg = state.trackerState.bodyweightKg
+                                )
+                            )
+                            navController.navigate(GymRoutes.workoutDetail(sessId))
+                        },
                         onSaveStickyNote = viewModel::saveStickyNote,
                         onStartRoutine = viewModel::startRoutine,
                         onUpdateActiveSession = viewModel::updateActiveSession,
@@ -251,6 +307,47 @@ fun GymCoachNavHost(viewModel: GymCoachViewModel) {
                             navigateTopTab(AppTab.PROGRESS)
                         }
                     )
+                }
+
+                composable(GymRoutes.EXERCISE_DETAIL) { entry ->
+                    val exId = entry.arguments?.getString("exerciseId").orEmpty()
+                    val def = state.trackerState.fullCatalog().firstOrNull { it.id == exId }
+                    if (def != null) {
+                        ExerciseDetailScreen(
+                            def = def,
+                            mediaConfig = state.trackerState.mediaConfig,
+                            stickyNote = state.trackerState.exerciseNotes[def.id].orEmpty(),
+                            history = state.trackerState.history,
+                            weightUnit = state.prefs.weightUnit,
+                            onToggleFavorite = { viewModel.toggleExerciseFavorite(def.id) },
+                            onSaveStickyNote = { note -> viewModel.saveStickyNote(def.id, note) },
+                            onOpenDtwStudio = { navController.navigate(GymRoutes.CUSTOM_STUDIO) },
+                            onOpenSession = { sId -> navController.navigate(GymRoutes.workoutDetail(sId)) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+
+                composable(GymRoutes.WORKOUT_DETAIL) { entry ->
+                    val sId = entry.arguments?.getString("sessionId").orEmpty()
+                    val sess = state.trackerState.history.firstOrNull { it.id == sId }
+                    if (sess != null) {
+                        WorkoutDetailScreen(
+                            initialSession = sess,
+                            allHistory = state.trackerState.history,
+                            catalog = state.trackerState.fullCatalog(),
+                            weightUnit = state.prefs.weightUnit,
+                            onSave = viewModel::updateHistorySession,
+                            onDelete = viewModel::deleteHistorySession,
+                            onRepeat = { s ->
+                                viewModel.repeatWorkout(s)
+                                navigateTopTab(AppTab.TRAIN)
+                            },
+                            onMergeWith = viewModel::mergeHistorySessions,
+                            onOpenLinkedAnalysis = { id -> navController.navigate(GymRoutes.setAnalysis(id)) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
                 }
 
                 composable(GymRoutes.LIVE) {

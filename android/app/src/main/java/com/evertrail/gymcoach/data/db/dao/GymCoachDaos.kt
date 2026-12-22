@@ -11,8 +11,10 @@ import com.evertrail.gymcoach.data.db.entity.ExerciseAliasEntity
 import com.evertrail.gymcoach.data.db.entity.ExerciseEntity
 import com.evertrail.gymcoach.data.db.entity.FormAnalysisEntity
 import com.evertrail.gymcoach.data.db.entity.GymPlaceEntity
+import com.evertrail.gymcoach.data.db.entity.ProgrammeEntity
 import com.evertrail.gymcoach.data.db.entity.ReferenceTemplateEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineEntity
+import com.evertrail.gymcoach.data.db.entity.RoutineFolderEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineSlotEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineWithSlots
 import com.evertrail.gymcoach.data.db.entity.WorkoutExerciseEntity
@@ -49,6 +51,29 @@ interface ExerciseDao {
 
     @Query("SELECT * FROM exercises WHERE stickyNote != ''")
     fun observeStickyNotes(): Flow<List<ExerciseEntity>>
+
+    @Query("SELECT id FROM exercises WHERE isFavorite = 1")
+    fun observeFavoriteIds(): Flow<List<String>>
+
+    @Query("UPDATE exercises SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun updateFavorite(id: String, isFavorite: Boolean)
+
+    @Query("DELETE FROM exercises WHERE id = :id AND isCustom = 1")
+    suspend fun deleteCustomById(id: String)
+
+    @Query("UPDATE workout_exercises SET exerciseId = :toId WHERE exerciseId = :fromId")
+    suspend fun reassignWorkoutExercises(fromId: String, toId: String)
+
+    @Query("UPDATE routine_slots SET exerciseId = :toId WHERE exerciseId = :fromId")
+    suspend fun reassignRoutineSlots(fromId: String, toId: String)
+
+    @Transaction
+    suspend fun mergeExercise(fromId: String, toId: String, alias: ExerciseAliasEntity) {
+        reassignWorkoutExercises(fromId, toId)
+        reassignRoutineSlots(fromId, toId)
+        upsertAliases(listOf(alias))
+        deleteCustomById(fromId)
+    }
 
     @Query("SELECT stickyNote FROM exercises WHERE id = :id LIMIT 1")
     suspend fun getStickyNote(id: String): String?
@@ -100,6 +125,17 @@ interface RoutineDao {
     @Query("DELETE FROM routines WHERE id = :routineId")
     suspend fun deleteById(routineId: String)
 
+    @Query("UPDATE routines SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolderReferences(folderId: String)
+
+    @Query("UPDATE routines SET orderIndex = :orderIndex WHERE id = :id")
+    suspend fun updateOrder(id: String, orderIndex: Int)
+
+    @Transaction
+    suspend fun reorder(orderedIds: List<String>) {
+        orderedIds.forEachIndexed { idx, id -> updateOrder(id, idx) }
+    }
+
     @Transaction
     suspend fun saveRoutineWithSlots(routine: RoutineEntity, slots: List<RoutineSlotEntity>) {
         upsertRoutine(routine)
@@ -109,10 +145,50 @@ interface RoutineDao {
 }
 
 @Dao
+interface RoutineFolderDao {
+    @Query("SELECT * FROM routine_folders ORDER BY orderIndex ASC, name ASC")
+    fun observeAll(): Flow<List<RoutineFolderEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(folder: RoutineFolderEntity)
+
+    @Query("DELETE FROM routine_folders WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface ProgrammeDao {
+    @Query("SELECT * FROM programmes ORDER BY isActive DESC, name ASC")
+    fun observeAll(): Flow<List<ProgrammeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(programme: ProgrammeEntity)
+
+    @Query("DELETE FROM programmes WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("UPDATE programmes SET isActive = 0")
+    suspend fun clearActive()
+
+    @Query("UPDATE programmes SET isActive = 1, isPaused = 0 WHERE id = :id")
+    suspend fun activate(id: String)
+
+    @Transaction
+    suspend fun setActive(id: String) {
+        clearActive()
+        activate(id)
+    }
+}
+
+@Dao
 interface WorkoutDao {
     @Transaction
     @Query("SELECT * FROM workout_sessions WHERE isActive = 0 ORDER BY startedAtMs DESC")
     fun observeHistoryWithExercises(): Flow<List<WorkoutSessionWithExercises>>
+
+    @Transaction
+    @Query("SELECT * FROM workout_sessions WHERE isActive = 0 ORDER BY startedAtMs ASC")
+    suspend fun getAllHistoryWithExercisesOnce(): List<WorkoutSessionWithExercises>
 
     @Transaction
     @Query("SELECT * FROM workout_sessions WHERE isActive = 1 ORDER BY startedAtMs DESC LIMIT 1")

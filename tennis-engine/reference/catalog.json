@@ -1,0 +1,2689 @@
+[
+  {
+    "number": 1,
+    "id": "back_squat",
+    "name": "Barbell back squat",
+    "aliases": [
+      "squat",
+      "back squat",
+      "bb squat"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings",
+      "adductors",
+      "core",
+      "spinal erectors"
+    ],
+    "equipment": [
+      "barbell",
+      "rack"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "squat",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "squat",
+    "alt_preset_keys": [
+      "squat_front"
+    ],
+    "camera_view": "side",
+    "cues": [
+      "Brace before you descend",
+      "Knees track over toes",
+      "Drive up through mid-foot"
+    ],
+    "common_mistakes": [
+      "Heels lift",
+      "Knees cave in",
+      "Chest folds forward"
+    ],
+    "alternatives": [
+      "front_squat",
+      "goblet_squat",
+      "leg_press"
+    ],
+    "default_rest_s": 180,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Film from the side; use preset squat_front for a front-view knee check"
+  },
+  {
+    "number": 2,
+    "id": "front_squat",
+    "name": "Front squat",
+    "aliases": [
+      "fs",
+      "barbell front squat"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "core",
+      "upper back"
+    ],
+    "equipment": [
+      "barbell",
+      "rack"
+    ],
+    "difficulty": "advanced",
+    "movement_pattern": "squat",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "front_squat",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Elbows high",
+      "Stay very upright",
+      "Sit straight down"
+    ],
+    "common_mistakes": [
+      "Elbows drop",
+      "Torso leans forward",
+      "Heels lift"
+    ],
+    "alternatives": [
+      "back_squat",
+      "goblet_squat"
+    ],
+    "default_rest_s": 180,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 3,
+    "id": "goblet_squat",
+    "name": "Goblet squat",
+    "aliases": [
+      "db goblet squat",
+      "kettlebell squat"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "core",
+      "adductors"
+    ],
+    "equipment": [
+      "dumbbell",
+      "kettlebell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "squat",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "goblet_squat",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Hold the weight at your chest",
+      "Elbows inside the knees",
+      "Chest up"
+    ],
+    "common_mistakes": [
+      "Rounding forward",
+      "Knees cave in",
+      "Rising on toes"
+    ],
+    "alternatives": [
+      "back_squat",
+      "front_squat"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 4,
+    "id": "smith_squat",
+    "name": "Smith machine squat",
+    "aliases": [
+      "smith squat"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings",
+      "core"
+    ],
+    "equipment": [
+      "smith machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "squat",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Feet slightly forward of the bar",
+      "Control the descent",
+      "Keep your heels down"
+    ],
+    "common_mistakes": [
+      "Feet too far back",
+      "Lower back rounds",
+      "Partial depth"
+    ],
+    "alternatives": [
+      "back_squat",
+      "leg_press"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 2.5,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only: the machine hides joints"
+  },
+  {
+    "number": 5,
+    "id": "leg_press",
+    "name": "Leg press",
+    "aliases": [
+      "seated leg press",
+      "45 degree leg press"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings",
+      "adductors"
+    ],
+    "equipment": [
+      "leg press machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "squat",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Lower under control",
+      "Keep your lower back on the pad",
+      "Do not lock your knees hard"
+    ],
+    "common_mistakes": [
+      "Hips lift off the pad",
+      "Knees cave in",
+      "Bouncing at the bottom"
+    ],
+    "alternatives": [
+      "back_squat",
+      "hack_squat"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 6,
+    "id": "hack_squat",
+    "name": "Hack squat",
+    "aliases": [
+      "machine hack squat"
+    ],
+    "primary_muscles": [
+      "quads"
+    ],
+    "secondary_muscles": [
+      "glutes",
+      "adductors"
+    ],
+    "equipment": [
+      "hack squat machine"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "squat",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Back flat on the pad",
+      "Knees track over toes",
+      "Controlled depth"
+    ],
+    "common_mistakes": [
+      "Heels lift",
+      "Hips peel off the pad",
+      "Bouncing"
+    ],
+    "alternatives": [
+      "leg_press",
+      "back_squat"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 7,
+    "id": "bulgarian_split_squat",
+    "name": "Bulgarian split squat",
+    "aliases": [
+      "rear foot elevated split squat",
+      "rfess"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "adductors",
+      "core"
+    ],
+    "equipment": [
+      "dumbbell",
+      "bench"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "lunge",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "bulgarian_split_squat",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Front foot far enough forward",
+      "Torso tall",
+      "Lower straight down"
+    ],
+    "common_mistakes": [
+      "Front foot too close",
+      "Wobbling sideways",
+      "Leaning forward"
+    ],
+    "alternatives": [
+      "lunge",
+      "goblet_squat"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": "Film with the working (front) leg nearest the camera"
+  },
+  {
+    "number": 8,
+    "id": "lunge",
+    "name": "Walking / stationary lunge",
+    "aliases": [
+      "lunge",
+      "split squat",
+      "db lunge"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings",
+      "adductors",
+      "core"
+    ],
+    "equipment": [
+      "bodyweight",
+      "dumbbell",
+      "barbell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "lunge",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "lunge",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Torso tall",
+      "Front knee over the middle of the foot",
+      "Lower straight down"
+    ],
+    "common_mistakes": [
+      "Lurching sideways",
+      "Shallow depth",
+      "Leaning forward"
+    ],
+    "alternatives": [
+      "bulgarian_split_squat",
+      "goblet_squat"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Only the stationary lunge is form-scored; walking lunges are counted but not scored"
+  },
+  {
+    "number": 9,
+    "id": "romanian_deadlift",
+    "name": "Romanian deadlift",
+    "aliases": [
+      "rdl",
+      "stiff leg deadlift"
+    ],
+    "primary_muscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "spinal erectors",
+      "forearms"
+    ],
+    "equipment": [
+      "barbell",
+      "dumbbell"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "hinge",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "deadlift",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Push your hips back",
+      "Soft knees",
+      "Keep the bar close to your legs"
+    ],
+    "common_mistakes": [
+      "Squatting it down",
+      "Bar drifts forward",
+      "Rounding the back"
+    ],
+    "alternatives": [
+      "deadlift",
+      "good_morning",
+      "hip_thrust"
+    ],
+    "default_rest_s": 150,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Shares the deadlift preset; reps starting from standing are detected automatically"
+  },
+  {
+    "number": 10,
+    "id": "deadlift",
+    "name": "Conventional deadlift",
+    "aliases": [
+      "dl",
+      "barbell deadlift"
+    ],
+    "primary_muscles": [
+      "glutes",
+      "hamstrings",
+      "spinal erectors"
+    ],
+    "secondary_muscles": [
+      "quads",
+      "traps",
+      "forearms",
+      "core"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "hinge",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "deadlift",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Push the floor away",
+      "Hips and chest rise together",
+      "Bar stays against your legs"
+    ],
+    "common_mistakes": [
+      "Hips shoot up first",
+      "Bar drifts away",
+      "Not finishing standing tall"
+    ],
+    "alternatives": [
+      "romanian_deadlift",
+      "trap_bar_deadlift"
+    ],
+    "default_rest_s": 180,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": ""
+  },
+  {
+    "number": 11,
+    "id": "trap_bar_deadlift",
+    "name": "Trap-bar deadlift",
+    "aliases": [
+      "hex bar deadlift"
+    ],
+    "primary_muscles": [
+      "quads",
+      "glutes",
+      "hamstrings"
+    ],
+    "secondary_muscles": [
+      "spinal erectors",
+      "traps",
+      "forearms"
+    ],
+    "equipment": [
+      "trap bar"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "hinge",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "trap_bar_deadlift",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Stand tall inside the bar",
+      "Push the floor away",
+      "Lock out with the hips"
+    ],
+    "common_mistakes": [
+      "Hips shoot up",
+      "Arms bend",
+      "Leaning back at the top"
+    ],
+    "alternatives": [
+      "deadlift",
+      "romanian_deadlift"
+    ],
+    "default_rest_s": 150,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 12,
+    "id": "good_morning",
+    "name": "Good morning",
+    "aliases": [
+      "barbell good morning"
+    ],
+    "primary_muscles": [
+      "hamstrings",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "spinal erectors"
+    ],
+    "equipment": [
+      "barbell",
+      "rack"
+    ],
+    "difficulty": "advanced",
+    "movement_pattern": "hinge",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "good_morning",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Soft knees",
+      "Push your hips back",
+      "Keep your chest proud"
+    ],
+    "common_mistakes": [
+      "Turning it into a squat",
+      "Rounding the back",
+      "Too fast"
+    ],
+    "alternatives": [
+      "romanian_deadlift",
+      "hyperextension"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 13,
+    "id": "hyperextension",
+    "name": "Hyperextension",
+    "aliases": [
+      "back extension",
+      "45 degree back extension"
+    ],
+    "primary_muscles": [
+      "spinal erectors",
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings"
+    ],
+    "equipment": [
+      "hyperextension bench"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "hinge",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "hyperextension",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Hinge at the hips",
+      "Stop at a straight line",
+      "Control the way down"
+    ],
+    "common_mistakes": [
+      "Swinging up",
+      "Over-arching at the top",
+      "Dropping fast"
+    ],
+    "alternatives": [
+      "good_morning",
+      "glute_bridge"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 14,
+    "id": "hip_thrust",
+    "name": "Hip thrust",
+    "aliases": [
+      "barbell hip thrust"
+    ],
+    "primary_muscles": [
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings",
+      "adductors"
+    ],
+    "equipment": [
+      "barbell",
+      "bench"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "bridge",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "hip_bridge",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Chin tucked, ribs down",
+      "Drive through your heels",
+      "Pause at the top"
+    ],
+    "common_mistakes": [
+      "Over-arching the lower back",
+      "Feet too far away",
+      "Not reaching full hip extension"
+    ],
+    "alternatives": [
+      "glute_bridge",
+      "romanian_deadlift"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 15,
+    "id": "glute_bridge",
+    "name": "Glute bridge",
+    "aliases": [
+      "floor bridge"
+    ],
+    "primary_muscles": [
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings",
+      "core"
+    ],
+    "equipment": [
+      "bodyweight",
+      "barbell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "bridge",
+    "logging_type": "reps",
+    "form_tier": "B",
+    "preset_key": "hip_bridge",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Push through your heels",
+      "Squeeze at the top",
+      "Ribs down"
+    ],
+    "common_mistakes": [
+      "Arching the lower back",
+      "Pushing through toes",
+      "Rushing"
+    ],
+    "alternatives": [
+      "hip_thrust"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 16,
+    "id": "cable_kickback",
+    "name": "Cable kickback",
+    "aliases": [
+      "glute kickback"
+    ],
+    "primary_muscles": [
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hamstrings"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "bridge",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "cable_kickback",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Keep your torso still",
+      "Squeeze at the top",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Swinging the torso",
+      "Arching the back",
+      "Using momentum"
+    ],
+    "alternatives": [
+      "hip_thrust",
+      "glute_bridge"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Film with the working leg nearest the camera"
+  },
+  {
+    "number": 17,
+    "id": "leg_extension",
+    "name": "Leg extension",
+    "aliases": [
+      "quad extension"
+    ],
+    "primary_muscles": [
+      "quads"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "leg extension machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "isolation",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Control the lowering",
+      "Squeeze at the top",
+      "Do not swing"
+    ],
+    "common_mistakes": [
+      "Using momentum",
+      "Hips lift off the seat",
+      "Dropping the weight"
+    ],
+    "alternatives": [
+      "bulgarian_split_squat"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 18,
+    "id": "leg_curl",
+    "name": "Lying / seated leg curl",
+    "aliases": [
+      "hamstring curl"
+    ],
+    "primary_muscles": [
+      "hamstrings"
+    ],
+    "secondary_muscles": [
+      "calves"
+    ],
+    "equipment": [
+      "leg curl machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "isolation",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Hips stay down",
+      "Control the return",
+      "Full range"
+    ],
+    "common_mistakes": [
+      "Hips lift",
+      "Jerking the weight",
+      "Short range"
+    ],
+    "alternatives": [
+      "romanian_deadlift"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 19,
+    "id": "hip_adductor",
+    "name": "Hip adductor machine",
+    "aliases": [
+      "adductor machine",
+      "inner thigh machine"
+    ],
+    "primary_muscles": [
+      "adductors"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "adductor machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "isolation",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Controlled squeeze",
+      "Slow return",
+      "Sit tall"
+    ],
+    "common_mistakes": [
+      "Using momentum",
+      "Leaning forward",
+      "Dropping the weight"
+    ],
+    "alternatives": [
+      "goblet_squat"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 20,
+    "id": "hip_abductor",
+    "name": "Hip abductor machine",
+    "aliases": [
+      "abductor machine",
+      "outer thigh machine"
+    ],
+    "primary_muscles": [
+      "glutes"
+    ],
+    "secondary_muscles": [
+      "hip abductors"
+    ],
+    "equipment": [
+      "abductor machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "isolation",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Push out under control",
+      "Slow return",
+      "Sit tall"
+    ],
+    "common_mistakes": [
+      "Using momentum",
+      "Lifting the hips",
+      "Short range"
+    ],
+    "alternatives": [
+      "cable_kickback"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 21,
+    "id": "standing_calf_raise",
+    "name": "Standing calf raise",
+    "aliases": [
+      "calf raise"
+    ],
+    "primary_muscles": [
+      "calves"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "bodyweight",
+      "dumbbell",
+      "machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "calf",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "calf_raise",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Rise as high as you can",
+      "Pause at the top",
+      "Lower slowly"
+    ],
+    "common_mistakes": [
+      "Bouncing",
+      "Short range",
+      "Knees bending"
+    ],
+    "alternatives": [
+      "seated_calf_raise"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Heel rise is only a few cm: needs a steady phone and good light"
+  },
+  {
+    "number": 22,
+    "id": "seated_calf_raise",
+    "name": "Seated calf raise",
+    "aliases": [
+      "calf raise seated"
+    ],
+    "primary_muscles": [
+      "calves"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "seated calf machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "calf",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Full stretch at the bottom",
+      "Pause at the top",
+      "Slow lowering"
+    ],
+    "common_mistakes": [
+      "Bouncing",
+      "Short range"
+    ],
+    "alternatives": [
+      "standing_calf_raise"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 23,
+    "id": "bench_press",
+    "name": "Barbell bench press",
+    "aliases": [
+      "bench",
+      "flat bench"
+    ],
+    "primary_muscles": [
+      "chest"
+    ],
+    "secondary_muscles": [
+      "triceps",
+      "front delts"
+    ],
+    "equipment": [
+      "barbell",
+      "bench",
+      "rack"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "horizontal push",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "bench_press",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Shoulder blades pinched",
+      "Lower under control",
+      "Press to full lockout"
+    ],
+    "common_mistakes": [
+      "Bouncing off the chest",
+      "Uneven lockout",
+      "Elbows flared too wide"
+    ],
+    "alternatives": [
+      "db_bench_press",
+      "incline_bench_press",
+      "push_up"
+    ],
+    "default_rest_s": 180,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Film from the side at bar height; the bench can hide the far arm"
+  },
+  {
+    "number": 24,
+    "id": "incline_bench_press",
+    "name": "Incline barbell bench",
+    "aliases": [
+      "incline bench"
+    ],
+    "primary_muscles": [
+      "upper chest"
+    ],
+    "secondary_muscles": [
+      "front delts",
+      "triceps"
+    ],
+    "equipment": [
+      "barbell",
+      "incline bench",
+      "rack"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "incline push",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "bench_press",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Bar to the upper chest",
+      "Control the descent",
+      "Press to lockout"
+    ],
+    "common_mistakes": [
+      "Bouncing",
+      "Elbows flared",
+      "Lifting the hips"
+    ],
+    "alternatives": [
+      "incline_db_press",
+      "bench_press"
+    ],
+    "default_rest_s": 150,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Uses the bench_press starter config"
+  },
+  {
+    "number": 25,
+    "id": "db_bench_press",
+    "name": "Dumbbell bench press",
+    "aliases": [
+      "db bench"
+    ],
+    "primary_muscles": [
+      "chest"
+    ],
+    "secondary_muscles": [
+      "triceps",
+      "front delts"
+    ],
+    "equipment": [
+      "dumbbell",
+      "bench"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal push",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "db_bench_press",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Lower to a deep stretch",
+      "Press up and slightly in",
+      "Control both sides"
+    ],
+    "common_mistakes": [
+      "Uneven arms",
+      "Dropping fast",
+      "Partial range"
+    ],
+    "alternatives": [
+      "bench_press",
+      "push_up"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 26,
+    "id": "incline_db_press",
+    "name": "Incline dumbbell press",
+    "aliases": [
+      "incline db press"
+    ],
+    "primary_muscles": [
+      "upper chest"
+    ],
+    "secondary_muscles": [
+      "front delts",
+      "triceps"
+    ],
+    "equipment": [
+      "dumbbell",
+      "incline bench"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "incline push",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "db_bench_press",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Lower to a stretch",
+      "Press to lockout",
+      "Keep your back on the bench"
+    ],
+    "common_mistakes": [
+      "Arching",
+      "Dropping fast",
+      "Partial range"
+    ],
+    "alternatives": [
+      "incline_bench_press",
+      "db_bench_press"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Uses the db_bench_press starter config"
+  },
+  {
+    "number": 27,
+    "id": "machine_chest_press",
+    "name": "Machine chest press",
+    "aliases": [
+      "chest press machine"
+    ],
+    "primary_muscles": [
+      "chest"
+    ],
+    "secondary_muscles": [
+      "triceps",
+      "front delts"
+    ],
+    "equipment": [
+      "chest press machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal push",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Shoulders back",
+      "Press smoothly",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Shoulders roll forward",
+      "Locking out hard",
+      "Letting the stack slam"
+    ],
+    "alternatives": [
+      "db_bench_press",
+      "push_up"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 28,
+    "id": "cable_fly",
+    "name": "Cable fly",
+    "aliases": [
+      "cable crossover",
+      "standing cable fly"
+    ],
+    "primary_muscles": [
+      "chest"
+    ],
+    "secondary_muscles": [
+      "front delts"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "fly",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "cable_fly",
+    "alt_preset_keys": [],
+    "camera_view": "front",
+    "cues": [
+      "Soft, fixed elbows",
+      "Hug a tree",
+      "Squeeze in front"
+    ],
+    "common_mistakes": [
+      "Bending and straightening the elbows",
+      "Shrugging",
+      "Swinging the torso"
+    ],
+    "alternatives": [
+      "pec_deck",
+      "db_bench_press"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Film from the front so the wrists are visible"
+  },
+  {
+    "number": 29,
+    "id": "pec_deck",
+    "name": "Pec deck",
+    "aliases": [
+      "machine fly",
+      "chest fly machine"
+    ],
+    "primary_muscles": [
+      "chest"
+    ],
+    "secondary_muscles": [
+      "front delts"
+    ],
+    "equipment": [
+      "pec deck machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "fly",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Back against the pad",
+      "Squeeze at the front",
+      "Slow return"
+    ],
+    "common_mistakes": [
+      "Shoulders roll forward",
+      "Using momentum"
+    ],
+    "alternatives": [
+      "cable_fly"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 30,
+    "id": "push_up",
+    "name": "Push-up",
+    "aliases": [
+      "pushup",
+      "press-up"
+    ],
+    "primary_muscles": [
+      "chest"
+    ],
+    "secondary_muscles": [
+      "triceps",
+      "front delts",
+      "core"
+    ],
+    "equipment": [
+      "bodyweight"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal push",
+    "logging_type": "reps",
+    "form_tier": "A",
+    "preset_key": "pushup",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Body in one straight line",
+      "Chest to the floor",
+      "Lock out at the top"
+    ],
+    "common_mistakes": [
+      "Hips sag",
+      "Half reps",
+      "Flaring elbows"
+    ],
+    "alternatives": [
+      "db_bench_press",
+      "plank"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": ""
+  },
+  {
+    "number": 31,
+    "id": "pull_up",
+    "name": "Pull-up / chin-up",
+    "aliases": [
+      "pullup",
+      "chinup",
+      "chin-up"
+    ],
+    "primary_muscles": [
+      "lats"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts",
+      "core"
+    ],
+    "equipment": [
+      "pull-up bar"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "vertical pull",
+    "logging_type": "reps",
+    "form_tier": "A",
+    "preset_key": "pullup",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Start from a full hang",
+      "Chin over the bar",
+      "Lower slowly"
+    ],
+    "common_mistakes": [
+      "Kipping",
+      "Half reps",
+      "Swinging"
+    ],
+    "alternatives": [
+      "lat_pulldown",
+      "straight_arm_pulldown"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": ""
+  },
+  {
+    "number": 32,
+    "id": "lat_pulldown",
+    "name": "Lat pulldown",
+    "aliases": [
+      "pulldown"
+    ],
+    "primary_muscles": [
+      "lats"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts"
+    ],
+    "equipment": [
+      "cable",
+      "lat pulldown machine"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "vertical pull",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "lat_pulldown",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Chest up",
+      "Pull to your upper chest",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Leaning way back",
+      "Pulling behind the neck",
+      "Using momentum"
+    ],
+    "alternatives": [
+      "pull_up",
+      "straight_arm_pulldown"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 5.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Film from the side; the machine can hide your arms"
+  },
+  {
+    "number": 33,
+    "id": "bent_over_row",
+    "name": "Barbell bent-over row",
+    "aliases": [
+      "barbell row",
+      "bb row"
+    ],
+    "primary_muscles": [
+      "lats",
+      "rhomboids"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts",
+      "spinal erectors"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "horizontal pull",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "row",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Hold your hinge angle",
+      "Pull the elbows back",
+      "Squeeze, then lower slowly"
+    ],
+    "common_mistakes": [
+      "Heaving the torso",
+      "Short range",
+      "Standing up as you pull"
+    ],
+    "alternatives": [
+      "single_arm_db_row",
+      "t_bar_row"
+    ],
+    "default_rest_s": 150,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": ""
+  },
+  {
+    "number": 34,
+    "id": "single_arm_db_row",
+    "name": "Single-arm dumbbell row",
+    "aliases": [
+      "one arm row",
+      "db row"
+    ],
+    "primary_muscles": [
+      "lats"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts"
+    ],
+    "equipment": [
+      "dumbbell",
+      "bench"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal pull",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "single_arm_row",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Flat back",
+      "Pull to your hip",
+      "Full stretch at the bottom"
+    ],
+    "common_mistakes": [
+      "Twisting",
+      "Short range",
+      "Jerking"
+    ],
+    "alternatives": [
+      "bent_over_row",
+      "seated_cable_row"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": "Film with the working arm nearest the camera"
+  },
+  {
+    "number": 35,
+    "id": "seated_cable_row",
+    "name": "Seated cable row",
+    "aliases": [
+      "cable row"
+    ],
+    "primary_muscles": [
+      "lats",
+      "rhomboids"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal pull",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Tall chest",
+      "Pull the elbows back",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Rocking back and forth",
+      "Shrugging",
+      "Short range"
+    ],
+    "alternatives": [
+      "single_arm_db_row"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 5.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only"
+  },
+  {
+    "number": 36,
+    "id": "chest_supported_row",
+    "name": "Chest-supported row",
+    "aliases": [
+      "incline bench row",
+      "seal row"
+    ],
+    "primary_muscles": [
+      "lats",
+      "rhomboids"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts"
+    ],
+    "equipment": [
+      "dumbbell",
+      "incline bench"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal pull",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Chest stays on the pad",
+      "Pull the elbows back",
+      "Slow lowering"
+    ],
+    "common_mistakes": [
+      "Lifting the chest off the pad",
+      "Shrugging",
+      "Short range"
+    ],
+    "alternatives": [
+      "single_arm_db_row"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only: the bench hides the torso"
+  },
+  {
+    "number": 37,
+    "id": "t_bar_row",
+    "name": "T-bar row",
+    "aliases": [
+      "landmine row"
+    ],
+    "primary_muscles": [
+      "lats",
+      "rhomboids"
+    ],
+    "secondary_muscles": [
+      "biceps",
+      "rear delts",
+      "spinal erectors"
+    ],
+    "equipment": [
+      "t-bar",
+      "landmine"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "horizontal pull",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "tbar_row",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Hold your hinge angle",
+      "Pull to your lower chest",
+      "Control the lowering"
+    ],
+    "common_mistakes": [
+      "Heaving",
+      "Standing up",
+      "Short range"
+    ],
+    "alternatives": [
+      "bent_over_row",
+      "single_arm_db_row"
+    ],
+    "default_rest_s": 120,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 38,
+    "id": "straight_arm_pulldown",
+    "name": "Straight-arm pulldown",
+    "aliases": [
+      "lat prayer"
+    ],
+    "primary_muscles": [
+      "lats"
+    ],
+    "secondary_muscles": [
+      "triceps long head",
+      "core"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "vertical pull",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "straight_arm_pulldown",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Arms nearly straight",
+      "Sweep down to your thighs",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Bending the elbows",
+      "Leaning forward and back",
+      "Using momentum"
+    ],
+    "alternatives": [
+      "lat_pulldown",
+      "pull_up"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 39,
+    "id": "overhead_press",
+    "name": "Overhead press",
+    "aliases": [
+      "ohp",
+      "military press",
+      "shoulder press"
+    ],
+    "primary_muscles": [
+      "front delts",
+      "side delts"
+    ],
+    "secondary_muscles": [
+      "triceps",
+      "upper chest",
+      "core"
+    ],
+    "equipment": [
+      "barbell",
+      "rack"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "vertical push",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "press",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Brace and squeeze your glutes",
+      "Press to full lockout",
+      "Head through at the top"
+    ],
+    "common_mistakes": [
+      "Leaning back",
+      "Leg drive",
+      "Bar looping forward"
+    ],
+    "alternatives": [
+      "db_shoulder_press",
+      "lateral_raise"
+    ],
+    "default_rest_s": 150,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 40,
+    "id": "db_shoulder_press",
+    "name": "Dumbbell shoulder press",
+    "aliases": [
+      "db press",
+      "seated db press"
+    ],
+    "primary_muscles": [
+      "front delts",
+      "side delts"
+    ],
+    "secondary_muscles": [
+      "triceps"
+    ],
+    "equipment": [
+      "dumbbell",
+      "bench"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "vertical push",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "db_press",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Start with elbows under the dumbbells",
+      "Press to lockout",
+      "Do not arch"
+    ],
+    "common_mistakes": [
+      "Leaning back",
+      "Partial lockout",
+      "Dumbbells drifting forward"
+    ],
+    "alternatives": [
+      "overhead_press",
+      "lateral_raise"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 41,
+    "id": "lateral_raise",
+    "name": "Lateral raise",
+    "aliases": [
+      "side raise",
+      "db lateral raise"
+    ],
+    "primary_muscles": [
+      "side delts"
+    ],
+    "secondary_muscles": [
+      "traps"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "raise",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "lateral_raise",
+    "alt_preset_keys": [],
+    "camera_view": "front",
+    "cues": [
+      "Lead with the elbows",
+      "Raise to shoulder height",
+      "Lower slowly"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Shrugging",
+      "Going far above the shoulders"
+    ],
+    "alternatives": [
+      "cable_lateral_raise",
+      "rear_delt_fly"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 1.0,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Film from the front"
+  },
+  {
+    "number": 42,
+    "id": "cable_lateral_raise",
+    "name": "Cable lateral raise",
+    "aliases": [
+      "single-arm cable raise"
+    ],
+    "primary_muscles": [
+      "side delts"
+    ],
+    "secondary_muscles": [
+      "traps"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "raise",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "cable_lateral_raise",
+    "alt_preset_keys": [],
+    "camera_view": "front",
+    "cues": [
+      "Lead with the elbow",
+      "Stop at shoulder height",
+      "Slow return"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Shrugging",
+      "Leaning away"
+    ],
+    "alternatives": [
+      "lateral_raise"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 1.25,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": "Film from the front"
+  },
+  {
+    "number": 43,
+    "id": "rear_delt_fly",
+    "name": "Rear-delt fly",
+    "aliases": [
+      "reverse fly",
+      "bent-over reverse fly"
+    ],
+    "primary_muscles": [
+      "rear delts"
+    ],
+    "secondary_muscles": [
+      "rhomboids",
+      "traps"
+    ],
+    "equipment": [
+      "dumbbell",
+      "cable"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "raise",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "rear_delt_fly",
+    "alt_preset_keys": [],
+    "camera_view": "front",
+    "cues": [
+      "Hinge and hold",
+      "Soft elbows",
+      "Lead with the elbows"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Shrugging",
+      "Using the back"
+    ],
+    "alternatives": [
+      "face_pull",
+      "lateral_raise"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 1.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Film from the front"
+  },
+  {
+    "number": 44,
+    "id": "face_pull",
+    "name": "Face pull",
+    "aliases": [
+      "rope face pull"
+    ],
+    "primary_muscles": [
+      "rear delts"
+    ],
+    "secondary_muscles": [
+      "rhomboids",
+      "traps",
+      "rotator cuff"
+    ],
+    "equipment": [
+      "cable",
+      "rope"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "horizontal pull",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "face_pull",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Pull to your face with high elbows",
+      "Pause at the end",
+      "Stay tall"
+    ],
+    "common_mistakes": [
+      "Leaning back",
+      "Elbows too low",
+      "Rushing"
+    ],
+    "alternatives": [
+      "rear_delt_fly"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Film from the side"
+  },
+  {
+    "number": 45,
+    "id": "barbell_curl",
+    "name": "Barbell curl",
+    "aliases": [
+      "bb curl",
+      "ez bar curl"
+    ],
+    "primary_muscles": [
+      "biceps"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "barbell",
+      "ez bar"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "curl",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "arm_curl_basic",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Elbows by your sides",
+      "Full range",
+      "Lower for two seconds"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Elbows drifting forward",
+      "Half reps"
+    ],
+    "alternatives": [
+      "db_curl",
+      "cable_curl"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 46,
+    "id": "db_curl",
+    "name": "Dumbbell curl",
+    "aliases": [
+      "dumbbell curl",
+      "bicep curl"
+    ],
+    "primary_muscles": [
+      "biceps"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "curl",
+    "logging_type": "weight_reps",
+    "form_tier": "A",
+    "preset_key": "curl",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Elbows pinned to your sides",
+      "Squeeze at the top",
+      "Lower for two seconds"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Shrugging",
+      "Short range"
+    ],
+    "alternatives": [
+      "barbell_curl",
+      "hammer_curl"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 1.0,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": ""
+  },
+  {
+    "number": 47,
+    "id": "hammer_curl",
+    "name": "Hammer curl",
+    "aliases": [
+      "neutral grip curl"
+    ],
+    "primary_muscles": [
+      "biceps",
+      "brachialis"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "curl",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "arm_curl_basic",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Thumbs up",
+      "Elbows still",
+      "Slow lowering"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Elbows drifting",
+      "Half reps"
+    ],
+    "alternatives": [
+      "db_curl"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 1.0,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 48,
+    "id": "incline_db_curl",
+    "name": "Incline dumbbell curl",
+    "aliases": [
+      "incline curl"
+    ],
+    "primary_muscles": [
+      "biceps long head"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "dumbbell",
+      "incline bench"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "curl",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "incline_curl",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Let your arms hang",
+      "Keep your elbows back",
+      "Slow lowering"
+    ],
+    "common_mistakes": [
+      "Elbows drifting forward",
+      "Shoulders rolling forward",
+      "Swinging"
+    ],
+    "alternatives": [
+      "db_curl"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 1.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Film from the side"
+  },
+  {
+    "number": 49,
+    "id": "cable_curl",
+    "name": "Cable curl",
+    "aliases": [
+      "standing cable curl"
+    ],
+    "primary_muscles": [
+      "biceps"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "curl",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "arm_curl_basic",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Elbows pinned",
+      "Squeeze at the top",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Leaning back",
+      "Swinging",
+      "Half reps"
+    ],
+    "alternatives": [
+      "barbell_curl"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "variant",
+    "notes": ""
+  },
+  {
+    "number": 50,
+    "id": "preacher_curl",
+    "name": "Preacher curl",
+    "aliases": [
+      "preacher"
+    ],
+    "primary_muscles": [
+      "biceps"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "preacher bench",
+      "ez bar",
+      "dumbbell"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "curl",
+    "logging_type": "weight_reps",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Upper arms on the pad",
+      "Full stretch",
+      "Slow lowering"
+    ],
+    "common_mistakes": [
+      "Hips lift",
+      "Dropping the weight",
+      "Partial stretch"
+    ],
+    "alternatives": [
+      "barbell_curl",
+      "incline_db_curl"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only: the bench hides the arm line"
+  },
+  {
+    "number": 51,
+    "id": "triceps_pushdown",
+    "name": "Triceps pushdown",
+    "aliases": [
+      "cable pushdown",
+      "rope pushdown"
+    ],
+    "primary_muscles": [
+      "triceps"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "cable"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "extension",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "triceps_pushdown",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Elbows pinned",
+      "Push to full lockout",
+      "Slow return"
+    ],
+    "common_mistakes": [
+      "Elbows flaring",
+      "Leaning over the weight",
+      "Half reps"
+    ],
+    "alternatives": [
+      "overhead_cable_extension",
+      "dips"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 52,
+    "id": "overhead_cable_extension",
+    "name": "Overhead cable extension",
+    "aliases": [
+      "overhead triceps extension"
+    ],
+    "primary_muscles": [
+      "triceps"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "cable",
+      "rope"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "extension",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "overhead_extension",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Elbows point forward and stay still",
+      "Extend to lockout",
+      "Control the stretch"
+    ],
+    "common_mistakes": [
+      "Elbows flaring",
+      "Arching",
+      "Short range"
+    ],
+    "alternatives": [
+      "triceps_pushdown",
+      "skull_crusher"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 53,
+    "id": "skull_crusher",
+    "name": "Skull crusher",
+    "aliases": [
+      "lying triceps extension"
+    ],
+    "primary_muscles": [
+      "triceps"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "ez bar",
+      "dumbbell",
+      "bench"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "extension",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "skull_crusher",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Upper arms stay still",
+      "Lower under control",
+      "Extend to lockout"
+    ],
+    "common_mistakes": [
+      "Elbows drifting",
+      "Dropping the weight",
+      "Half reps"
+    ],
+    "alternatives": [
+      "triceps_pushdown",
+      "dips"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 54,
+    "id": "dips",
+    "name": "Parallel-bar dips",
+    "aliases": [
+      "dip",
+      "tricep dip",
+      "chest dip"
+    ],
+    "primary_muscles": [
+      "triceps",
+      "chest"
+    ],
+    "secondary_muscles": [
+      "front delts"
+    ],
+    "equipment": [
+      "dip bars"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "vertical push",
+    "logging_type": "reps",
+    "form_tier": "B",
+    "preset_key": "dips",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Shoulders down and back",
+      "Lower until your upper arm is about parallel",
+      "Lock out at the top"
+    ],
+    "common_mistakes": [
+      "Shrugging into the ears",
+      "Kipping",
+      "Half reps"
+    ],
+    "alternatives": [
+      "push_up",
+      "triceps_pushdown"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": ""
+  },
+  {
+    "number": 55,
+    "id": "db_shrug",
+    "name": "Dumbbell shrug",
+    "aliases": [
+      "shrug"
+    ],
+    "primary_muscles": [
+      "traps"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "shrug",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "shrug",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Straight up and down",
+      "Pause at the top",
+      "Arms stay straight"
+    ],
+    "common_mistakes": [
+      "Rolling the shoulders",
+      "Bending the elbows",
+      "Short range"
+    ],
+    "alternatives": [
+      "farmers_carry"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.0,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Shoulder rise is only a few cm: needs a steady phone"
+  },
+  {
+    "number": 56,
+    "id": "farmers_carry",
+    "name": "Farmer's carry",
+    "aliases": [
+      "farmer walk"
+    ],
+    "primary_muscles": [
+      "forearms",
+      "traps"
+    ],
+    "secondary_muscles": [
+      "core",
+      "glutes"
+    ],
+    "equipment": [
+      "dumbbell",
+      "kettlebell",
+      "trap bar"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "carry",
+    "logging_type": "weight_distance",
+    "form_tier": "C",
+    "preset_key": null,
+    "alt_preset_keys": [],
+    "camera_view": null,
+    "cues": [
+      "Tall posture",
+      "Short steady steps",
+      "Do not lean"
+    ],
+    "common_mistakes": [
+      "Leaning to one side",
+      "Shrugging",
+      "Rushing"
+    ],
+    "alternatives": [
+      "db_shrug"
+    ],
+    "default_rest_s": 90,
+    "increment_step_kg": 2.0,
+    "custom_template": true,
+    "validation": "log_only",
+    "notes": "Log only (time or distance)"
+  },
+  {
+    "number": 57,
+    "id": "plank",
+    "name": "Plank",
+    "aliases": [
+      "forearm plank",
+      "front plank"
+    ],
+    "primary_muscles": [
+      "core"
+    ],
+    "secondary_muscles": [
+      "shoulders",
+      "glutes"
+    ],
+    "equipment": [
+      "bodyweight"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "hold",
+    "logging_type": "time",
+    "form_tier": "B",
+    "preset_key": "plank",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Squeeze your glutes",
+      "Ribs down",
+      "Body in one line"
+    ],
+    "common_mistakes": [
+      "Hips sag",
+      "Hips pike up",
+      "Holding your breath"
+    ],
+    "alternatives": [
+      "push_up",
+      "hanging_leg_raise"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": "Timed hold with a body-line check; film from the side"
+  },
+  {
+    "number": 58,
+    "id": "crunch",
+    "name": "Crunch",
+    "aliases": [
+      "floor crunch",
+      "ab crunch"
+    ],
+    "primary_muscles": [
+      "abs"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "bodyweight"
+    ],
+    "difficulty": "beginner",
+    "movement_pattern": "flexion",
+    "logging_type": "reps",
+    "form_tier": "B",
+    "preset_key": "crunch",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Ribs toward hips",
+      "Pause at the top",
+      "Lower slowly"
+    ],
+    "common_mistakes": [
+      "Pulling on the neck",
+      "Using momentum",
+      "Short range"
+    ],
+    "alternatives": [
+      "cable_crunch",
+      "hanging_leg_raise"
+    ],
+    "default_rest_s": 45,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Small range of motion: needs a steady phone"
+  },
+  {
+    "number": 59,
+    "id": "hanging_leg_raise",
+    "name": "Hanging leg raise",
+    "aliases": [
+      "leg raise",
+      "hanging knee raise"
+    ],
+    "primary_muscles": [
+      "abs",
+      "hip flexors"
+    ],
+    "secondary_muscles": [
+      "forearms"
+    ],
+    "equipment": [
+      "pull-up bar"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "flexion",
+    "logging_type": "reps",
+    "form_tier": "B",
+    "preset_key": "hanging_leg_raise",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Do not swing",
+      "Curl your pelvis up",
+      "Lower slowly"
+    ],
+    "common_mistakes": [
+      "Swinging",
+      "Short range",
+      "Dropping the legs"
+    ],
+    "alternatives": [
+      "crunch",
+      "cable_crunch"
+    ],
+    "default_rest_s": 75,
+    "increment_step_kg": null,
+    "custom_template": false,
+    "validation": "synthetic",
+    "notes": ""
+  },
+  {
+    "number": 60,
+    "id": "cable_crunch",
+    "name": "Cable crunch",
+    "aliases": [
+      "kneeling cable crunch"
+    ],
+    "primary_muscles": [
+      "abs"
+    ],
+    "secondary_muscles": [],
+    "equipment": [
+      "cable",
+      "rope"
+    ],
+    "difficulty": "intermediate",
+    "movement_pattern": "flexion",
+    "logging_type": "weight_reps",
+    "form_tier": "B",
+    "preset_key": "cable_crunch",
+    "alt_preset_keys": [],
+    "camera_view": "side",
+    "cues": [
+      "Hips stay still",
+      "Crunch your ribs to your hips",
+      "Control the return"
+    ],
+    "common_mistakes": [
+      "Sitting back onto the heels",
+      "Pulling with the arms",
+      "Using momentum"
+    ],
+    "alternatives": [
+      "crunch",
+      "hanging_leg_raise"
+    ],
+    "default_rest_s": 60,
+    "increment_step_kg": 2.5,
+    "custom_template": false,
+    "validation": "structural",
+    "notes": "Film from the side"
+  }
+]

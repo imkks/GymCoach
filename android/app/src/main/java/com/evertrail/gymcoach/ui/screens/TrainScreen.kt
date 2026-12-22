@@ -24,10 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import android.net.Uri
 import com.evertrail.gymcoach.core.modules.AppModule
 import com.evertrail.gymcoach.core.modules.ModuleConfig
 import com.evertrail.gymcoach.core.units.UnitConverter
 import com.evertrail.gymcoach.core.units.WeightUnit
+import com.evertrail.gymcoach.domain.planning.StarterProgram
+import com.evertrail.gymcoach.domain.planning.TrainingProgramme
+import com.evertrail.gymcoach.domain.planning.TrainingSchedule
 import com.evertrail.gymcoach.domain.workout.EquipmentLoadSnapper
 import com.evertrail.gymcoach.domain.workout.ForgottenWorkoutGuard
 import com.evertrail.gymcoach.domain.workout.RoutineTemplateDiffEngine
@@ -41,6 +45,9 @@ import com.evertrail.gymcoach.platform.device.KeepScreenOnEffect
 import com.evertrail.gymcoach.tracker.*
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.screens.train.FocusWorkoutView
+import com.evertrail.gymcoach.ui.screens.train.history.HistoryTab
+import com.evertrail.gymcoach.ui.screens.train.library.ExerciseLibraryTab
+import com.evertrail.gymcoach.ui.screens.train.plan.PlanTab
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import kotlinx.coroutines.delay
@@ -71,7 +78,30 @@ fun TrainScreen(
     onLaunchFormCheck: (workoutExerciseId: String, setIndex: Int, posePresetKey: String, live: Boolean) -> Unit,
     onOpenLinkedAnalysis: (Long) -> Unit,
     onOpenOfflinePlanBridge: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    schedule: TrainingSchedule = TrainingSchedule(),
+    programmes: List<TrainingProgramme> = emptyList(),
+    onDuplicateRoutine: (RoutineTemplate) -> Unit = {},
+    onReorderRoutines: (List<String>) -> Unit = {},
+    onSaveFolder: (String) -> Unit = {},
+    onDeleteFolder: (String) -> Unit = {},
+    onUpdateSchedule: (TrainingSchedule) -> Unit = {},
+    onMoveScheduleDay: (String, String, String) -> Unit = { _, _, _ -> },
+    onShiftDeload: (Int) -> Unit = {},
+    onSkipDeloadWeek: (Int) -> Unit = {},
+    onInstallStarterProgram: (StarterProgram) -> Unit = {},
+    onSaveProgramme: (TrainingProgramme) -> Unit = {},
+    onActivateProgramme: (String) -> Unit = {},
+    onAdvanceProgrammeWeek: (TrainingProgramme) -> Unit = {},
+    onToggleProgrammePause: (TrainingProgramme) -> Unit = {},
+    onDeleteProgramme: (String) -> Unit = {},
+    onOpenExerciseDetail: (String) -> Unit = {},
+    onToggleExerciseFavorite: (String) -> Unit = {},
+    onSaveCustomExercise: (ExerciseDef, Uri?, Uri?) -> Unit = { _, _, _ -> },
+    onMergeExercises: (String, String, String) -> Unit = { _, _, _ -> },
+    onOpenDtwStudio: () -> Unit = {},
+    onOpenWorkoutDetail: (String) -> Unit = {},
+    onBackfillWorkout: () -> Unit = {}
 ) {
     val active = state.activeSession
     val place = state.activePlace()
@@ -116,7 +146,8 @@ fun TrainScreen(
     KeepScreenOnEffect(enabled = active != null && keepAwake)
 
     if (active == null) {
-        // === IDLE: Routines, Gym Place Switcher & Recent Sessions ===
+        // === IDLE: Segmented Sub-Tabs (Plan · Library · History) ===
+        var idleSubTab by remember { mutableIntStateOf(0) }
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -125,7 +156,7 @@ fun TrainScreen(
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(top = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -138,213 +169,111 @@ fun TrainScreen(
                     color = GymColors.OnSurface
                 )
                 GymPillChip(
-                    label = "AI Plan Bridge",
+                    label = "AI Bridge",
                     selected = false,
                     leadingIcon = GymIcons.AiSparkle,
                     onClick = onOpenOfflinePlanBridge
                 )
             }
 
-            // Multi-Gym Equipment Profile Switcher (GymPlace)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Training Location",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = GymColors.OnSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Plan", "Library", "History").forEachIndexed { idx, label ->
+                    GymPillChip(
+                        label = label,
+                        selected = idleSubTab == idx,
+                        onClick = { idleSubTab = idx },
+                        modifier = Modifier.weight(1f)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Manage Gyms",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = GymColors.OnSurfaceVariant,
-                            modifier = Modifier.clickable(onClick = onOpenGymPlaces)
-                        )
-                        Text(
-                            text = "+ Quick Add",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = GymColors.Primary,
-                            modifier = Modifier.clickable { showPlaceEditor = true }
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    state.places.forEach { p ->
-                        GymPillChip(
-                            label = "${p.name} • ${fmtWeight(p.barWeightKg)}kg bar",
-                            selected = p.id == place.id,
-                            onClick = { onSelectPlace(p.id) }
-                        )
-                    }
                 }
             }
 
-            // Quick Start Freestyle
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GymPrimaryButton(
-                    text = "Start Empty Workout",
-                    icon = GymIcons.Add,
-                    onClick = { onStartRoutine(null, false) },
-                    modifier = Modifier.weight(1f)
+            when (idleSubTab) {
+                0 -> PlanTab(
+                    places = state.places,
+                    activePlace = place,
+                    routines = state.routines,
+                    folders = state.folders,
+                    catalog = catalog,
+                    schedule = schedule,
+                    programmes = programmes,
+                    onSelectPlace = onSelectPlace,
+                    onOpenGymPlaces = onOpenGymPlaces,
+                    onQuickAddPlace = { showPlaceEditor = true },
+                    onStartRoutine = onStartRoutine,
+                    onNewRoutine = {
+                        editingRoutine = null
+                        showRoutineEditor = true
+                    },
+                    onEditRoutine = { rt ->
+                        editingRoutine = rt
+                        showRoutineEditor = true
+                    },
+                    onDuplicateRoutine = onDuplicateRoutine,
+                    onReorderRoutines = onReorderRoutines,
+                    onSaveFolder = onSaveFolder,
+                    onDeleteFolder = onDeleteFolder,
+                    onUpdateSchedule = onUpdateSchedule,
+                    onMoveScheduleDay = onMoveScheduleDay,
+                    onShiftDeload = onShiftDeload,
+                    onSkipDeloadWeek = onSkipDeloadWeek,
+                    onInstallStarterProgram = onInstallStarterProgram,
+                    onSaveProgramme = onSaveProgramme,
+                    onActivateProgramme = onActivateProgramme,
+                    onAdvanceProgrammeWeek = onAdvanceProgrammeWeek,
+                    onToggleProgrammePause = onToggleProgrammePause,
+                    onDeleteProgramme = onDeleteProgramme,
+                    onOpenOfflinePlanBridge = onOpenOfflinePlanBridge
                 )
-                GymSecondaryButton(
-                    text = "Deload",
-                    onClick = { onStartRoutine(null, true) }
+                1 -> ExerciseLibraryTab(
+                    catalog = catalog,
+                    history = state.history,
+                    onOpenDetail = onOpenExerciseDetail,
+                    onToggleFavorite = onToggleExerciseFavorite,
+                    onSaveCustomExercise = onSaveCustomExercise,
+                    onMergeExercises = onMergeExercises,
+                    onOpenDtwStudio = onOpenDtwStudio
+                )
+                else -> HistoryTab(
+                    history = state.history,
+                    routines = state.routines,
+                    catalog = catalog,
+                    weightUnit = weightUnit,
+                    onOpenSession = onOpenWorkoutDetail,
+                    onBackfillWorkout = onBackfillWorkout
                 )
             }
+        }
 
-            // Starter / Saved Routines
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Routines",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurface
-                    )
-                    Text(
-                        text = "+ New Routine",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = GymColors.Primary,
-                        modifier = Modifier.clickable {
-                            editingRoutine = null
-                            showRoutineEditor = true
-                        }
-                    )
-                }
-                state.routines.forEach { routine ->
-                    GymCard(onClick = { onStartRoutine(routine, false) }) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = routine.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = GymColors.OnSurface
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(GymColors.PrimaryContainer)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = routine.splitTag,
-                                            style = GymMono.XSmall,
-                                            color = GymColors.Primary
-                                        )
-                                    }
-                                    Text(
-                                        text = "Edit",
-                                        style = GymMono.XSmall,
-                                        color = GymColors.OnSurfaceVariant,
-                                        modifier = Modifier.clickable {
-                                            editingRoutine = routine
-                                            showRoutineEditor = true
-                                        }
-                                    )
-                                }
-                                val preview = routine.slots.take(4).mapNotNull { catMap[it.exerciseId]?.name }.joinToString(" · ")
-                                Text(
-                                    text = preview,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = GymColors.OnSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Icon(
-                                imageVector = GymIcons.PlayCircle,
-                                contentDescription = "Start ${routine.name}",
-                                tint = GymColors.Primary,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "${routine.slots.size} exercises",
-                                style = GymMono.XSmall,
-                                color = GymColors.OnSurfaceVariant
-                            )
-                            val poseCount = routine.slots.count { catMap[it.exerciseId]?.posePresetKey != null }
-                            if (poseCount > 0) {
-                                Text(
-                                    text = "• $poseCount AI Form Check ready",
-                                    style = GymMono.XSmall,
-                                    color = GymColors.Primary
-                                )
-                            }
-                        }
+        if (showRoutineEditor) {
+            RoutineEditorDialog(
+                existing = editingRoutine,
+                catalog = catalog,
+                folders = state.folders,
+                onDismiss = { showRoutineEditor = false },
+                onSave = { r ->
+                    onSaveRoutine(r)
+                    showRoutineEditor = false
+                },
+                onDelete = editingRoutine?.let { existing ->
+                    {
+                        onDeleteRoutine(existing.id)
+                        showRoutineEditor = false
                     }
                 }
-            }
+            )
+        }
 
-            // Recent Completed Workouts
-            if (state.history.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Recent Sessions",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurface
-                    )
-                    state.history.sortedByDescending { it.startedAtMs }.take(8).forEach { sess ->
-                        GymCard(containerColor = GymColors.SurfaceContainerLow, contentPadding = PaddingValues(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = sess.name + if (sess.isDeload) " (Deload)" else "",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = GymColors.OnSurface
-                                    )
-                                    Text(
-                                        text = "${sess.durationMinutes()}m • ${sess.totalCompletedWorkingSets()} sets • ${fmtWeight(sess.totalVolumeKg())} kg",
-                                        style = GymMono.XSmall,
-                                        color = GymColors.OnSurfaceVariant
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    val prs = sess.totalPrCount()
-                                    if (prs > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(GymColors.PrimaryContainer)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        ) {
-                                            Text("$prs PR", style = GymMono.XSmall, color = GymColors.Primary)
-                                        }
-                                    }
-                                    sess.avgFormScore()?.let { fs ->
-                                        ScoreRing(score = fs, size = 40.dp, strokeWidth = 4.dp)
-                                    }
-                                }
-                            }
-                        }
-                    }
+        if (showPlaceEditor) {
+            GymPlaceEditorDialog(
+                onDismiss = { showPlaceEditor = false },
+                onSave = { p ->
+                    onSavePlace(p)
+                    showPlaceEditor = false
                 }
-            }
+            )
         }
         return
     }
@@ -1224,6 +1153,7 @@ fun TrainScreen(
         RoutineEditorDialog(
             existing = editingRoutine,
             catalog = catalog,
+            folders = state.folders,
             onDismiss = { showRoutineEditor = false },
             onSave = { r ->
                 onSaveRoutine(r)
@@ -1291,6 +1221,7 @@ fun TrainScreen(
 private fun RoutineEditorDialog(
     existing: RoutineTemplate?,
     catalog: List<ExerciseDef>,
+    folders: List<RoutineFolder> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (RoutineTemplate) -> Unit,
     onDelete: (() -> Unit)?
@@ -1298,6 +1229,7 @@ private fun RoutineEditorDialog(
     val catMap = remember(catalog) { catalog.associateBy { it.id } }
     var name by remember { mutableStateOf(existing?.name ?: "Custom Routine") }
     var splitTag by remember { mutableStateOf(existing?.splitTag ?: "Custom") }
+    var folderId by remember { mutableStateOf(existing?.folderId) }
     val slots = remember { mutableStateListOf<RoutineExerciseSlot>().apply { addAll(existing?.slots ?: emptyList()) } }
     var pickOpen by remember { mutableStateOf(false) }
     var backupPickerSlotIdx by remember { mutableStateOf<Int?>(null) }
@@ -1313,6 +1245,14 @@ private fun RoutineEditorDialog(
             }
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Routine Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = splitTag, onValueChange = { splitTag = it }, label = { Text("Split Tag (e.g. PPL, Upper)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (folders.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GymPillChip("No Folder", selected = folderId == null, onClick = { folderId = null })
+                    folders.forEach { f ->
+                        GymPillChip(f.name, selected = folderId == f.id, onClick = { folderId = f.id })
+                    }
+                }
+            }
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(slots) { idx, slot ->
                     val def = catMap[slot.exerciseId]
@@ -1344,6 +1284,12 @@ private fun RoutineEditorDialog(
                                 val next = all[(all.indexOf(slot.progressionPolicy) + 1) % all.size]
                                 slots[idx] = slot.copy(progressionPolicy = next)
                             }
+                            TimerPill(slot.rpeCap?.let { "Cap ${fmtWeight(it)}" } ?: "No RPE Cap") {
+                                val next = when (slot.rpeCap) {
+                                    null -> 7.5; 7.5 -> 8.0; 8.0 -> 8.5; 8.5 -> 9.0; 9.0 -> 9.5; else -> null
+                                }
+                                slots[idx] = slot.copy(rpeCap = next)
+                            }
                             TimerPill(slot.supersetGroupId?.let { "SS $it" } ?: "No SS") {
                                 val next = when (slot.supersetGroupId) { null -> "A"; "A" -> "B"; else -> null }
                                 slots[idx] = slot.copy(supersetGroupId = next)
@@ -1359,6 +1305,22 @@ private fun RoutineEditorDialog(
                             ) {
                                 backupPickerSlotIdx = idx
                             }
+                        }
+                        if (slot.progressionPolicy == ProgressionPolicy.WENDLER) {
+                            var tmDraft by remember(slot.exerciseId, slot.trainingMaxKg) {
+                                mutableStateOf(slot.trainingMaxKg?.let { fmtWeight(it) }.orEmpty())
+                            }
+                            OutlinedTextField(
+                                value = tmDraft,
+                                onValueChange = { raw ->
+                                    tmDraft = raw.filter { it.isDigit() || it == '.' }
+                                    slots[idx] = slot.copy(trainingMaxKg = tmDraft.toDoubleOrNull())
+                                },
+                                label = { Text("5/3/1 Training Max (kg)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                         if (slot.backupExerciseIds.isNotEmpty()) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1396,7 +1358,8 @@ private fun RoutineEditorDialog(
                                 id = existing?.id ?: "rt_${System.currentTimeMillis()}",
                                 name = name.trim(),
                                 splitTag = splitTag.trim().ifBlank { "Custom" },
-                                slots = slots.toList()
+                                slots = slots.toList(),
+                                folderId = folderId
                             )
                         )
                     },

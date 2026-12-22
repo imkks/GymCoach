@@ -13,8 +13,15 @@ import com.evertrail.gymcoach.data.db.FormAnalysisMapper
 import com.evertrail.gymcoach.data.db.GymCoachDatabase
 import com.evertrail.gymcoach.data.db.LegacyJsonMigrator
 import com.evertrail.gymcoach.data.db.entity.BodyWeighInEntity
+import com.evertrail.gymcoach.data.db.entity.ExerciseAliasEntity
 import com.evertrail.gymcoach.data.prefs.AppPreferences
 import com.evertrail.gymcoach.data.prefs.AppPreferencesStore
+import com.evertrail.gymcoach.domain.planning.ProgrammeEngine
+import com.evertrail.gymcoach.domain.planning.ScheduleEngine
+import com.evertrail.gymcoach.domain.planning.StarterProgram
+import com.evertrail.gymcoach.domain.planning.TrainingProgramme
+import com.evertrail.gymcoach.domain.planning.TrainingSchedule
+import com.evertrail.gymcoach.domain.progression.PrRecomputer
 import com.evertrail.gymcoach.llm.LlmCoachResponse
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
@@ -28,6 +35,7 @@ import com.evertrail.gymcoach.tracker.ExerciseDef
 import com.evertrail.gymcoach.tracker.GymPlace
 import com.evertrail.gymcoach.tracker.LlmProviderConfig
 import com.evertrail.gymcoach.tracker.RestAlarmMode
+import com.evertrail.gymcoach.tracker.RoutineFolder
 import com.evertrail.gymcoach.tracker.RoutineTemplate
 import com.evertrail.gymcoach.tracker.TrackerState
 import com.evertrail.gymcoach.tracker.WorkoutSession
@@ -53,6 +61,8 @@ class GymCoachRepository(
     private val placeDao = database.gymPlaceDao()
     private val exerciseDao = database.exerciseDao()
     private val routineDao = database.routineDao()
+    private val folderDao = database.routineFolderDao()
+    private val programmeDao = database.programmeDao()
     private val workoutDao = database.workoutDao()
     private val formDao = database.formAnalysisDao()
     private val bodyProfileDao = database.bodyProfileDao()
@@ -60,6 +70,10 @@ class GymCoachRepository(
     private val weighInDao = database.bodyWeighInDao()
 
     val preferencesFlow: Flow<AppPreferences> = preferences.preferencesFlow
+
+    val programmesFlow: Flow<List<TrainingProgramme>> = programmeDao.observeAll()
+        .map { list -> list.map { it.toDomain() } }
+        .flowOn(Dispatchers.IO)
 
     val bodyProfileFlow: Flow<BodyProfile?> = bodyProfileDao.observePrimary()
         .map { it?.toDomain() }
@@ -97,8 +111,14 @@ class GymCoachRepository(
                 stickyNotes = noted.associate { it.id to it.stickyNote }.filterValues { it.isNotBlank() },
                 prefs = prefs
             )
+        },
+        combine(
+            folderDao.observeAll(),
+            exerciseDao.observeFavoriteIds()
+        ) { folders, favIds ->
+            folders.map { it.toDomain() } to favIds.toSet()
         }
-    ) { q, m ->
+    ) { q, m, (folders, favIds) ->
         TrackerState(
             places = q.places,
             routines = q.routines,
@@ -112,7 +132,9 @@ class GymCoachRepository(
             restAlarmMode = m.prefs.restAlarmMode,
             mediaConfig = m.prefs.mediaConfig,
             llmConfig = m.prefs.llmConfig,
-            remoteCatalog = m.remoteCatalog
+            remoteCatalog = m.remoteCatalog,
+            folders = folders,
+            favoriteExerciseIds = favIds
         )
     }.flowOn(Dispatchers.IO)
 
@@ -165,7 +187,7 @@ class GymCoachRepository(
         workoutDao.insertHistorySessions(sessions.map { it.toEntities(isActive = false) })
     }
 
-    // --- Routines ---
+    // --- Routines & Folders ---
     suspend fun saveRoutine(routine: RoutineTemplate, orderIndex: Int = 0) = withContext(Dispatchers.IO) {
         val (re, slots) = routine.toEntities(orderIndex)
         routineDao.saveRoutineWithSlots(re, slots)
@@ -173,6 +195,131 @@ class GymCoachRepository(
 
     suspend fun deleteRoutine(routineId: String) = withContext(Dispatchers.IO) {
         routineDao.deleteById(routineId)
+    }
+
+    suspend fun reorderRoutines(orderedIds: List<String>) = withContext(Dispatchers.IO) {
+        routineDao.reorder(orderedIds)
+    }
+
+    suspend fun duplicateRoutine(routine: RoutineTemplate, orderIndex: Int = 0) = withContext(Dispatchers.IO) {
+        val copy = routine.copy(
+            id = "rt_${System.currentTimeMillis()}",
+            name = "${routine.name} (Copy)"
+        )
+        saveRoutine(copy, orderIndex)
+    }
+
+    suspend fun saveFolder(folder: RoutineFolder) = withContext(Dispatchers.IO) {
+        folderDao.upsert(folder.toEntity())
+    }
+
+    suspend fun deleteFolder(folderId: String) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            routineDao.clearFolderReferences(folderId)
+            folderDao.deleteById(folderId)
+        }
+    }
+
+    suspend fun installStarterProgram(program: StarterProgram, applyToSchedule: Boolean = true) =
+        withContext(Dispatchers.IO) {
+            val stamp = System.currentTimeMillis()
+            val folderId = "fld_${program.id}_$stamp"
+            val createdIds = mutableListOf<String>()
+            database.withTransaction {
+                folderDao.upsert(RoutineFolder(folderId, program.name, orderIndex = 0).toEntity())
+                program.routines.forEachIndexed { idx, rt ->
+                    val uniqueId = "${rt.id}_$stamp"
+                    createdIds.add(uniqueId)
+                    val (re, slots) = rt.copy(id = uniqueId, folderId = folderId).toEntities(orderIndex = idx)
+                    routineDao.saveRoutineWithSlots(re, slots)
+                }
+            }
+            if (applyToSchedule && createdIds.isNotEmpty()) {
+                val wkMap = linkedMapOf<Int, String?>()
+                program.weekdayPreset.forEach { (day, rIdx) ->
+                    wkMap[day] = createdIds.getOrNull(rIdx)
+                }
+                val newSched = TrainingSchedule(
+                    mode = program.scheduleMode,
+                    weekdayMap = wkMap,
+                    rotationIds = createdIds,
+                    rotationIndex = 0,
+                    deloadEveryWeeks = 6,
+                    deloadAnchorEpochDay = ScheduleEngine.currentEpochDay()
+                )
+                preferences.setTrainingSchedule(newSched)
+            }
+        }
+
+    // --- Programmes ---
+    suspend fun saveProgramme(programme: TrainingProgramme) = withContext(Dispatchers.IO) {
+        programmeDao.upsert(programme.toEntity())
+    }
+
+    suspend fun deleteProgramme(programmeId: String) = withContext(Dispatchers.IO) {
+        programmeDao.deleteById(programmeId)
+    }
+
+    suspend fun activateProgramme(programmeId: String) = withContext(Dispatchers.IO) {
+        programmeDao.setActive(programmeId)
+    }
+
+    suspend fun advanceProgrammeWeek(programme: TrainingProgramme) = withContext(Dispatchers.IO) {
+        programmeDao.upsert(ProgrammeEngine.advanceWeek(programme).toEntity())
+    }
+
+    suspend fun toggleProgrammePause(programme: TrainingProgramme) = withContext(Dispatchers.IO) {
+        programmeDao.upsert(ProgrammeEngine.togglePause(programme).toEntity())
+    }
+
+    // --- History Editing & PR Recomputation ---
+    suspend fun updateHistorySession(session: WorkoutSession) = withContext(Dispatchers.IO) {
+        val (se, exs, sets) = session.toEntities(isActive = false)
+        workoutDao.saveSessionGraph(se, exs, sets)
+        recomputeAndPersistAllHistoryPrs()
+    }
+
+    suspend fun deleteHistorySession(sessionId: String) = withContext(Dispatchers.IO) {
+        workoutDao.deleteSessionById(sessionId)
+        recomputeAndPersistAllHistoryPrs()
+    }
+
+    suspend fun backfillHistorySession(session: WorkoutSession) = withContext(Dispatchers.IO) {
+        val (se, exs, sets) = session.toEntities(isActive = false)
+        workoutDao.saveSessionGraph(se, exs, sets)
+        recomputeAndPersistAllHistoryPrs()
+    }
+
+    suspend fun mergeHistorySessions(primaryId: String, secondaryId: String) = withContext(Dispatchers.IO) {
+        if (primaryId == secondaryId) return@withContext
+        val all = workoutDao.getAllHistoryWithExercisesOnce().map { it.toDomain() }
+        val primary = all.firstOrNull { it.id == primaryId } ?: return@withContext
+        val secondary = all.firstOrNull { it.id == secondaryId } ?: return@withContext
+        val offset = primary.exercises.size
+        val mergedExs = primary.exercises + secondary.exercises.mapIndexed { i, ex ->
+            ex.copy(orderIndex = offset + i)
+        }
+        val merged = primary.copy(
+            exercises = mergedExs,
+            notes = listOf(primary.notes, secondary.notes).filter { it.isNotBlank() }.joinToString("\n")
+        )
+        database.withTransaction {
+            val (se, exs, sets) = merged.toEntities(isActive = false)
+            workoutDao.saveSessionGraph(se, exs, sets)
+            workoutDao.deleteSessionById(secondaryId)
+        }
+        recomputeAndPersistAllHistoryPrs()
+    }
+
+    suspend fun recomputeAndPersistAllHistoryPrs() = withContext(Dispatchers.IO) {
+        val current = workoutDao.getAllHistoryWithExercisesOnce().map { it.toDomain() }
+        if (current.isEmpty()) return@withContext
+        val recomputed = PrRecomputer.recomputeHistoryPrs(current)
+        val oldById = current.associateBy { it.id }
+        val changed = recomputed.filter { oldById[it.id] != it }
+        if (changed.isNotEmpty()) {
+            workoutDao.insertHistorySessions(changed.map { it.toEntities(isActive = false) })
+        }
     }
 
     // --- Places ---
@@ -195,6 +342,42 @@ class GymCoachRepository(
             val builtIn = ExerciseCatalog.findById(exerciseId) ?: return@withContext
             exerciseDao.upsert(builtIn.toEntity(isRemote = false, stickyNote = note))
         }
+    }
+
+    suspend fun toggleExerciseFavorite(exerciseId: String) = withContext(Dispatchers.IO) {
+        val existing = exerciseDao.getById(exerciseId)
+        if (existing != null) {
+            exerciseDao.updateFavorite(exerciseId, !existing.isFavorite)
+        } else {
+            val builtIn = ExerciseCatalog.findById(exerciseId) ?: return@withContext
+            exerciseDao.upsert(builtIn.toEntity(isRemote = false, isFavorite = true))
+        }
+    }
+
+    suspend fun saveCustomExercise(def: ExerciseDef) = withContext(Dispatchers.IO) {
+        val existing = exerciseDao.getById(def.id)
+        exerciseDao.upsert(
+            def.copy(isCustom = true).toEntity(
+                isRemote = false,
+                stickyNote = existing?.stickyNote.orEmpty(),
+                isFavorite = existing?.isFavorite ?: def.isFavorite
+            )
+        )
+    }
+
+    suspend fun deleteCustomExercise(exerciseId: String) = withContext(Dispatchers.IO) {
+        exerciseDao.deleteCustomById(exerciseId)
+    }
+
+    suspend fun mergeExercises(sourceId: String, targetId: String, sourceName: String) = withContext(Dispatchers.IO) {
+        if (sourceId == targetId) return@withContext
+        val normalized = sourceName.trim().lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().ifBlank { sourceId }
+        exerciseDao.mergeExercise(
+            fromId = sourceId,
+            toId = targetId,
+            alias = ExerciseAliasEntity(normalizedAlias = normalized, exerciseId = targetId, source = "MERGE")
+        )
+        recomputeAndPersistAllHistoryPrs()
     }
 
     suspend fun replaceRemoteCatalog(exercises: List<ExerciseDef>, syncTimestampMs: Long) = withContext(Dispatchers.IO) {
@@ -255,6 +438,7 @@ class GymCoachRepository(
     suspend fun setAnalysisQuality(quality: AnalysisQuality) = preferences.setAnalysisQuality(quality)
     suspend fun setOverridesText(text: String) = preferences.setOverridesText(text)
     suspend fun setHeightText(text: String) = preferences.setHeightText(text)
+    suspend fun setTrainingSchedule(schedule: TrainingSchedule) = preferences.setTrainingSchedule(schedule)
 
     private data class QuadState(
         val places: List<GymPlace>,

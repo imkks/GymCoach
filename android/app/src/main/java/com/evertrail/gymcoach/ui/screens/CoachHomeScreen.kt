@@ -54,7 +54,10 @@ fun CoachHomeScreen(
     hasActiveWorkout: Boolean = false,
     readyMuscleCount: Int = 18,
     onOpenTrain: () -> Unit = {},
-    onOpenCustomStudio: () -> Unit = {}
+    onOpenCustomStudio: () -> Unit = {},
+    todayPlanLabel: String? = null,
+    todayPlanIsDeload: Boolean = false,
+    onStartTodayWorkout: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -180,6 +183,31 @@ fun CoachHomeScreen(
         }
 
         // Quick Train Logger & Custom DTW Studio Fusion Cards
+        if (!todayPlanLabel.isNullOrBlank()) {
+            GymCard(
+                onClick = { onStartTodayWorkout?.invoke() ?: onOpenTrain() },
+                borderColor = if (todayPlanIsDeload) GymColors.Warning else GymColors.Primary,
+                containerColor = GymColors.SurfaceContainerLow,
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (todayPlanIsDeload) "TODAY • DELOAD WEEK" else "TODAY'S PLAN",
+                            style = GymMono.XSmall,
+                            color = if (todayPlanIsDeload) GymColors.Warning else GymColors.Primary
+                        )
+                        Text(todayPlanLabel, style = MaterialTheme.typography.titleMedium, color = GymColors.OnSurface)
+                    }
+                    Icon(GymIcons.PlayCircle, contentDescription = "Start today's workout", tint = GymColors.Primary, modifier = Modifier.size(26.dp))
+                }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             GymCard(
                 onClick = onOpenTrain,

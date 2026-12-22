@@ -132,6 +132,29 @@ fun CustomExerciseScreen(
             selectedTemplate?.let { runComparison(uri, it) }
         }
     }
+    val jsonImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not read file")
+                val imported = ReferenceTemplateStore.importFromJsonString(context, raw)
+                if (imported.isEmpty()) {
+                    refStatus = "No valid reference templates found in JSON file."
+                } else {
+                    templates = ReferenceTemplateStore.listAll(context)
+                    selectedTemplate = imported.first()
+                    cmpOutput = null
+                    llmResp = null
+                    val msg = "Imported ${imported.size} template(s): ${imported.take(3).joinToString { it.name }}"
+                    refStatus = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            } catch (t: Throwable) {
+                refStatus = "Import failed: ${t.message}"
+                Toast.makeText(context, "Import failed: ${t.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -309,14 +332,31 @@ fun CustomExerciseScreen(
 
         // Saved Templates Section
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "SAVED TEMPLATES",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                ),
-                color = GymColors.OnSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "SAVED TEMPLATES",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = GymColors.OnSurfaceVariant
+                )
+                GymPillChip(
+                    label = "Import JSON",
+                    selected = false,
+                    onClick = {
+                        try {
+                            jsonImporter.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        } catch (t: Throwable) {
+                            refStatus = "Could not open file picker: ${t.message}"
+                        }
+                    }
+                )
+            }
 
             if (templates.isEmpty()) {
                 GymCard(containerColor = GymColors.SurfaceContainerLow) {
@@ -375,6 +415,13 @@ fun CustomExerciseScreen(
                             )
                         }
                         HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                        Text(
+                            text = "${tpl.refClipCount} clip(s) • ${tpl.refRepCount} reps • ${tpl.truthTier.replace('_', ' ')}",
+                            style = GymMono.XSmall,
+                            color = GymColors.OnSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -388,28 +435,30 @@ fun CustomExerciseScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            TextButton(
-                                onClick = {
-                                    ReferenceTemplateStore.delete(context, tpl.id)
-                                    val updated = ReferenceTemplateStore.listAll(context)
-                                    templates = updated
-                                    selectedTemplate = updated.firstOrNull()
-                                    cmpOutput = null
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = GymIcons.Delete,
-                                    contentDescription = null,
-                                    tint = GymColors.OnErrorContainer,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Delete",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = GymColors.OnErrorContainer
-                                )
+                            if (ReferenceTemplateStore.isUserSaved(context, tpl.id)) {
+                                TextButton(
+                                    onClick = {
+                                        ReferenceTemplateStore.delete(context, tpl.id)
+                                        val updated = ReferenceTemplateStore.listAll(context)
+                                        templates = updated
+                                        selectedTemplate = updated.firstOrNull()
+                                        cmpOutput = null
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = GymIcons.Delete,
+                                        contentDescription = null,
+                                        tint = GymColors.OnErrorContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Delete",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GymColors.OnErrorContainer
+                                    )
+                                }
                             }
                         }
                     }
@@ -542,6 +591,7 @@ fun CustomExerciseScreen(
                 }
 
                 // Mono Summary Banner
+                val rmsZText = dtw.rmsZScore?.let { String.format(Locale.US, " • RMS z %.2f", it) } ?: ""
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -553,9 +603,10 @@ fun CustomExerciseScreen(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "%d reps • %s/100 • Mean diff %.1f° • Tempo %.2fx up / %.2fx down",
+                            "%d reps • %s/100%s • Mean diff %.1f° • Tempo %.2fx up / %.2fx down",
                             dtw.reps.size,
                             dtw.setScore?.toString() ?: "--",
+                            rmsZText,
                             meanDiffAvg,
                             liftRatioAvg,
                             lowerRatioAvg
@@ -565,7 +616,10 @@ fun CustomExerciseScreen(
                     )
                 }
 
-                // Phase-by-Phase Angle Diff Bars
+                // Phase-by-Phase Median & Z-Score Comparison Bars
+                val angleTraits = remember(dtw) {
+                    dtw.traitComparisons.filter { it.unit == "deg" }.take(5)
+                }
                 val representativeDiffs = remember(dtw) {
                     dtw.reps.flatMap { it.keyDiffs }
                         .groupBy { "${it.joint}_${it.phase}" }
@@ -574,7 +628,87 @@ fun CustomExerciseScreen(
                         .sortedByDescending { abs(it.diffDeg) }
                         .take(4)
                 }
-                if (representativeDiffs.isNotEmpty()) {
+                if (angleTraits.isNotEmpty()) {
+                    Text(
+                        text = "Set Median vs Reference (Z-Score)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val maxBarDeg = (dtw.template.toleranceDeg * 1.4).coerceAtLeast(18.0)
+                        angleTraits.forEach { tc ->
+                            val z = tc.zScore
+                            val frac = if (z != null && z.isFinite()) {
+                                (abs(z) / 3.0).toFloat().coerceIn(0.06f, 1f)
+                            } else {
+                                (abs(tc.diff) / maxBarDeg).toFloat().coerceIn(0.06f, 1f)
+                            }
+                            val flagged = tc.outsideTolerance || (z != null && abs(z) >= 2.0)
+                            val barColor = if (flagged) GymColors.Warning else GymColors.Success
+                            val sign = if (tc.diff >= 0) "+" else ""
+                            val envPart = if (tc.refP10 != null && tc.refP90 != null) {
+                                String.format(Locale.US, " [%.0f–%.0f°]", tc.refP10, tc.refP90)
+                            } else ""
+                            val badgeText = if (z != null && z.isFinite()) {
+                                String.format(Locale.US, "z = %+.1f", z)
+                            } else {
+                                String.format(Locale.US, "(%s%.0f°)", sign, tc.diff)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GymColors.SurfaceContainerLow)
+                                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%s @ %s: median %.0f° vs ref %.0f°%s",
+                                            tc.joint.replaceFirstChar { it.uppercaseChar() },
+                                            tc.phase.replace('_', ' '),
+                                            tc.userMedian,
+                                            tc.refMedian,
+                                            envPart
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = GymColors.OnSurface,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = badgeText,
+                                        style = GymMono.Small,
+                                        color = barColor
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(GymColors.SurfaceContainerHighest)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(frac)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(barColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (representativeDiffs.isNotEmpty()) {
                     Text(
                         text = "Phase-by-Phase Angle Diff",
                         style = MaterialTheme.typography.titleMedium,

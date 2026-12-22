@@ -8,8 +8,7 @@ All thresholds are PLACEHOLDERS to be reviewed by a qualified coach. Item kinds:
 '''
 
 
-def item(id, label, metric, kind, at, weight=1.0, fix='', **thr):
-    return dict(id=id, label=label, metric=metric, kind=kind, at=at, weight=weight, fix=fix, **thr)
+from .items import item
 
 
 CURL = [
@@ -219,3 +218,10 @@ def with_overrides(overrides=None, base=None):
 def load_overrides(path):
     import json
     return json.load(open(path))
+
+
+for _p in PRESETS.values():
+    _p.setdefault('tier', 'A')
+
+from .exercises_b import PRESETS_B  # noqa: E402  (Tier B starter configs, defined in exercises_b.py)
+PRESETS.update(PRESETS_B)

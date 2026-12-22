@@ -269,3 +269,93 @@ def write_video(track, path):
         vw.write(img)
     vw.release()
     return path
+
+
+# ---------------------------------------------------------------- cable fly (front view, wrists open -> together)
+FLY_REPS = [dict(d=(1.4, 0.5, 2.0, 0.6)), dict(d=(1.4, 0.5, 2.0, 0.6)),
+            dict(d=(0.8, 0.0, 0.5, 0.6), shrug=22, swing=12)]
+
+
+def cable_fly_track(reps=FLY_REPS):
+    def pose(t):
+        p, r, tau, ph = progress(t, reps)
+        phi = 70.0 - 55.0 * p                         # arms open (70) -> together in front (15)
+        th = r.get('swing', 0.0) * np.sin(np.pi * p)
+        shrug = r.get('shrug', 0.0) * np.sin(np.pi * p)
+        hip = np.array([CX, FLOOR - 0.53 * HCM * PX])
+        c = hip + TORSO * up(th)
+        pts = np.zeros((17, 2))
+        pts[KP['nose']] = c + NECK * up(th)
+        for k in ('eye', 'ear'):
+            pts[KP['l_' + k]] = pts[KP['r_' + k]] = pts[KP['nose']]
+        for side, sg in (('l', 1), ('r', -1)):
+            sho = c + [sg * 90, -shrug]
+            d = np.array([sg * np.sin(np.radians(phi)), np.cos(np.radians(phi))])
+            elb = sho + UARM * d
+            pts[KP[side + '_sho']], pts[KP[side + '_elb']], pts[KP[side + '_wri']] = sho, elb, elb + FARM * d
+            pts[KP[side + '_hip']] = hip + [sg * 35, 0]
+            pts[KP[side + '_knee']] = [CX + sg * 45, FLOOR - 0.285 * HCM * PX]
+            pts[KP[side + '_ank']] = [CX + sg * 60, ANK_Y]
+        return pts
+    return make_track(pose, reps, 'synthetic_cable_fly', side_view=False)
+
+
+# ---------------------------------------------------------------- face pull (side view)
+FP_REPS = [dict(d=(1.2, 0.5, 1.8, 0.6)), dict(d=(1.2, 0.5, 1.8, 0.6)),
+           dict(d=(1.0, 0.0, 0.4, 0.6), elb_drop=55, lean=12)]
+
+
+def face_pull_track(reps=FP_REPS):
+    def pose(t):
+        p, r, tau, ph = progress(t, reps)
+        lean = r.get('lean', 0.0) * np.sin(np.pi * p)
+        ank, knee, hip, sho = _standing_chain(0, 0, lean)
+        drop = r.get('elb_drop', 0.0)
+        elb = sho + np.array([130.0, 0.0]) + (np.array([-10.0, drop]) - np.array([130.0, 0.0])) * p
+        wri = sho + np.array([232.0, 0.0]) + (np.array([60.0, -40.0 + drop]) - np.array([232.0, 0.0])) * p
+        near = dict(nose=sho + NECK * up(lean), sho=sho, elb=elb, wri=wri, hip=hip, knee=knee, ank=ank)
+        return side_pts(near)
+    return make_track(pose, reps, 'synthetic_face_pull')
+
+
+# ---------------------------------------------------------------- plank (timed hold, hips sag late)
+PLANK_REPS = [dict(d=(0, 0, 0, 24.0))]
+
+
+def plank_track(reps=PLANK_REPS):
+    body = TORSO + THIGH + SHANK
+    x_hands = 560.0
+    ax = x_hands - np.sqrt(body**2 - 232.0**2)
+    wrist = np.array([x_hands, ANK_Y])
+
+    def pose(t):
+        sag = 70.0 * float(np.clip((t - 12.0) / 8.0, 0, 1))
+        ank = np.array([ax, ANK_Y])
+        sho = np.array([x_hands, ANK_Y - 232.0])
+        u = (sho - ank) / body
+        hip = ank + u * (SHANK + THIGH) + np.array([0.0, sag])
+        near = dict(nose=sho + u * NECK, sho=sho, elb=ik2(sho, wrist, UARM, FARM, 1), wri=wrist, hip=hip,
+                    knee=ank + u * SHANK, ank=ank)
+        return side_pts(near)
+    return make_track(pose, reps, 'synthetic_plank')
+
+
+# ---------------------------------------------------------------- hanging leg raise
+HLR_REPS = [dict(d=(1.4, 0.3, 2.0, 0.8)), dict(d=(1.4, 0.3, 2.0, 0.8)),
+            dict(d=(0.8, 0.0, 0.4, 0.8), theta=45, sway=70)]
+
+
+def hanging_leg_raise_track(reps=HLR_REPS):
+    bar = np.array([CX, S0Y - UARM - FARM])
+    sho0 = np.array([CX, S0Y])
+
+    def pose(t):
+        p, r, tau, ph = progress(t, reps)
+        theta = r.get('theta', 90.0) * p
+        sway = r.get('sway', 0.0) * np.sin(np.pi * p)
+        hip = sho0 + [sway, TORSO]
+        knee = hip + THIGH * dn(theta)
+        ank = hip + (THIGH + SHANK) * dn(theta)
+        near = dict(nose=sho0 + [0, -NECK], sho=sho0, elb=ik2(sho0, bar, UARM, FARM, 1), wri=bar, hip=hip, knee=knee, ank=ank)
+        return side_pts(near)
+    return make_track(pose, reps, 'synthetic_hanging_leg_raise')

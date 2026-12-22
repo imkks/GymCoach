@@ -96,7 +96,13 @@ enum class ProgressionPolicy(val label: String) {
     TRIPLE("Triple"),
     STEADY("Steady"),
     RPE_CEILING("RPE Ceiling"),
-    FORM_GATED("Form-Gated");
+    FORM_GATED("Form-Gated"),
+    UNDULATING("Undulating (DUP)"),
+    DENSITY("Density"),
+    LADDER("Ladder"),
+    TIME("Timed Hold"),
+    WENDLER("5/3/1 Wave"),
+    ACCUMULATION("Accumulation");
 
     companion object {
         fun fromName(name: String?): ProgressionPolicy =
@@ -230,7 +236,9 @@ data class ExerciseDef(
     val videoPath: String? = null,
     val isAssisted: Boolean = false,
     val logMode: LogMode = LogMode.REPS,
-    val unitOverride: String? = null
+    val unitOverride: String? = null,
+    val level: String = "Intermediate",
+    val isFavorite: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -252,6 +260,8 @@ data class ExerciseDef(
         put("is_assisted", isAssisted)
         put("log_mode", logMode.name)
         put("unit_override", unitOverride ?: JSONObject.NULL)
+        put("level", level)
+        put("is_favorite", isFavorite)
     }
 
     companion object {
@@ -281,7 +291,9 @@ data class ExerciseDef(
                 videoPath = obj.optString("video_path", "").takeIf { it.isNotBlank() && it != "null" },
                 isAssisted = obj.optBoolean("is_assisted", false),
                 logMode = LogMode.fromName(obj.optString("log_mode")),
-                unitOverride = obj.optString("unit_override", "").takeIf { it.isNotBlank() && it != "null" }
+                unitOverride = obj.optString("unit_override", "").takeIf { it.isNotBlank() && it != "null" },
+                level = obj.optString("level", "Intermediate").ifBlank { "Intermediate" },
+                isFavorite = obj.optBoolean("is_favorite", false)
             )
         }
     }
@@ -556,7 +568,9 @@ data class WorkoutExercise(
     val backupExerciseIds: List<String> = emptyList(),
     val logMode: LogMode = LogMode.REPS,
     val unitOverride: String? = null,
-    val setScheme: SetScheme = SetScheme.STRAIGHT
+    val setScheme: SetScheme = SetScheme.STRAIGHT,
+    val rpeCap: Double? = null,
+    val trainingMaxKg: Double? = null
 ) {
     fun workingSets(): List<WorkoutSet> = sets.filter { !it.setType.isWarmup }
     fun openWorkingSets(): List<WorkoutSet> = sets.filter { !it.setType.isWarmup && !it.completed }
@@ -583,6 +597,8 @@ data class WorkoutExercise(
         put("log_mode", logMode.name)
         put("unit_override", unitOverride ?: JSONObject.NULL)
         put("set_scheme", setScheme.name)
+        put("rpe_cap", rpeCap ?: JSONObject.NULL)
+        put("training_max_kg", trainingMaxKg ?: JSONObject.NULL)
     }
 
     companion object {
@@ -611,7 +627,9 @@ data class WorkoutExercise(
                 backupExerciseIds = backups,
                 logMode = LogMode.fromName(obj.optString("log_mode")),
                 unitOverride = obj.optString("unit_override", "").takeIf { it.isNotBlank() && it != "null" },
-                setScheme = SetScheme.fromName(obj.optString("set_scheme"))
+                setScheme = SetScheme.fromName(obj.optString("set_scheme")),
+                rpeCap = if (obj.has("rpe_cap") && !obj.isNull("rpe_cap")) obj.optDouble("rpe_cap") else null,
+                trainingMaxKg = if (obj.has("training_max_kg") && !obj.isNull("training_max_kg")) obj.optDouble("training_max_kg") else null
             )
         }
     }
@@ -701,6 +719,26 @@ data class WorkoutSession(
     }
 }
 
+data class RoutineFolder(
+    val id: String,
+    val name: String,
+    val orderIndex: Int = 0
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("order_index", orderIndex)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): RoutineFolder = RoutineFolder(
+            id = obj.getString("id"),
+            name = obj.optString("name", "Folder"),
+            orderIndex = obj.optInt("order_index", 0)
+        )
+    }
+}
+
 data class RoutineExerciseSlot(
     val exerciseId: String,
     val targetSets: Int = 3,
@@ -712,7 +750,9 @@ data class RoutineExerciseSlot(
     val supersetGroupId: String? = null,
     val backupExerciseIds: List<String> = emptyList(),
     val setScheme: SetScheme = SetScheme.STRAIGHT,
-    val targetDurationSec: Int? = null
+    val targetDurationSec: Int? = null,
+    val rpeCap: Double? = null,
+    val trainingMaxKg: Double? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("exercise_id", exerciseId)
@@ -726,6 +766,8 @@ data class RoutineExerciseSlot(
         put("backup_ids", JSONArray().apply { backupExerciseIds.forEach { put(it) } })
         put("set_scheme", setScheme.name)
         put("target_duration_sec", targetDurationSec ?: JSONObject.NULL)
+        put("rpe_cap", rpeCap ?: JSONObject.NULL)
+        put("training_max_kg", trainingMaxKg ?: JSONObject.NULL)
     }
 
     companion object {
@@ -743,7 +785,9 @@ data class RoutineExerciseSlot(
                 supersetGroupId = obj.optString("superset_group_id", "").takeIf { it.isNotBlank() && it != "null" },
                 backupExerciseIds = backups,
                 setScheme = SetScheme.fromName(obj.optString("set_scheme")),
-                targetDurationSec = if (obj.has("target_duration_sec") && !obj.isNull("target_duration_sec")) obj.optInt("target_duration_sec") else null
+                targetDurationSec = if (obj.has("target_duration_sec") && !obj.isNull("target_duration_sec")) obj.optInt("target_duration_sec") else null,
+                rpeCap = if (obj.has("rpe_cap") && !obj.isNull("rpe_cap")) obj.optDouble("rpe_cap") else null,
+                trainingMaxKg = if (obj.has("training_max_kg") && !obj.isNull("training_max_kg")) obj.optDouble("training_max_kg") else null
             )
         }
     }
@@ -753,12 +797,14 @@ data class RoutineTemplate(
     val id: String,
     val name: String,
     val splitTag: String = "Custom",
-    val slots: List<RoutineExerciseSlot> = emptyList()
+    val slots: List<RoutineExerciseSlot> = emptyList(),
+    val folderId: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
         put("split_tag", splitTag)
+        put("folder_id", folderId ?: JSONObject.NULL)
         put("slots", JSONArray().apply { slots.forEach { put(it.toJson()) } })
     }
 
@@ -770,7 +816,8 @@ data class RoutineTemplate(
                 id = obj.getString("id"),
                 name = obj.getString("name"),
                 splitTag = obj.optString("split_tag", "Custom"),
-                slots = slots
+                slots = slots,
+                folderId = obj.optString("folder_id", "").takeIf { it.isNotBlank() && it != "null" }
             )
         }
     }
@@ -817,30 +864,37 @@ data class TrackerState(
     val restAlarmMode: RestAlarmMode = RestAlarmMode.LOUD,
     val mediaConfig: CloudflareMediaConfig = CloudflareMediaConfig(),
     val llmConfig: LlmProviderConfig = LlmProviderConfig(),
-    val remoteCatalog: List<ExerciseDef> = emptyList()
+    val remoteCatalog: List<ExerciseDef> = emptyList(),
+    val folders: List<RoutineFolder> = emptyList(),
+    val favoriteExerciseIds: Set<String> = emptySet()
 ) {
     fun activePlace(): GymPlace =
         places.firstOrNull { it.id == activePlaceId } ?: places.firstOrNull() ?: GymPlace.COMMERCIAL_DEFAULT
 
     /**
      * Merges built-in ExerciseCatalog.ALL + remote Cloudflare catalog (overlaying media/instructions
-     * while preserving built-in posePresetKey) + user custom exercises.
+     * while preserving built-in posePresetKey) + user custom exercises, applying favorite flags.
      */
     fun fullCatalog(): List<ExerciseDef> {
-        if (remoteCatalog.isEmpty()) return ExerciseCatalog.ALL + customExercises
-        val remoteById = remoteCatalog.associateBy { it.id }
-        val mergedBuiltIns = ExerciseCatalog.ALL.map { local ->
-            val rem = remoteById[local.id] ?: return@map local
-            local.copy(
-                mediaPath = rem.mediaPath ?: local.mediaPath,
-                videoPath = rem.videoPath ?: local.videoPath,
-                instructions = rem.instructions.ifEmpty { local.instructions },
-                aliases = (local.aliases + rem.aliases).distinct()
-            )
+        val merged = if (remoteCatalog.isEmpty()) {
+            ExerciseCatalog.ALL + customExercises
+        } else {
+            val remoteById = remoteCatalog.associateBy { it.id }
+            val mergedBuiltIns = ExerciseCatalog.ALL.map { local ->
+                val rem = remoteById[local.id] ?: return@map local
+                local.copy(
+                    mediaPath = rem.mediaPath ?: local.mediaPath,
+                    videoPath = rem.videoPath ?: local.videoPath,
+                    instructions = rem.instructions.ifEmpty { local.instructions },
+                    aliases = (local.aliases + rem.aliases).distinct()
+                )
+            }
+            val builtInIds = ExerciseCatalog.ALL.map { it.id }.toSet()
+            val extras = remoteCatalog.filter { it.id !in builtInIds }
+            mergedBuiltIns + extras + customExercises
         }
-        val builtInIds = ExerciseCatalog.ALL.map { it.id }.toSet()
-        val extras = remoteCatalog.filter { it.id !in builtInIds }
-        return mergedBuiltIns + extras + customExercises
+        return if (favoriteExerciseIds.isEmpty()) merged
+        else merged.map { def -> if (def.id in favoriteExerciseIds) def.copy(isFavorite = true) else def }
     }
 
     fun toJson(): JSONObject = JSONObject().apply {

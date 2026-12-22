@@ -26,6 +26,7 @@ MEDIAPIPE_TO_COCO17 = [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27
 OPENPOSE18_TO_COCO17 = [0, 15, 14, 17, 16, 5, 2, 6, 3, 7, 4, 11, 8, 12, 9, 13, 10]
 
 # Body proportion fractions (relative to total standing height H)
+CHAIN_FRAC = 0.891
 NOSE_TO_ANKLE_FRAC = 0.89
 ANKLE_HEIGHT_FRAC = 0.04
 SHO_TO_KNEE_FRAC = 0.56
@@ -66,7 +67,7 @@ class Calibration:
     height_px: float
     height_cm: float
     n_frames: int
-    method: str  # "nose_ankle", "sho_knee", or "sho_hip"
+    method: str  # "full_chain", "nose_ankle", "sho_knee", or "sho_hip"
 
 
 @dataclass
@@ -783,7 +784,49 @@ def calibrate_track(
             method=method,
         )
 
-    # 1. Preferred: full body nose -> ankle
+    # 0. Preferred: 4-segment body chain nose -> sho -> hip -> knee -> ank (posture-invariant)
+    chain_names = ("nose", "l_sho", "r_sho", "l_hip", "r_hip", "l_knee", "r_knee", "l_ank", "r_ank")
+    chain_sides = []
+    for s_pfx in ("l", "r"):
+        j_ids = [KP["nose"]] + [KP[f"{s_pfx}_{jn}"] for jn in ("sho", "hip", "knee", "ank")]
+        s_ok = (conf[:, j_ids] >= min_conf).all(axis=1) & np.isfinite(xy[:, j_ids]).all(axis=(1, 2))
+        s_len = sum(np.linalg.norm(xy[:, j_ids[k + 1]] - xy[:, j_ids[k]], axis=1) for k in range(4))
+        s_len = np.where(s_ok & (s_len > 15.0), s_len, np.nan)
+        chain_sides.append(s_len)
+    with np.errstate(all="ignore"):
+        chain_px = np.nanmean(np.stack(chain_sides, axis=0), axis=0)
+    ok_chain = np.isfinite(chain_px) & (chain_px > 15.0)
+    if ok_chain.sum() >= 5:
+        chain_ok = chain_px[ok_chain]
+        p90 = float(np.percentile(chain_ok, 90))
+        use_chain = ok_chain & (chain_px >= 0.97 * p90)
+        if use_chain.sum() < 3:
+            use_chain = ok_chain
+        seg_med = float(np.nanmedian(chain_px[use_chain]))
+        if seg_med > 15.0:
+            height_px = seg_med / CHAIN_FRAC
+            ank_l_ok = (conf[:, KP["l_ank"]] >= min_conf) & np.isfinite(xy[:, KP["l_ank"], 1])
+            ank_r_ok = (conf[:, KP["r_ank"]] >= min_conf) & np.isfinite(xy[:, KP["r_ank"], 1])
+            ank_l_y = np.where(ank_l_ok, xy[:, KP["l_ank"], 1], np.nan)
+            ank_r_y = np.where(ank_r_ok, xy[:, KP["r_ank"], 1], np.nan)
+            with np.errstate(all="ignore"):
+                ank_y = np.nanmean(np.stack([ank_l_y, ank_r_y], axis=0), axis=0)
+            ank_y_ok = ank_y[ok_chain & np.isfinite(ank_y)]
+            floor_y = (
+                float(np.percentile(ank_y_ok, 75)) + ANKLE_HEIGHT_FRAC * height_px
+                if len(ank_y_ok) >= 3
+                else float(tr.height)
+            )
+            return Calibration(
+                cm_per_px=float(height_cm) / height_px,
+                floor_y=floor_y,
+                height_px=height_px,
+                height_cm=float(height_cm),
+                n_frames=int(use_chain.sum()),
+                method="full_chain",
+            )
+
+    # 1. Fallback: full body nose -> ankle
     nose = xy[:, KP["nose"]]
     ank = 0.5 * (xy[:, KP["l_ank"]] + xy[:, KP["r_ank"]])
     ok_full = (
@@ -915,15 +958,24 @@ def _extrema(h: np.ndarray, fps: float, min_range: float, min_gap_s: float) -> l
     return out
 
 
-def _refine_edges(h: np.ndarray, a: int, m: int, b: int, tol_frac: float = 0.015, tol_cm: float = 0.8) -> tuple[int, int]:
-    ta = max(tol_frac * abs(h[m] - h[a]), tol_cm)
-    tb = max(tol_frac * abs(h[m] - h[b]), tol_cm)
-    ia = m
-    while ia > a and abs(h[ia] - h[a]) > ta:
-        ia -= 1
-    ib = m
-    while ib < b and abs(h[ib] - h[b]) > tb:
-        ib += 1
+def _refine_edges(h: np.ndarray, a: int, m: int, b: int, frac: float = 0.08) -> tuple[int, int]:
+    """Walk outward from the peak speed in the inner half of each phase until speed < frac * v_peak."""
+    n = len(h)
+    if n < 2:
+        return a, b
+    v = np.abs(np.gradient(h))
+    a2 = min(m, max(a, a + int(0.4 * (m - a))))
+    ka = a2 + int(np.argmax(v[a2:m + 1]))
+    ia = ka
+    if v[ka] > 1e-6:
+        while ia > a and v[ia] >= frac * v[ka]:
+            ia -= 1
+    b2 = max(m, min(b, m + int(0.6 * (b - m))))
+    kb = m + int(np.argmax(v[m:b2 + 1]))
+    ib = kb
+    if v[kb] > 1e-6:
+        while ib < b and v[ib] >= frac * v[kb]:
+            ib += 1
     return ia, ib
 
 

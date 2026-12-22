@@ -46,7 +46,8 @@ data class ExerciseEntity(
     val isFavorite: Boolean = false,
     val unitOverride: String? = null,
     val isAssisted: Boolean = false,
-    val logMode: String = "REPS"
+    val logMode: String = "REPS",
+    val level: String = "Intermediate"
 )
 
 @Entity(
@@ -57,6 +58,28 @@ data class ExerciseAliasEntity(
     @PrimaryKey val normalizedAlias: String,
     val exerciseId: String,
     val source: String
+)
+
+@Entity(tableName = "routine_folders")
+data class RoutineFolderEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val orderIndex: Int = 0
+)
+
+@Entity(tableName = "programmes")
+data class ProgrammeEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String,
+    val durationWeeks: Int,
+    val routineIdsJson: String,
+    val weeksJson: String,
+    val currentWeek: Int,
+    val isPaused: Boolean,
+    val completedCycles: Int,
+    val isActive: Boolean,
+    val startedAtMs: Long
 )
 
 @Entity(
@@ -98,7 +121,9 @@ data class RoutineSlotEntity(
     val supersetGroupId: String?,
     val backupExerciseIdsJson: String = "[]",
     val setScheme: String = "STRAIGHT",
-    val targetDurationSec: Int? = null
+    val targetDurationSec: Int? = null,
+    val rpeCap: Double? = null,
+    val trainingMaxKg: Double? = null
 )
 
 @Entity(
@@ -156,7 +181,9 @@ data class WorkoutExerciseEntity(
     val backupExerciseIdsJson: String = "[]",
     val logMode: String = "REPS",
     val unitOverride: String? = null,
-    val setScheme: String = "STRAIGHT"
+    val setScheme: String = "STRAIGHT",
+    val rpeCap: Double? = null,
+    val trainingMaxKg: Double? = null
 )
 
 @Entity(

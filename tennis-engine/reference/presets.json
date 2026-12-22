@@ -1,0 +1,2534 @@
+{
+  "curl": {
+    "name": "curl",
+    "label": "BICEP CURL",
+    "joint": "wri",
+    "start": "bottom",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "view": "side",
+    "items": [
+      {
+        "id": "extension",
+        "label": "Full extension at bottom",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Straighten your arm fully at the bottom: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 160,
+        "bad": 135
+      },
+      {
+        "id": "full_curl",
+        "label": "Full curl at top",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Curl higher: elbow at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 50,
+        "bad": 80
+      },
+      {
+        "id": "elbow_pinned",
+        "label": "Elbow pinned",
+        "metric": "elbow_travel_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Pin your elbow to your side: it drifted {v:.0f} cm, keep it under {good:.0f}",
+        "good": 5,
+        "bad": 15
+      },
+      {
+        "id": "no_swing",
+        "label": "No torso swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: torso moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 12
+      },
+      {
+        "id": "shoulder_down",
+        "label": "Shoulder stays down",
+        "metric": "shoulder_rise_cm",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your shoulder down: it rose {v:.1f} cm, keep it under {good:.1f}",
+        "good": 1.5,
+        "bad": 5
+      },
+      {
+        "id": "lift_time",
+        "label": "Lift time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.8,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Lift under control: {v:.1f} s up, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Lift a bit faster: {v:.1f} s up, aim for {lo:.1f} to {hi:.1f}"
+      },
+      {
+        "id": "squeeze",
+        "label": "Squeeze at top",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Squeeze at the top: hold {v:.1f} s, aim for {good:.1f}",
+        "good": 0.6,
+        "bad": 0.2
+      },
+      {
+        "id": "lower_time",
+        "label": "Lowering time",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.0f} s",
+        "good": 2.0,
+        "bad": 1.0
+      }
+    ],
+    "tier": "A"
+  },
+  "squat": {
+    "name": "squat",
+    "label": "SQUAT",
+    "joint": "sho",
+    "start": "top",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "view": "side",
+    "items": [
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "hip_below_knee_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Go deeper: hips {v:.0f} cm vs knees, aim for 0 or below",
+        "good": 0,
+        "bad": -10
+      },
+      {
+        "id": "torso",
+        "label": "Torso angle",
+        "metric": "lean_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Keep your chest up: torso leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 45,
+        "bad": 70
+      },
+      {
+        "id": "knee_bend",
+        "label": "Knee bend",
+        "metric": "knee_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Bend your knees more: {v:.0f} deg at the bottom, aim for {good:.0f}",
+        "good": 100,
+        "bad": 140
+      },
+      {
+        "id": "descent",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.6
+      },
+      {
+        "id": "ascent",
+        "label": "Ascent time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "end",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.6,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Stand up under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Drive up faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "A"
+  },
+  "squat_front": {
+    "name": "squat_front",
+    "label": "SQUAT (FRONT VIEW)",
+    "joint": "sho",
+    "start": "top",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "view": "front",
+    "items": [
+      {
+        "id": "knees_track",
+        "label": "Knees track over feet",
+        "metric": "knee_valgus_cm",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Push your knees out: they caved in {v:.1f} cm, keep it under {good:.1f}",
+        "good": 1.5,
+        "bad": 5
+      },
+      {
+        "id": "level_hips",
+        "label": "Hips level",
+        "metric": "hip_tilt_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your hips level: they tilted {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 10
+      },
+      {
+        "id": "level_shoulders",
+        "label": "Shoulders level",
+        "metric": "sho_tilt_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your shoulders level: they tilted {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 10
+      },
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "hip_below_knee_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Go deeper: hips {v:.0f} cm vs knees, aim for {good:.0f} or below",
+        "good": -3,
+        "bad": -15
+      },
+      {
+        "id": "descent",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.6
+      }
+    ],
+    "tier": "A"
+  },
+  "pushup": {
+    "name": "pushup",
+    "label": "PUSH-UP",
+    "joint": "sho",
+    "start": "top",
+    "min_range_cm": 8,
+    "min_gap_s": 1.0,
+    "view": "side",
+    "items": [
+      {
+        "id": "depth",
+        "label": "Chest depth",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Go lower: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 90,
+        "bad": 120
+      },
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Fully straighten your arms at the top: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "body_line",
+        "label": "Straight body line",
+        "metric": "body_line_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 2.0,
+        "fix": "Keep your body in one line: hips off by {d:.0f} deg",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "descent",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.0,
+        "bad": 0.4
+      },
+      {
+        "id": "press_time",
+        "label": "Press time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "end",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.2,
+          0.5,
+          2.0,
+          3.5
+        ],
+        "fix_lo": "Press up under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Press up faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "A"
+  },
+  "press": {
+    "name": "press",
+    "label": "OVERHEAD PRESS",
+    "joint": "wri",
+    "start": "bottom",
+    "min_range_cm": 25,
+    "min_gap_s": 1.5,
+    "view": "side",
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Press all the way up: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "start_rack",
+        "label": "Starting position",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Start with the weight at shoulder height: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 80,
+        "bad": 110
+      },
+      {
+        "id": "no_lean_back",
+        "label": "No leaning back",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stay tall: you leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 5,
+        "bad": 15
+      },
+      {
+        "id": "no_leg_drive",
+        "label": "Legs stay still",
+        "metric": "knee_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your legs still: knees bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "press_time",
+        "label": "Press time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.7,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Press under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Press a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      },
+      {
+        "id": "lower_time",
+        "label": "Lowering time",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "A"
+  },
+  "deadlift": {
+    "name": "deadlift",
+    "label": "DEADLIFT / RDL",
+    "joint": "wri",
+    "start": "auto",
+    "min_range_cm": 30,
+    "min_gap_s": 2.0,
+    "view": "side",
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "hip_angle_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Stand all the way up: hips open to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 170,
+        "bad": 150
+      },
+      {
+        "id": "hips_shoot",
+        "label": "Hips and chest rise together",
+        "metric": "hip_rise_lead_s",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Your hips shot up {v:.2f} s before your shoulders: push the floor away, keep it under {good:.2f} s",
+        "good": 0.15,
+        "bad": 0.5
+      },
+      {
+        "id": "straight_arms",
+        "label": "Arms stay straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your arms straight: elbows bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 140
+      },
+      {
+        "id": "bar_close",
+        "label": "Bar close to the legs",
+        "metric": "bar_ankle_dx_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep the bar closer to your legs: it drifted {v:.0f} cm from your feet, keep it under {good:.0f}",
+        "good": 12,
+        "bad": 25
+      },
+      {
+        "id": "lift_time",
+        "label": "Lift time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.4,
+          0.8,
+          3.0,
+          5.0
+        ],
+        "fix_lo": "Lift under control: {v:.1f} s up, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Lift a bit faster: {v:.1f} s up, aim for {lo:.1f} to {hi:.1f}"
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower under control: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "A"
+  },
+  "row": {
+    "name": "row",
+    "label": "BENT-OVER ROW",
+    "joint": "wri",
+    "start": "auto",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "view": "side",
+    "items": [
+      {
+        "id": "hinge",
+        "label": "Hinge angle held",
+        "metric": "lean_med_deg",
+        "kind": "range",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "",
+        "range": [
+          20,
+          35,
+          75,
+          85
+        ],
+        "fix_lo": "Hinge forward more: torso at {v:.0f} deg, aim for {lo:.0f} to {hi:.0f}",
+        "fix_hi": "Stand a bit taller: torso at {v:.0f} deg, aim for {lo:.0f} to {hi:.0f}"
+      },
+      {
+        "id": "no_swing",
+        "label": "No torso swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop heaving: torso moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "full_stretch",
+        "label": "Full stretch at the bottom",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Let your arms fully straighten at the bottom: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 160,
+        "bad": 135
+      },
+      {
+        "id": "pull_high",
+        "label": "Elbow pulled back",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Pull your elbow further back: {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 90,
+        "bad": 125
+      },
+      {
+        "id": "squeeze",
+        "label": "Squeeze at the top",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Squeeze at the top: hold {v:.1f} s, aim for {good:.1f}",
+        "good": 0.4,
+        "bad": 0.1
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "A"
+  },
+  "pullup": {
+    "name": "pullup",
+    "label": "PULL-UP",
+    "joint": "sho",
+    "start": "bottom",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "view": "side",
+    "items": [
+      {
+        "id": "dead_hang",
+        "label": "Full hang at the bottom",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Hang with straight arms at the bottom: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 140
+      },
+      {
+        "id": "chin_over",
+        "label": "Chin over the bar",
+        "metric": "nose_above_wrist_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Pull higher: your nose got to {v:.0f} cm vs your hands, aim for 0 or above",
+        "good": 0,
+        "bad": -15
+      },
+      {
+        "id": "no_kip",
+        "label": "No kipping",
+        "metric": "hip_move_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: hips moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 10,
+        "bad": 25
+      },
+      {
+        "id": "no_swing",
+        "label": "Body stays vertical",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your body still: it swung {v:.0f} deg, keep it under {good:.0f}",
+        "good": 8,
+        "bad": 20
+      },
+      {
+        "id": "lift_time",
+        "label": "Pull time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.7,
+          3.0,
+          5.0
+        ],
+        "fix_lo": "Pull under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Pull a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "A"
+  },
+  "lunge": {
+    "name": "lunge",
+    "label": "LUNGE (STATIONARY)",
+    "joint": "hip",
+    "start": "top",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "view": "side",
+    "items": [
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "knee_min_any_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Go lower: front knee at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 100,
+        "bad": 130
+      },
+      {
+        "id": "upright",
+        "label": "Upright torso",
+        "metric": "lean_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Stay tall: torso leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 20,
+        "bad": 40
+      },
+      {
+        "id": "steady",
+        "label": "Steady, no lurching",
+        "metric": "hip_move_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Stay steady: hips drifted {v:.0f} cm sideways, keep it under {good:.0f}",
+        "good": 10,
+        "bad": 25
+      },
+      {
+        "id": "descent",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      },
+      {
+        "id": "ascent",
+        "label": "Ascent time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "end",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.6,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Stand up under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Drive up faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "A"
+  },
+  "lateral_raise": {
+    "name": "lateral_raise",
+    "label": "LATERAL RAISE",
+    "joint": "wri",
+    "start": "bottom",
+    "min_range_cm": 25,
+    "min_gap_s": 1.5,
+    "view": "front",
+    "items": [
+      {
+        "id": "height",
+        "label": "Raise to shoulder height",
+        "metric": "wrist_above_shoulder_cm",
+        "kind": "range",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "",
+        "range": [
+          -15,
+          -5,
+          8,
+          20
+        ],
+        "fix_lo": "Raise higher: hands reached {v:.0f} cm vs your shoulders, aim for {lo:.0f} to {hi:.0f}",
+        "fix_hi": "Do not go above shoulder height: {v:.0f} cm, aim for {lo:.0f} to {hi:.0f}"
+      },
+      {
+        "id": "soft_elbows",
+        "label": "Arms nearly straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your arms longer: elbows bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 150,
+        "bad": 115
+      },
+      {
+        "id": "no_shrug",
+        "label": "Shoulders stay down",
+        "metric": "shoulder_rise_cm",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your shoulders down: they rose {v:.1f} cm, keep it under {good:.1f}",
+        "good": 2,
+        "bad": 6
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 12
+      },
+      {
+        "id": "lift_time",
+        "label": "Raise time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.8,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Raise under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Raise a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s down, aim for {good:.0f} s",
+        "good": 2.0,
+        "bad": 1.0
+      }
+    ],
+    "tier": "A"
+  },
+  "front_squat": {
+    "name": "front_squat",
+    "label": "FRONT SQUAT",
+    "joint": "sho",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "hip_below_knee_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Go deeper: hips {v:.0f} cm vs knees, aim for {good:.0f} or below",
+        "good": 0,
+        "bad": -10
+      },
+      {
+        "id": "torso",
+        "label": "Torso angle",
+        "metric": "lean_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Keep your chest up: torso leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 35,
+        "bad": 60
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.6
+      }
+    ],
+    "tier": "B"
+  },
+  "goblet_squat": {
+    "name": "goblet_squat",
+    "label": "GOBLET SQUAT",
+    "joint": "sho",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "hip_below_knee_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Go deeper: hips {v:.0f} cm vs knees, aim for {good:.0f} or below",
+        "good": 0,
+        "bad": -10
+      },
+      {
+        "id": "torso",
+        "label": "Torso angle",
+        "metric": "lean_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Keep your chest up: torso leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 40,
+        "bad": 65
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "bulgarian_split_squat": {
+    "name": "bulgarian_split_squat",
+    "label": "BULGARIAN SPLIT SQUAT",
+    "joint": "hip",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "knee_min_any_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Go lower: front knee at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 100,
+        "bad": 130
+      },
+      {
+        "id": "torso",
+        "label": "Torso angle",
+        "metric": "lean_max_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Keep your chest up: torso leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 25,
+        "bad": 45
+      },
+      {
+        "id": "steady",
+        "label": "Steady, no drifting",
+        "metric": "hip_move_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Stay steady: hips drifted {v:.0f} cm, keep it under {good:.0f}",
+        "good": 10,
+        "bad": 25
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "calf_raise": {
+    "name": "calf_raise",
+    "label": "STANDING CALF RAISE",
+    "joint": "ank",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 3,
+    "min_gap_s": 1.0,
+    "items": [
+      {
+        "id": "rom",
+        "label": "Heel rise",
+        "metric": "rom_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Rise higher: range was {v:.0f} cm, aim for {good:.0f}+",
+        "good": 6,
+        "bad": 2
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.3,
+        "bad": 0.0
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.0,
+        "bad": 0.4
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 10
+      }
+    ],
+    "tier": "B"
+  },
+  "trap_bar_deadlift": {
+    "name": "trap_bar_deadlift",
+    "label": "TRAP-BAR DEADLIFT",
+    "joint": "wri",
+    "start": "auto",
+    "view": "side",
+    "min_range_cm": 30,
+    "min_gap_s": 2.0,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "hip_angle_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Stand all the way up: hips open to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 170,
+        "bad": 150
+      },
+      {
+        "id": "hips_shoot",
+        "label": "Hips and chest rise together",
+        "metric": "hip_rise_lead_s",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Your hips rose {v:.2f} s before your shoulders: push the floor away, keep it under {good:.2f} s",
+        "good": 0.2,
+        "bad": 0.6
+      },
+      {
+        "id": "straight_arms",
+        "label": "Arms stay straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your arms straight: elbows bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 140
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "B"
+  },
+  "good_morning": {
+    "name": "good_morning",
+    "label": "GOOD MORNING",
+    "joint": "sho",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "hinge",
+        "label": "Hinge depth",
+        "metric": "hip_angle_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Hinge deeper: hips folded to {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 105,
+        "bad": 140
+      },
+      {
+        "id": "soft_knees",
+        "label": "Knees stay soft",
+        "metric": "knee_min_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your knees soft, not a squat: bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 140,
+        "bad": 115
+      },
+      {
+        "id": "lockout",
+        "label": "Hips fully open",
+        "metric": "hip_angle_max_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Finish with your hips fully open: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 168,
+        "bad": 150
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "hyperextension": {
+    "name": "hyperextension",
+    "label": "HYPEREXTENSION",
+    "joint": "sho",
+    "start": "auto",
+    "view": "side",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Hips fully open",
+        "metric": "hip_angle_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Finish with your hips fully open: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "rom",
+        "label": "Lowering depth",
+        "metric": "rom_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower further: range was {v:.0f} cm, aim for {good:.0f}+",
+        "good": 20,
+        "bad": 8
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      },
+      {
+        "id": "lift_time",
+        "label": "Raise time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "end",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.6,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Raise under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Raise a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "B"
+  },
+  "hip_bridge": {
+    "name": "hip_bridge",
+    "label": "HIP THRUST / GLUTE BRIDGE",
+    "joint": "hip",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 8,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Hips fully open",
+        "metric": "hip_angle_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Finish with your hips fully open: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.5,
+        "bad": 0.1
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      },
+      {
+        "id": "lift_time",
+        "label": "Lift time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.6,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Lift under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Lift a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "B"
+  },
+  "cable_kickback": {
+    "name": "cable_kickback",
+    "label": "CABLE KICKBACK",
+    "joint": "ank",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "rom",
+        "label": "Kick-back range",
+        "metric": "rom_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Kick back further: range was {v:.0f} cm, aim for {good:.0f}+",
+        "good": 25,
+        "bad": 10
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.3,
+        "bad": 0.05
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.0,
+        "bad": 0.4
+      }
+    ],
+    "tier": "B"
+  },
+  "bench_press": {
+    "name": "bench_press",
+    "label": "BENCH PRESS (BARBELL)",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.5,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Lower the bar further: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 95,
+        "bad": 125
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      },
+      {
+        "id": "lift_time",
+        "label": "Press time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "end",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.6,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Press under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Press a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "B"
+  },
+  "db_bench_press": {
+    "name": "db_bench_press",
+    "label": "BENCH PRESS (DUMBBELL)",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.5,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Lower the dumbbells further: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 85,
+        "bad": 120
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      },
+      {
+        "id": "lift_time",
+        "label": "Press time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "end",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.6,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Press under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Press a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "B"
+  },
+  "cable_fly": {
+    "name": "cable_fly",
+    "label": "CABLE FLY",
+    "joint": "wri",
+    "start": "top",
+    "view": "front",
+    "min_range_cm": 25,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "soft_elbows",
+        "label": "Arms nearly straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep a steady, soft bend in your elbows: bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 140,
+        "bad": 110
+      },
+      {
+        "id": "no_shrug",
+        "label": "Shoulders stay down",
+        "metric": "shoulder_rise_cm",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your shoulders down: they rose {v:.1f} cm, keep it under {good:.1f}",
+        "good": 2,
+        "bad": 6
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 5,
+        "bad": 12
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "bottom_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.3,
+        "bad": 0.05
+      }
+    ],
+    "tier": "B",
+    "signal": "wrist_sep",
+    "signal_label": "WRIST SPACING"
+  },
+  "lat_pulldown": {
+    "name": "lat_pulldown",
+    "label": "LAT PULLDOWN",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "full_stretch",
+        "label": "Full stretch",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Let your arms fully straighten: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 160,
+        "bad": 135
+      },
+      {
+        "id": "pull_low",
+        "label": "Pull to the chest",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Pull the bar lower: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 85,
+        "bad": 115
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 10,
+        "bad": 22
+      },
+      {
+        "id": "return_ctrl",
+        "label": "Controlled return",
+        "metric": "lift_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Control the way back: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "single_arm_row": {
+    "name": "single_arm_row",
+    "label": "SINGLE-ARM DUMBBELL ROW",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "full_stretch",
+        "label": "Full stretch",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Let your arms fully straighten: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 160,
+        "bad": 135
+      },
+      {
+        "id": "pull_high",
+        "label": "Elbow pulled back",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Pull your elbow further back: {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 90,
+        "bad": 125
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "B"
+  },
+  "tbar_row": {
+    "name": "tbar_row",
+    "label": "T-BAR ROW",
+    "joint": "wri",
+    "start": "auto",
+    "view": "side",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "hinge",
+        "label": "Hinge angle held",
+        "metric": "lean_med_deg",
+        "kind": "range",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "",
+        "range": [
+          20,
+          35,
+          75,
+          85
+        ],
+        "fix_lo": "Hinge forward more: torso at {v:.0f} deg, aim for {lo:.0f} to {hi:.0f}",
+        "fix_hi": "Stand a bit taller: torso at {v:.0f} deg, aim for {lo:.0f} to {hi:.0f}"
+      },
+      {
+        "id": "pull_high",
+        "label": "Elbow pulled back",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Pull your elbow further back: {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 95,
+        "bad": 130
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "B"
+  },
+  "straight_arm_pulldown": {
+    "name": "straight_arm_pulldown",
+    "label": "STRAIGHT-ARM PULLDOWN",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "straight_arms",
+        "label": "Arms stay straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your arms straight: elbows bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 150,
+        "bad": 120
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "return_ctrl",
+        "label": "Controlled return",
+        "metric": "lift_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Control the way back: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "db_press": {
+    "name": "db_press",
+    "label": "DUMBBELL SHOULDER PRESS",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "start_rack",
+        "label": "Starting position",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Start with the dumbbells at shoulder height: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 85,
+        "bad": 115
+      },
+      {
+        "id": "no_lean_back",
+        "label": "No leaning back",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stay tall: you leaned {v:.0f} deg, keep it under {good:.0f}",
+        "good": 5,
+        "bad": 15
+      },
+      {
+        "id": "lift_time",
+        "label": "Press time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.7,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Press under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Press a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      }
+    ],
+    "tier": "B"
+  },
+  "cable_lateral_raise": {
+    "name": "cable_lateral_raise",
+    "label": "CABLE LATERAL RAISE",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "front",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "height",
+        "label": "Raise to shoulder height",
+        "metric": "wrist_above_shoulder_cm",
+        "kind": "range",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "",
+        "range": [
+          -20,
+          -8,
+          8,
+          22
+        ],
+        "fix_lo": "Raise higher: hands reached {v:.0f} cm vs your shoulders, aim for {lo:.0f} to {hi:.0f}",
+        "fix_hi": "Do not go above shoulder height: {v:.0f} cm, aim for {lo:.0f} to {hi:.0f}"
+      },
+      {
+        "id": "soft_elbows",
+        "label": "Arms nearly straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep a steady, soft bend in your elbows: bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 150,
+        "bad": 115
+      },
+      {
+        "id": "no_shrug",
+        "label": "Shoulders stay down",
+        "metric": "shoulder_rise_cm",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep your shoulders down: they rose {v:.1f} cm, keep it under {good:.1f}",
+        "good": 2,
+        "bad": 6
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "B"
+  },
+  "rear_delt_fly": {
+    "name": "rear_delt_fly",
+    "label": "REAR-DELT FLY",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "front",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "soft_elbows",
+        "label": "Arms nearly straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Keep a steady, soft bend in your elbows: bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 150,
+        "bad": 115
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 5,
+        "bad": 12
+      },
+      {
+        "id": "lift_time",
+        "label": "Raise time",
+        "metric": "lift_s",
+        "kind": "range",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "",
+        "range": [
+          0.3,
+          0.7,
+          2.5,
+          4.0
+        ],
+        "fix_lo": "Raise under control: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}",
+        "fix_hi": "Raise a bit faster: {v:.1f} s, aim for {lo:.1f} to {hi:.1f}"
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.5,
+        "bad": 0.7
+      }
+    ],
+    "tier": "B"
+  },
+  "face_pull": {
+    "name": "face_pull",
+    "label": "FACE PULL",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "elbows_high",
+        "label": "Elbows high",
+        "metric": "elbow_above_shoulder_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Pull with high elbows: they were {v:.0f} cm vs your shoulders, aim for {good:.0f} or higher",
+        "good": -3,
+        "bad": -15
+      },
+      {
+        "id": "no_lean_back",
+        "label": "No leaning back",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stay tall: you leaned back {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "bottom_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.3,
+        "bad": 0.05
+      },
+      {
+        "id": "return_ctrl",
+        "label": "Controlled return",
+        "metric": "lift_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Control the way back: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.0,
+        "bad": 0.4
+      }
+    ],
+    "tier": "B",
+    "signal": "wrist_reach",
+    "signal_label": "REACH"
+  },
+  "shrug": {
+    "name": "shrug",
+    "label": "DUMBBELL SHRUG",
+    "joint": "sho",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 2.5,
+    "min_gap_s": 1.0,
+    "items": [
+      {
+        "id": "rom",
+        "label": "Shrug height",
+        "metric": "rom_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Shrug higher: range was {v:.0f} cm, aim for {good:.0f}+",
+        "good": 4,
+        "bad": 1.5
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.3,
+        "bad": 0.0
+      },
+      {
+        "id": "straight_arms",
+        "label": "Arms stay straight",
+        "metric": "elbow_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Keep your arms straight: elbows bent to {v:.0f} deg, aim for {good:.0f}+",
+        "good": 160,
+        "bad": 135
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 10
+      }
+    ],
+    "tier": "B"
+  },
+  "arm_curl_basic": {
+    "name": "arm_curl_basic",
+    "label": "CURL (BARBELL / HAMMER / CABLE)",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "extension",
+        "label": "Full extension at bottom",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Straighten your arms fully at the bottom: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 160,
+        "bad": 135
+      },
+      {
+        "id": "full_curl",
+        "label": "Full curl at top",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Curl higher: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 55,
+        "bad": 85
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 4,
+        "bad": 12
+      },
+      {
+        "id": "lower_time",
+        "label": "Lowering time",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 2.0,
+        "bad": 1.0
+      }
+    ],
+    "tier": "B"
+  },
+  "incline_curl": {
+    "name": "incline_curl",
+    "label": "INCLINE DUMBBELL CURL",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "stretch",
+        "label": "Full stretch at bottom",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.0,
+        "fix": "Let your arms hang fully: {v:.0f} deg, aim for {good:.0f}+",
+        "good": 150,
+        "bad": 125
+      },
+      {
+        "id": "full_curl",
+        "label": "Full curl at top",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Curl higher: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 55,
+        "bad": 85
+      },
+      {
+        "id": "elbow_pinned",
+        "label": "Elbows stay put",
+        "metric": "elbow_travel_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep your elbows still: they moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 16
+      },
+      {
+        "id": "lower_time",
+        "label": "Lowering time",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 2.0,
+        "bad": 1.0
+      }
+    ],
+    "tier": "B"
+  },
+  "triceps_pushdown": {
+    "name": "triceps_pushdown",
+    "label": "TRICEPS PUSHDOWN",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 140
+      },
+      {
+        "id": "elbow_pinned",
+        "label": "Elbows stay put",
+        "metric": "elbow_travel_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep your elbows still: they moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "return_ctrl",
+        "label": "Controlled return",
+        "metric": "lift_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Control the way back: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.0,
+        "bad": 0.4
+      }
+    ],
+    "tier": "B"
+  },
+  "overhead_extension": {
+    "name": "overhead_extension",
+    "label": "OVERHEAD CABLE EXTENSION",
+    "joint": "wri",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 140
+      },
+      {
+        "id": "elbow_pinned",
+        "label": "Elbows stay put",
+        "metric": "elbow_travel_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep your elbows still: they moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 8,
+        "bad": 20
+      },
+      {
+        "id": "no_swing",
+        "label": "No body swing",
+        "metric": "lean_change_max_deg",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: your body moved {v:.0f} deg, keep it under {good:.0f}",
+        "good": 6,
+        "bad": 15
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "skull_crusher": {
+    "name": "skull_crusher",
+    "label": "SKULL CRUSHER",
+    "joint": "wri",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 15,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.5,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 140
+      },
+      {
+        "id": "depth",
+        "label": "Lowering depth",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Lower the weight further: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 80,
+        "bad": 110
+      },
+      {
+        "id": "elbow_pinned",
+        "label": "Elbows stay put",
+        "metric": "elbow_travel_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep your elbows still: they moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 8,
+        "bad": 20
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "dips": {
+    "name": "dips",
+    "label": "PARALLEL-BAR DIPS",
+    "joint": "sho",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 8,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "depth",
+        "label": "Depth",
+        "metric": "elbow_min_deg",
+        "kind": "le",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Lower further: elbows at {v:.0f} deg, aim for {good:.0f} or less",
+        "good": 90,
+        "bad": 120
+      },
+      {
+        "id": "lockout",
+        "label": "Full lockout",
+        "metric": "elbow_max_deg",
+        "kind": "ge",
+        "at": "start",
+        "weight": 1.5,
+        "fix": "Finish with straight arms: elbows at {v:.0f} deg, aim for {good:.0f}+",
+        "good": 165,
+        "bad": 145
+      },
+      {
+        "id": "no_kip",
+        "label": "No kipping",
+        "metric": "hip_move_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Stop swinging: hips moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 10,
+        "bad": 25
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled descent",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "plank": {
+    "name": "plank",
+    "label": "PLANK",
+    "joint": "sho",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 0,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "hold_time",
+        "label": "Hold time",
+        "metric": "bottom_hold_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Hold longer: {v:.0f} s, aim for {good:.0f}+ s",
+        "good": 30,
+        "bad": 10
+      },
+      {
+        "id": "body_line",
+        "label": "Straight body line (average)",
+        "metric": "body_line_mean_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep your body in one line: hips off by {d:.0f} deg on average",
+        "good": 168,
+        "bad": 150
+      },
+      {
+        "id": "worst_moment",
+        "label": "Straight body line (worst moment)",
+        "metric": "body_line_min_deg",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Your hips sagged or piked by {d:.0f} deg at the worst moment: stop the set before form breaks",
+        "good": 160,
+        "bad": 140
+      }
+    ],
+    "tier": "B",
+    "kind": "hold",
+    "hold_body_line_min": 140,
+    "signal_label": "SHOULDER HEIGHT"
+  },
+  "crunch": {
+    "name": "crunch",
+    "label": "CRUNCH",
+    "joint": "sho",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 6,
+    "min_gap_s": 1.0,
+    "items": [
+      {
+        "id": "rom",
+        "label": "Curl-up height",
+        "metric": "rom_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Curl up further: range was {v:.0f} cm, aim for {good:.0f}+",
+        "good": 12,
+        "bad": 5
+      },
+      {
+        "id": "squeeze",
+        "label": "Pause at the peak",
+        "metric": "top_hold_s",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 0.5,
+        "fix": "Pause at the peak: {v:.1f} s, aim for {good:.1f} s",
+        "good": 0.3,
+        "bad": 0.05
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "hanging_leg_raise": {
+    "name": "hanging_leg_raise",
+    "label": "HANGING LEG RAISE",
+    "joint": "ank",
+    "start": "bottom",
+    "view": "side",
+    "min_range_cm": 20,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "raise",
+        "label": "Raise height",
+        "metric": "ankle_above_hip_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 2.0,
+        "fix": "Raise your legs higher: feet reached {v:.0f} cm vs your hips, aim for {good:.0f} or higher",
+        "good": -5,
+        "bad": -35
+      },
+      {
+        "id": "no_swing",
+        "label": "No swinging",
+        "metric": "hip_move_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Stop swinging: hips moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 10,
+        "bad": 25
+      },
+      {
+        "id": "lower_time",
+        "label": "Controlled lowering",
+        "metric": "lower_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Lower slower: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.2,
+        "bad": 0.5
+      }
+    ],
+    "tier": "B"
+  },
+  "cable_crunch": {
+    "name": "cable_crunch",
+    "label": "CABLE CRUNCH",
+    "joint": "sho",
+    "start": "top",
+    "view": "side",
+    "min_range_cm": 10,
+    "min_gap_s": 1.5,
+    "items": [
+      {
+        "id": "rom",
+        "label": "Crunch depth",
+        "metric": "rom_cm",
+        "kind": "ge",
+        "at": "mid",
+        "weight": 1.5,
+        "fix": "Crunch down further: range was {v:.0f} cm, aim for {good:.0f}+",
+        "good": 20,
+        "bad": 8
+      },
+      {
+        "id": "hips_still",
+        "label": "Hips stay still",
+        "metric": "hip_move_cm",
+        "kind": "le",
+        "at": "end",
+        "weight": 1.5,
+        "fix": "Keep your hips still: they moved {v:.0f} cm, keep it under {good:.0f}",
+        "good": 8,
+        "bad": 20
+      },
+      {
+        "id": "return_ctrl",
+        "label": "Controlled return",
+        "metric": "lift_s",
+        "kind": "ge",
+        "at": "end",
+        "weight": 1.0,
+        "fix": "Control the way back: {v:.1f} s, aim for {good:.1f} s",
+        "good": 1.0,
+        "bad": 0.4
+      }
+    ],
+    "tier": "B"
+  }
+}

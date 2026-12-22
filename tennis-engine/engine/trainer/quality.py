@@ -18,6 +18,7 @@ def quality_report(tr, cfg, side, view, preset, n_reps):
     if preset and view != preset['view']:
         warnings.append('Camera looks %s but %s is best filmed from the %s. Angle-based '
                         'checks may be off.' % (view, preset['label'].lower(), preset['view']))
-    if n_reps < 2:
-        warnings.append('Fewer than 2 reps were detected. Check the exercise and that the clip shows the whole set.')
+    need = 1 if (preset and preset.get('kind') == 'hold') else 2
+    if n_reps < need:
+        warnings.append('Fewer than %d reps were detected. Check the exercise and that the clip shows the whole set.' % need)
     return dict(reliable=good, tracked_fraction=frac, warnings=warnings)

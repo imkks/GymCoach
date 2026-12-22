@@ -15,7 +15,7 @@ from .calibrate import calibrate
 from .exercises import PRESETS, with_overrides, load_overrides
 from .identify import identify_exercise
 from .metrics import build_series, rep_metrics
-from .motion import find_reps
+from .motion import find_reps, Rep
 from .quality import quality_report
 from .scoring import score_rep, summarize_set
 
@@ -50,8 +50,12 @@ def analyze_workout(video, height_cm, backend=None, exercise=None, cache_dir=Non
     preset = presets[name]
     calib = calibrate(tr, height_cm, cfg.min_conf, cm_per_px)
     fps = tr.meta.fps
-    S = build_series(tr, calib, side, preset['joint'])
-    reps = find_reps(S['h'], fps, preset['start'], preset['min_range_cm'], preset['min_gap_s'])
+    signal = preset.get('signal', 'height')
+    S = build_series(tr, calib, side, preset['joint'], signal=signal)
+    if preset.get('kind') == 'hold':
+        reps = _hold_reps(S, fps, preset.get('hold_body_line_min', 140))
+    else:
+        reps = find_reps(S['h'], fps, preset['start'], preset['min_range_cm'], preset['min_gap_s'])
     scored = []
     for rep in reps:
         m = rep_metrics(S, rep, fps)
@@ -60,9 +64,31 @@ def analyze_workout(video, height_cm, backend=None, exercise=None, cache_dir=Non
                            metrics=m, **sc))
     view, _ = view_check(tr)
     q = quality_report(tr, cfg, side, view, preset, len(reps))
-    return dict(exercise=name, label=preset['label'], identified=ident, view=view, side=side,
+    return dict(exercise=name, label=preset['label'], tier=preset.get('tier', 'A'),
+                signal_label=preset.get('signal_label', 'WEIGHT HEIGHT'),
+                signal_row={'wrist_sep': 'SPACING', 'wrist_reach': 'REACH'}.get(signal, 'HEIGHT'), identified=ident, view=view, side=side,
                 calibration=calib, series=S, reps=scored, summary=summarize_set(scored),
                 reliable=q['reliable'], warnings=q['warnings'], track=tr, fps=fps)
+
+
+def _hold_reps(S, fps, min_body_line):
+    '''Timed holds (plank): the longest stretch where the body line stays straight is one long rep.'''
+    ok = np.nan_to_num(S['body_line'], nan=0.0) >= min_body_line
+    best, i, n = (0, -1), 0, len(ok)
+    while i < n:
+        if ok[i]:
+            j = i
+            while j + 1 < n and ok[j + 1]:
+                j += 1
+            if j - i > best[1] - best[0]:
+                best = (i, j)
+            i = j + 1
+        else:
+            i += 1
+    t0, t1 = best
+    if t1 - t0 < int(1.0 * fps):
+        return []
+    return [Rep(t0, (t0 + t1) // 2, t1, 'top', (t0, t1), t0, t1)]
 
 
 def to_json(result):
@@ -77,7 +103,7 @@ def to_json(result):
                  checklist=[{k: clean_num(v) for k, v in it.items() if k != 'weight'} for it in r['items']])
             for i, r in enumerate(result['reps'])]
     c = result['calibration']
-    return dict(exercise=result['exercise'], camera_view=result['view'],
+    return dict(exercise=result['exercise'], tier=result.get('tier', 'A'), camera_view=result['view'],
                 calibration=dict(cm_per_px=round(c.cm_per_px, 4), method=c.method, height_cm=round(c.height_cm, 1)),
                 set=result['summary'], reps=reps, warnings=result['warnings'])
 

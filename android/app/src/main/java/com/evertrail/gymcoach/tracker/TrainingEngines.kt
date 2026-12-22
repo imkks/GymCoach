@@ -336,159 +336,24 @@ data class ProgressionRecommendation(
     val nextWeightKg: Double?,
     val nextRepTarget: Int,
     val action: ProgressionAction,
-    val why: String
+    val why: String,
+    val nextSetTarget: Int? = null,
+    val nextDurationSec: Int? = null
 )
 
 object FormGatedProgressionEngine {
-
-    private data class GradedSession(
-        val topWeight: Double,
-        val hitAll: Boolean,
-        val avgReps: Int,
-        val worstFormScore: Int?,
-        val maxVelLossPct: Double?,
-        val worstTrendDelta: Int?,
-        val topFix: String?,
-        val avgRir: Double?
-    )
-
     fun recommendNext(
         exerciseDef: ExerciseDef,
         config: WorkoutExercise,
         history: List<WorkoutSession>,
         place: GymPlace
-    ): ProgressionRecommendation {
-        val inc = exerciseDef.defaultIncrementKg.coerceAtLeast(0.5)
-        // Filter out deload / noProg sessions so deloads never cause false stalls or resets
-        val relevant = history
-            .filter { !it.isDeload && !it.noProg }
-            .sortedBy { it.startedAtMs }
-            .mapNotNull { session ->
-                val ex = session.exercises.firstOrNull { it.exerciseId == config.exerciseId } ?: return@mapNotNull null
-                val work = ex.workingSets().filter { it.completed }
-                if (work.isEmpty()) return@mapNotNull null
-                // Grade ONLY prescribed working sets (extra back-off/drop sets never trigger a stall)
-                val graded = work.take(config.targetSets.coerceAtLeast(1))
-                val enough = graded.size >= config.targetSets.coerceAtLeast(1)
-                val topWeight = graded.maxOfOrNull { it.weightKg } ?: 0.0
-                val hitAll = enough && graded.all { it.effectiveReps(ex.isUnilateral) >= config.targetRepMax }
-                val avgReps = graded.map { it.effectiveReps(ex.isUnilateral) }.average().roundToInt()
-                val forms = graded.mapNotNull { it.linkedForm }
-                val worstScore = forms.mapNotNull { it.setScore }.minOrNull()
-                val maxVelLoss = forms.mapNotNull { it.velocityLossPct }.maxOrNull()
-                val worstTrend = forms.mapNotNull { it.scoreTrendDelta }.minOrNull()
-                val topFix = forms.firstOrNull { !it.topFix.isNullOrBlank() }?.topFix
-                val rirs = graded.mapNotNull { it.rir ?: it.rpe?.let { rpe -> 10.0 - rpe } }
-                val avgRir = if (rirs.isNotEmpty()) rirs.average() else null
-                GradedSession(topWeight, hitAll, avgReps, worstScore, maxVelLoss, worstTrend, topFix, avgRir)
-            }
-
-        val last = relevant.lastOrNull()
-            ?: return ProgressionRecommendation(
-                nextWeightKg = null,
-                nextRepTarget = config.targetRepMin,
-                action = ProgressionAction.BASELINE,
-                why = "First logged session — pick a crisp weight leaving ~${config.targetRir.toInt()} RIR."
-            )
-
-        if (config.progressionPolicy == ProgressionPolicy.OFF) {
-            return ProgressionRecommendation(
-                nextWeightKg = last.topWeight,
-                nextRepTarget = config.targetRepMax,
-                action = ProgressionAction.KEEP,
-                why = "Manual progression active — repeat ${fmtW(last.topWeight)} kg × ${config.targetRepMin}-${config.targetRepMax}."
-            )
-        }
-
-        val consecutiveMisses = relevant.asReversed().takeWhile { !it.hitAll }.size
-
-        // Form-Gated Overlay (GymCoach signature differentiator)
-        val formBroken = (last.worstFormScore != null && last.worstFormScore < 65) ||
-            ((last.maxVelLossPct ?: 0.0) > 38.0 && (last.worstTrendDelta ?: 0) <= -10)
-        if (config.progressionPolicy == ProgressionPolicy.FORM_GATED && formBroken) {
-            val reduced = snapBackoff(last.topWeight * 0.95, inc, exerciseDef, place)
-            val detail = buildString {
-                if (last.worstFormScore != null) append("Form ${last.worstFormScore}/100")
-                if (last.maxVelLossPct != null) {
-                    if (isNotEmpty()) append(", ")
-                    append("vel drop ${last.maxVelLossPct.roundToInt()}%")
-                }
-            }
-            val cue = last.topFix?.let { " Cue: $it" } ?: " Add a 2s eccentric pause."
-            return ProgressionRecommendation(
-                nextWeightKg = reduced,
-                nextRepTarget = config.targetRepMin,
-                action = ProgressionAction.REDUCE_FORM,
-                why = "$detail → drop 5% to ${fmtW(reduced)} kg.$cue"
-            )
-        }
-
-        if (last.hitAll) {
-            val formHold = config.progressionPolicy == ProgressionPolicy.FORM_GATED &&
-                last.worstFormScore != null && last.worstFormScore in 65..79
-            if (formHold) {
-                val cue = last.topFix?.let { " Focus: $it" } ?: " Clean up tempo before adding weight."
-                return ProgressionRecommendation(
-                    nextWeightKg = last.topWeight,
-                    nextRepTarget = config.targetRepMax,
-                    action = ProgressionAction.HOLD_FORM,
-                    why = "Hit ${config.targetRepMax} reps, but Form ${last.worstFormScore}/100 (<80) → hold ${fmtW(last.topWeight)} kg.$cue"
-                )
-            }
-
-            if (config.progressionPolicy == ProgressionPolicy.RPE_CEILING && (last.avgRir ?: 2.0) < 0.5) {
-                return ProgressionRecommendation(
-                    nextWeightKg = last.topWeight,
-                    nextRepTarget = config.targetRepMax,
-                    action = ProgressionAction.KEEP,
-                    why = "Hit target reps near failure (RIR ${fmtW(last.avgRir ?: 0.0)}) — hold ${fmtW(last.topWeight)} kg to consolidate."
-                )
-            }
-
-            val nextW = PlateSolver.addStep(last.topWeight, inc, inc)
-            val nextReps = when (config.progressionPolicy) {
-                ProgressionPolicy.LINEAR, ProgressionPolicy.GREYSKULL -> config.targetRepMax
-                else -> config.targetRepMin
-            }
-            val formNote = last.worstFormScore?.let { " + Form $it/100" } ?: ""
-            return ProgressionRecommendation(
-                nextWeightKg = nextW,
-                nextRepTarget = nextReps,
-                action = ProgressionAction.ADD_WEIGHT,
-                why = "Clean ${config.targetSets}×${config.targetRepMax}$formNote → +${fmtW(inc)} kg to ${fmtW(nextW)} kg."
-            )
-        }
-
-        // Stall reset after 3 consecutive misses (1 miss for Greyskull LP)
-        val stallLimit = if (config.progressionPolicy == ProgressionPolicy.GREYSKULL) 1 else 3
-        if (consecutiveMisses >= stallLimit) {
-            val reset = snapBackoff(last.topWeight * 0.90, inc, exerciseDef, place)
-            return ProgressionRecommendation(
-                nextWeightKg = reset,
-                nextRepTarget = config.targetRepMin,
-                action = ProgressionAction.DELOAD_STALL,
-                why = "$consecutiveMisses consecutive miss(es) → reset -10% to ${fmtW(reset)} kg and rebuild."
-            )
-        }
-
-        val targetReps = (last.avgReps + 1).coerceIn(config.targetRepMin, config.targetRepMax)
-        return ProgressionRecommendation(
-            nextWeightKg = last.topWeight,
-            nextRepTarget = targetReps,
-            action = ProgressionAction.ADD_REPS,
-            why = "Hold ${fmtW(last.topWeight)} kg and aim for $targetReps reps across ${config.targetSets} sets."
+    ): ProgressionRecommendation =
+        com.evertrail.gymcoach.domain.progression.FullProgressionEngine.recommendNext(
+            exerciseDef = exerciseDef,
+            config = config,
+            history = history,
+            place = place
         )
-    }
-
-    private fun snapBackoff(rawKg: Double, inc: Double, def: ExerciseDef, place: GymPlace): Double =
-        when (def.equipment) {
-            EquipmentKind.BARBELL -> PlateSolver.snapDownToLoadable(rawKg, place.barWeightKg, place.plateInventory)
-            EquipmentKind.DUMBBELL -> PlateSolver.snapDownDumbbell(rawKg, place.ownedDumbbells)
-            else -> max(inc, floor(rawKg / inc) * inc)
-        }
-
-    private fun fmtW(v: Double): String =
-        if (abs(v - v.roundToInt()) < 0.05) v.roundToInt().toString() else String.format(java.util.Locale.US, "%.1f", v)
 }
 
 // ---------------------------------------------------------------------------

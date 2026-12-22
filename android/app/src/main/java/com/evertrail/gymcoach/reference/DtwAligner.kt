@@ -12,6 +12,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class JointKeyDiff(
     val joint: String,
@@ -20,7 +21,29 @@ data class JointKeyDiff(
     val refDeg: Double,
     val diffDeg: Double,
     val weight: Double,
-    val outsideTolerance: Boolean
+    val outsideTolerance: Boolean,
+    val refP10: Double? = null,
+    val refP90: Double? = null,
+    val refStd: Double? = null,
+    val zScore: Double? = null,
+    val outsideP10P90: Boolean = false
+)
+
+data class TraitComparison(
+    val trait: String,
+    val joint: String,
+    val phase: String,
+    val unit: String,
+    val userMedian: Double,
+    val refMedian: Double,
+    val diff: Double,
+    val refP10: Double?,
+    val refP90: Double?,
+    val refStd: Double?,
+    val zScore: Double?,
+    val weight: Double,
+    val outsideTolerance: Boolean,
+    val outsideP10P90: Boolean
 )
 
 data class DtwRepResult(
@@ -48,7 +71,9 @@ data class DtwAnalysisResult(
     val topRepeatedFix: String?,
     val notMeasured: List<NotMeasuredItem>,
     val warnings: List<String>,
-    val track: PoseTrack
+    val track: PoseTrack,
+    val rmsZScore: Double? = null,
+    val traitComparisons: List<TraitComparison> = emptyList()
 ) {
     /** Emits JSON directly compatible with CoachValidator.validate() and LlmCoachClient.askDeepSeek(). */
     fun toJson(): JSONObject {
@@ -57,10 +82,14 @@ data class DtwAnalysisResult(
 
         val setObj = JSONObject().apply {
             put("score", setScore ?: JSONObject.NULL)
+            put("rms_z_score", clean(rmsZScore))
             put("n_reps", reps.size)
             put("fix_first", topRepeatedFix ?: JSONObject.NULL)
             put("ref_lift_s", clean(template.avgLiftS))
             put("ref_lower_s", clean(template.avgLowerS))
+            put("ref_truth_tier", template.truthTier)
+            put("ref_clip_count", template.refClipCount)
+            put("ref_rep_count", template.refRepCount)
         }
         val repsArr = JSONArray()
         reps.forEach { r ->
@@ -86,8 +115,13 @@ data class DtwAnalysisResult(
                     put("user_deg", clean(kd.userDeg))
                     put("ref_deg", clean(kd.refDeg))
                     put("diff_deg", clean(kd.diffDeg))
+                    put("ref_p10", clean(kd.refP10))
+                    put("ref_p90", clean(kd.refP90))
+                    put("ref_std", clean(kd.refStd))
+                    put("z_score", clean(kd.zScore))
                     put("weight", clean(kd.weight))
                     put("outside_tolerance", kd.outsideTolerance)
+                    put("outside_p10_p90", kd.outsideP10P90)
                 })
             }
             repsArr.put(JSONObject().apply {
@@ -110,6 +144,26 @@ data class DtwAnalysisResult(
                 })
             }
         }
+        val traitArr = JSONArray().apply {
+            traitComparisons.forEach { tc ->
+                put(JSONObject().apply {
+                    put("trait", tc.trait)
+                    put("joint", tc.joint)
+                    put("phase", tc.phase)
+                    put("unit", tc.unit)
+                    put("user_median", clean(tc.userMedian))
+                    put("ref_median", clean(tc.refMedian))
+                    put("diff", clean(tc.diff))
+                    put("ref_p10", clean(tc.refP10))
+                    put("ref_p90", clean(tc.refP90))
+                    put("ref_std", clean(tc.refStd))
+                    put("z_score", clean(tc.zScore))
+                    put("weight", clean(tc.weight))
+                    put("outside_tolerance", tc.outsideTolerance)
+                    put("outside_p10_p90", tc.outsideP10P90)
+                })
+            }
+        }
         val warnArr = JSONArray().apply { warnings.forEach { put(it) } }
         return JSONObject().apply {
             put("exercise", template.name)
@@ -120,6 +174,7 @@ data class DtwAnalysisResult(
             put("profile_used", profileUsed)
             put("tolerance_deg", template.toleranceDeg)
             put("set", setObj)
+            put("trait_comparisons", traitArr)
             put("reps", repsArr)
             put("not_measured", nmArr)
             put("warnings", warnArr)
@@ -128,6 +183,8 @@ data class DtwAnalysisResult(
 }
 
 object DtwAligner {
+    private const val MIN_Z_STD_DEG = 3.0
+    private const val MIN_Z_STD_TEMPO_S = 0.25
 
     private fun frameCost(u: DoubleArray, r: DoubleArray, weights: DoubleArray): Double {
         var num = 0.0
@@ -297,16 +354,29 @@ object DtwAligner {
                     val r = template.canonicalCurve[ri][f]
                     if (!u.isFinite() || !r.isFinite()) continue
                     val diff = u - r
-                    val jTol = jointTolerance(template.featureNames[f], tol)
+                    val jName = template.featureNames[f]
+                    val jTol = jointTolerance(jName, tol)
+                    val p10 = matrixValue(template.canonicalP10, ri, f)
+                    val p90 = matrixValue(template.canonicalP90, ri, f)
+                    val wStd = matrixValue(template.canonicalWithinStd, ri, f)?.takeIf { it >= 0.0 }
+                    val pStd = matrixValue(template.canonicalStd, ri, f)?.takeIf { it >= 0.0 }
+                    val sVal = wStd ?: pStd
+                    val zVal = sVal?.let { diff / max(it, MIN_Z_STD_DEG) }
+                    val outsideEnv = p10 != null && p90 != null && (u < p10 || u > p90)
                     keyDiffs.add(
                         JointKeyDiff(
-                            joint = template.featureNames[f],
+                            joint = jName,
                             phase = phaseName,
                             userDeg = u,
                             refDeg = r,
                             diffDeg = diff,
                             weight = w,
-                            outsideTolerance = abs(diff) > jTol
+                            outsideTolerance = abs(diff) > jTol,
+                            refP10 = p10,
+                            refP90 = p90,
+                            refStd = sVal,
+                            zScore = zVal,
+                            outsideP10P90 = outsideEnv
                         )
                     )
                 }
@@ -342,7 +412,109 @@ object DtwAligner {
         }
 
         val setScore = if (scoredReps.isNotEmpty()) scoredReps.map { it.score }.average().roundToInt() else null
-        val topRepeatedFix = scoredReps.firstNotNullOfOrNull { it.topFix }
+
+        // Set-level trait comparisons (user set median vs ref median / within-lifter std)
+        val groupedKd = LinkedHashMap<Pair<String, String>, MutableList<JointKeyDiff>>()
+        for (r in scoredReps) {
+            for (kd in r.keyDiffs) {
+                groupedKd.getOrPut(kd.joint to kd.phase) { ArrayList() }.add(kd)
+            }
+        }
+        val traitComparisons = ArrayList<TraitComparison>()
+        for ((jp, items) in groupedKd) {
+            val (jName, phaseName) = jp
+            val userMed = CleaningAndAngles.nanMedian(items.map { it.userDeg }.toDoubleArray())
+            val refMed = CleaningAndAngles.nanMedian(items.map { it.refDeg }.toDoubleArray())
+            if (!userMed.isFinite() || !refMed.isFinite()) continue
+            val diff = userMed - refMed
+            val p10Vals = items.mapNotNull { it.refP10 }.toDoubleArray()
+            val p90Vals = items.mapNotNull { it.refP90 }.toDoubleArray()
+            val stdVals = items.mapNotNull { it.refStd }.toDoubleArray()
+            val p10Med = if (p10Vals.isNotEmpty()) CleaningAndAngles.nanMedian(p10Vals).takeIf { it.isFinite() } else null
+            val p90Med = if (p90Vals.isNotEmpty()) CleaningAndAngles.nanMedian(p90Vals).takeIf { it.isFinite() } else null
+            val stdMed = if (stdVals.isNotEmpty()) CleaningAndAngles.nanMedian(stdVals).takeIf { it.isFinite() } else null
+            val wVal = CleaningAndAngles.nanMedian(items.map { it.weight }.toDoubleArray()).takeIf { it.isFinite() } ?: 0.0
+            val zVal = stdMed?.let { diff / max(it, MIN_Z_STD_DEG) }
+            val outsideTol = abs(diff) > jointTolerance(jName, tol)
+            val outsideEnv = p10Med != null && p90Med != null && (userMed < p10Med || userMed > p90Med)
+            traitComparisons.add(
+                TraitComparison(
+                    trait = "$jName@$phaseName",
+                    joint = jName,
+                    phase = phaseName,
+                    unit = "deg",
+                    userMedian = userMed,
+                    refMedian = refMed,
+                    diff = diff,
+                    refP10 = p10Med,
+                    refP90 = p90Med,
+                    refStd = stdMed,
+                    zScore = zVal,
+                    weight = wVal,
+                    outsideTolerance = outsideTol,
+                    outsideP10P90 = outsideEnv
+                )
+            )
+        }
+        if (scoredReps.isNotEmpty()) {
+            val tempoSpecs = listOf(
+                Triple("lift_s", "concentric", scoredReps.map { it.liftS }.toDoubleArray() to (template.avgLiftS to template.liftStdS)),
+                Triple("lower_s", "eccentric", scoredReps.map { it.lowerS }.toDoubleArray() to (template.avgLowerS to template.lowerStdS))
+            )
+            for ((tJoint, tPhase, data) in tempoSpecs) {
+                val (uArr, refPair) = data
+                val (refVal, rawStd) = refPair
+                if (refVal <= 0.05) continue
+                val uMed = CleaningAndAngles.nanMedian(uArr)
+                if (!uMed.isFinite()) continue
+                val diff = uMed - refVal
+                val sVal = rawStd?.takeIf { it.isFinite() && it >= 0.0 }
+                val zVal = sVal?.let { diff / max(it, MIN_Z_STD_TEMPO_S) }
+                val outsideEnv = sVal != null && abs(diff) > max(sVal * 1.5, MIN_Z_STD_TEMPO_S)
+                traitComparisons.add(
+                    TraitComparison(
+                        trait = "$tJoint@$tPhase",
+                        joint = tJoint,
+                        phase = tPhase,
+                        unit = "s",
+                        userMedian = uMed,
+                        refMedian = refVal,
+                        diff = diff,
+                        refP10 = null,
+                        refP90 = null,
+                        refStd = sVal,
+                        zScore = zVal,
+                        weight = 0.1,
+                        outsideTolerance = zVal != null && abs(zVal) >= 2.0,
+                        outsideP10P90 = outsideEnv
+                    )
+                )
+            }
+        }
+        traitComparisons.sortByDescending { tc ->
+            val z = tc.zScore
+            if (z != null && z.isFinite()) tc.weight * abs(z) else tc.weight * abs(tc.diff)
+        }
+
+        val angleZ = traitComparisons.filter { it.unit == "deg" }.mapNotNull { it.zScore?.takeIf { z -> z.isFinite() } }
+        val rmsZScore = if (angleZ.isNotEmpty()) sqrt(angleZ.sumOf { it * it } / angleZ.size) else null
+
+        val worstTrait = traitComparisons
+            .filter { it.unit == "deg" && it.outsideTolerance }
+            .maxByOrNull { tc ->
+                val z = tc.zScore
+                if (z != null && z.isFinite()) tc.weight * abs(z) else tc.weight * (abs(tc.diff) - jointTolerance(tc.joint, tol))
+            }
+        val topRepeatedFix = worstTrait?.let { tc ->
+            val signStr = if (tc.diff >= 0) "+" else ""
+            val zPart = tc.zScore?.let { String.format(Locale.US, ", z=%+.1f", it) } ?: ""
+            String.format(
+                Locale.US,
+                "At %s: %s median %.0f° vs ref %.0f° (%s%.0f°%s)",
+                tc.phase.replace('_', ' '), tc.joint, tc.userMedian, tc.refMedian, signStr, tc.diff, zPart
+            )
+        } ?: scoredReps.firstNotNullOfOrNull { it.topFix }
+
         return DtwAnalysisResult(
             template = template,
             view = view,
@@ -354,7 +526,17 @@ object DtwAligner {
             topRepeatedFix = topRepeatedFix,
             notMeasured = notMeasured,
             warnings = warnings,
-            track = tr
+            track = tr,
+            rmsZScore = rmsZScore,
+            traitComparisons = traitComparisons
         )
+    }
+
+    private fun matrixValue(mat: Array<DoubleArray>?, row: Int, col: Int): Double? {
+        if (mat == null || row !in mat.indices) return null
+        val r = mat[row]
+        if (col !in r.indices) return null
+        val v = r[col]
+        return if (v.isFinite()) v else null
     }
 }

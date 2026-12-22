@@ -18,10 +18,24 @@ engine/
     render.py      coached 9:16 video with live dashboard and the original audio
     run.py         analyze_workout(), to_json(), command line
 app.py             Gradio upload page
-tests/             23 tests, synthetic skeletons for every exercise (no GPU or real video needed)
+tests/             76 tests, scripted skeletons for most exercises (no GPU or real video needed)
 ```
 
-## Exercises and what is judged
+## Catalog, tiers and presets
+
+`engine/trainer/catalog.py` holds the 60-exercise catalog (id, aliases, muscles, equipment, difficulty, movement
+pattern, logging type, tier, preset key, camera view, cues, common mistakes, alternatives, default rest, increment,
+validation status). `reference/` has `catalog.json`, `presets.json` and `exercise_reference.md`, all generated from the
+code (`python -m engine.trainer.reference reference/`).
+
+- **Tier A** (10 exercises): full checklist, presets in `exercises.py`.
+- **Tier B** (36 exercises, 31 presets): rep counting + 2-4 basic checks, starter configs in `exercises_b.py`.
+  New engine features for them: `signal` (`height`, `wrist_sep` for fly-type moves, `wrist_reach` for face pulls) and
+  `kind: 'hold'` for timed holds (plank).
+- **Tier C** (14 exercises): log only, no preset (`preset_key` is null).
+- Only Tier A exercises are identified automatically. For B, pick the exercise from the catalog (`exercise=<preset key>`).
+
+## Exercises and what is judged (Tier A)
 
 | key | film from | tracked point | what the checklist judges |
 |---|---|---|---|
@@ -77,7 +91,7 @@ squat_front), start the clip in the set-up position, 30-60 fps, good light.
 
 ## What is validated and what is not
 
-- Tested on scripted skeletons with known motion for all 10 exercises: identification, rep counts, timings, the metrics
+- Tier A: 9 of 10 presets are tested on scripted skeletons with known motion (all except the overhead press, which is only structurally checked): identification, rep counts, timings, the metrics
   and the fix chosen match the script (23 tests). The renderer was checked visually. MediaPipe 0.10.21 loads and runs.
 - NOT tested on real footage or on real people yet, so detection quality, calibration accuracy and every threshold are
   unproven. Expect to tune `min_conf`, `min_range_cm`, `min_gap_s` per exercise on real clips.
@@ -87,3 +101,13 @@ squat_front), start the clip in the set-up position, 30-60 fps, good light.
   people in frame, and walking lunges are not handled. Bench press is not included.
 - Exercise identification is rule based and can be wrong: confirm or pick the exercise in the app.
 - The Claude report and the MediaPipe Tasks fallback (newer mediapipe) were not run against the live services here.
+
+## Tier B validation status (read this)
+
+Starter configs. Every one is checked structurally (metrics exist, thresholds ordered, fix texts format, 2-4 items).
+Behaviour is tested on scripted motion for: goblet/front squat, Bulgarian split squat, trap-bar deadlift, single-arm and
+T-bar row, cable lateral raise, curl variants, cable fly, face pull, plank and hanging leg raise. The rest (bench, hip
+thrust, bridge, kickback, calf raise, good morning, hyperextension, lat pulldown, straight-arm pulldown, DB press, rear-delt fly, shrug,
+pushdown, overhead extension, skull crusher, dips, crunch, cable crunch) have not been run on any motion yet. Small-range
+moves (calf raise, shrug, crunch) need a steady phone and good light. Promote a preset to Tier A only with a coach-validated
+checklist and real test clips.

@@ -11,8 +11,10 @@ import com.evertrail.gymcoach.data.db.dao.BodyWeighInDao
 import com.evertrail.gymcoach.data.db.dao.ExerciseDao
 import com.evertrail.gymcoach.data.db.dao.FormAnalysisDao
 import com.evertrail.gymcoach.data.db.dao.GymPlaceDao
+import com.evertrail.gymcoach.data.db.dao.ProgrammeDao
 import com.evertrail.gymcoach.data.db.dao.ReferenceTemplateDao
 import com.evertrail.gymcoach.data.db.dao.RoutineDao
+import com.evertrail.gymcoach.data.db.dao.RoutineFolderDao
 import com.evertrail.gymcoach.data.db.dao.WorkoutDao
 import com.evertrail.gymcoach.data.db.entity.BodyProfileEntity
 import com.evertrail.gymcoach.data.db.entity.BodyWeighInEntity
@@ -20,8 +22,10 @@ import com.evertrail.gymcoach.data.db.entity.ExerciseAliasEntity
 import com.evertrail.gymcoach.data.db.entity.ExerciseEntity
 import com.evertrail.gymcoach.data.db.entity.FormAnalysisEntity
 import com.evertrail.gymcoach.data.db.entity.GymPlaceEntity
+import com.evertrail.gymcoach.data.db.entity.ProgrammeEntity
 import com.evertrail.gymcoach.data.db.entity.ReferenceTemplateEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineEntity
+import com.evertrail.gymcoach.data.db.entity.RoutineFolderEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineSlotEntity
 import com.evertrail.gymcoach.data.db.entity.WorkoutExerciseEntity
 import com.evertrail.gymcoach.data.db.entity.WorkoutSessionEntity
@@ -33,7 +37,9 @@ import com.evertrail.gymcoach.data.db.entity.WorkoutSetEntity
         ExerciseEntity::class,
         ExerciseAliasEntity::class,
         RoutineEntity::class,
+        RoutineFolderEntity::class,
         RoutineSlotEntity::class,
+        ProgrammeEntity::class,
         WorkoutSessionEntity::class,
         WorkoutExerciseEntity::class,
         WorkoutSetEntity::class,
@@ -42,13 +48,15 @@ import com.evertrail.gymcoach.data.db.entity.WorkoutSetEntity
         ReferenceTemplateEntity::class,
         BodyWeighInEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class GymCoachDatabase : RoomDatabase() {
     abstract fun gymPlaceDao(): GymPlaceDao
     abstract fun exerciseDao(): ExerciseDao
     abstract fun routineDao(): RoutineDao
+    abstract fun routineFolderDao(): RoutineFolderDao
+    abstract fun programmeDao(): ProgrammeDao
     abstract fun workoutDao(): WorkoutDao
     abstract fun formAnalysisDao(): FormAnalysisDao
     abstract fun bodyProfileDao(): BodyProfileDao
@@ -83,6 +91,36 @@ abstract class GymCoachDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS routine_folders (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "name TEXT NOT NULL, " +
+                        "orderIndex INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS programmes (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "name TEXT NOT NULL, " +
+                        "description TEXT NOT NULL, " +
+                        "durationWeeks INTEGER NOT NULL, " +
+                        "routineIdsJson TEXT NOT NULL, " +
+                        "weeksJson TEXT NOT NULL, " +
+                        "currentWeek INTEGER NOT NULL, " +
+                        "isPaused INTEGER NOT NULL, " +
+                        "completedCycles INTEGER NOT NULL, " +
+                        "isActive INTEGER NOT NULL, " +
+                        "startedAtMs INTEGER NOT NULL)"
+                )
+                db.execSQL("ALTER TABLE exercises ADD COLUMN level TEXT NOT NULL DEFAULT 'Intermediate'")
+                db.execSQL("ALTER TABLE routine_slots ADD COLUMN rpeCap REAL")
+                db.execSQL("ALTER TABLE routine_slots ADD COLUMN trainingMaxKg REAL")
+                db.execSQL("ALTER TABLE workout_exercises ADD COLUMN rpeCap REAL")
+                db.execSQL("ALTER TABLE workout_exercises ADD COLUMN trainingMaxKg REAL")
+            }
+        }
+
         fun getInstance(context: Context): GymCoachDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -90,7 +128,7 @@ abstract class GymCoachDatabase : RoomDatabase() {
                     GymCoachDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }

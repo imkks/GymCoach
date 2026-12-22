@@ -19,10 +19,14 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import signal
+import sys
 import tempfile
-from typing import Optional
+import time
+from typing import Callable, Optional
 import numpy as np
 
+from .checkpoint import CheckpointStore, make_clip_key
 from .datasets import (
     DatasetManifest,
     FitnessAqaIngester,
@@ -63,6 +67,27 @@ from .trainer import (
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _configure_unbuffered_io() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(line_buffering=True)
+        except Exception:
+            pass
+
+
+def _log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def _fmt_elapsed(seconds: float) -> str:
+    s = max(0, int(round(seconds)))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    if h:
+        return f"{h}h{m:02d}m{sec:02d}s"
+    return f"{m}m{sec:02d}s"
 
 
 def _make_synthetic_track(
@@ -321,7 +346,7 @@ def discover_candidates(
     notes: dict = {}
 
     if "wger" in sources:
-        print("Discovering videos from wger public REST API...")
+        _log("Discovering videos from wger public REST API...")
         try:
             cands, unm = WgerVideoFetcher().fetch_candidates(
                 target_ids=target_ids, min_match_score=min_match_score
@@ -329,68 +354,68 @@ def discover_candidates(
             all_candidates.extend(cands)
             all_unmatched.extend(unm)
             notes["wger_matched"] = len(cands)
-            print(f"  wger: {len(cands)} matched, {len(unm)} unmatched")
+            _log(f"  wger: {len(cands)} matched, {len(unm)} unmatched")
         except Exception as exc:
             notes["wger_error"] = str(exc)
-            print(f"  wger warning: {exc}")
+            _log(f"  wger warning: {exc}")
 
     if "local" in sources and local_dirs:
-        print(f"Scanning {len(local_dirs)} local dataset director{'y' if len(local_dirs)==1 else 'ies'}...")
+        _log(f"Scanning {len(local_dirs)} local dataset director{'y' if len(local_dirs)==1 else 'ies'}...")
         cands, unm = LocalDatasetIngester(local_dirs).scan(
             target_ids=target_ids, min_match_score=min_match_score
         )
         all_candidates.extend(cands)
         all_unmatched.extend(unm)
         notes["local_matched"] = len(cands)
-        print(f"  local: {len(cands)} matched, {len(unm)} unmatched")
+        _log(f"  local: {len(cands)} matched, {len(unm)} unmatched")
 
     if qevd_dirs:
-        print(f"Scanning QEVD director{'y' if len(qevd_dirs)==1 else 'ies'} (exclude_mistakes={exclude_error_clips})...")
+        _log(f"Scanning QEVD director{'y' if len(qevd_dirs)==1 else 'ies'} (exclude_mistakes={exclude_error_clips})...")
         cands, unm = QevdIngester(qevd_dirs, exclude_mistakes=exclude_error_clips).scan(
             target_ids=target_ids, min_match_score=min_match_score
         )
         all_candidates.extend(cands)
         all_unmatched.extend(unm)
         notes["qevd_matched"] = len(cands)
-        print(f"  qevd: {len(cands)} matched, {len(unm)} unmatched")
+        _log(f"  qevd: {len(cands)} matched, {len(unm)} unmatched")
 
     if mmfit_dirs:
-        print(f"Scanning MM-Fit director{'y' if len(mmfit_dirs)==1 else 'ies'}...")
+        _log(f"Scanning MM-Fit director{'y' if len(mmfit_dirs)==1 else 'ies'}...")
         cands, unm = MmFitIngester(mmfit_dirs).scan(
             target_ids=target_ids, min_match_score=min_match_score
         )
         all_candidates.extend(cands)
         all_unmatched.extend(unm)
         notes["mmfit_matched"] = len(cands)
-        print(f"  mmfit: {len(cands)} matched, {len(unm)} unmatched")
+        _log(f"  mmfit: {len(cands)} matched, {len(unm)} unmatched")
 
     if fitness_aqa_dirs:
-        print(f"Scanning Fitness-AQA director{'y' if len(fitness_aqa_dirs)==1 else 'ies'} (exclude_errors={exclude_error_clips})...")
+        _log(f"Scanning Fitness-AQA director{'y' if len(fitness_aqa_dirs)==1 else 'ies'} (exclude_errors={exclude_error_clips})...")
         cands, unm = FitnessAqaIngester(fitness_aqa_dirs, exclude_errors=exclude_error_clips).scan(
             target_ids=target_ids, min_match_score=min_match_score
         )
         all_candidates.extend(cands)
         all_unmatched.extend(unm)
         notes["fitness_aqa_matched"] = len(cands)
-        print(f"  fitness_aqa: {len(cands)} matched, {len(unm)} unmatched")
+        _log(f"  fitness_aqa: {len(cands)} matched, {len(unm)} unmatched")
 
     if "pexels" in sources:
         fetcher = PexelsVideoFetcher()
         if fetcher.enabled:
             covered = {c.exercise_id for c in all_candidates}
             targets = [e for e in TOP_200_EXERCISES if (target_ids is None or e.id in target_ids)]
-            print("Querying Pexels API for missing exercises...")
+            _log("Querying Pexels API for missing exercises...")
             cands, unm = fetcher.fetch_candidates(exercises=targets, skip_ids=covered)
             all_candidates.extend(cands)
             all_unmatched.extend(unm)
             notes["pexels_matched"] = len(cands)
-            print(f"  pexels: {len(cands)} matched")
+            _log(f"  pexels: {len(cands)} matched")
         else:
             notes["pexels_skipped"] = "PEXELS_API_KEY not set"
-            print("  pexels skipped: set PEXELS_API_KEY to enable")
+            _log("  pexels skipped: set PEXELS_API_KEY to enable")
 
     if "free_exercise_db_photos" in sources:
-        print("Discovering real-human start/peak photo pairs from free-exercise-db...")
+        _log("Discovering real-human start/peak photo pairs from free-exercise-db...")
         try:
             cands, unm = FreeExerciseDbMetadataFetcher().fetch_photo_pair_candidates(
                 target_ids=target_ids,
@@ -399,23 +424,23 @@ def discover_candidates(
             all_candidates.extend(cands)
             all_unmatched.extend(unm)
             notes["free_exercise_db_photos_matched"] = len(cands)
-            print(f"  free-exercise-db photos: {len(cands)} matched")
+            _log(f"  free-exercise-db photos: {len(cands)} matched")
         except Exception as exc:
             notes["free_exercise_db_photos_error"] = str(exc)
-            print(f"  free-exercise-db photos warning: {exc}")
+            _log(f"  free-exercise-db photos warning: {exc}")
 
     if include_free_ex_db:
-        print("Cross-referencing yuhonas/free-exercise-db metadata...")
+        _log("Cross-referencing yuhonas/free-exercise-db metadata...")
         try:
             aligned = FreeExerciseDbMetadataFetcher().fetch_alignment()
             meta_path = out_dir / "free_exercise_db_alignment.json"
             meta_path.parent.mkdir(parents=True, exist_ok=True)
             meta_path.write_text(json.dumps(aligned, indent=2, allow_nan=False), encoding="utf-8")
             notes["free_exercise_db_aligned"] = len(aligned)
-            print(f"  free-exercise-db aligned: {len(aligned)}/200 -> {meta_path}")
+            _log(f"  free-exercise-db aligned: {len(aligned)}/200 -> {meta_path}")
         except Exception as exc:
             notes["free_exercise_db_error"] = str(exc)
-            print(f"  free-exercise-db warning: {exc}")
+            _log(f"  free-exercise-db warning: {exc}")
 
     valid = validate_candidate_ids(all_candidates)
     manifest = DatasetManifest(
@@ -427,11 +452,260 @@ def discover_candidates(
     )
     manifest_path = out_dir / "dataset_manifest.json"
     manifest.save(manifest_path)
-    print(f"Saved manifest ({len(valid)} candidates across {len({c.exercise_id for c in valid})} exercises) -> {manifest_path}")
+    _log(f"Saved manifest ({len(valid)} candidates across {len({c.exercise_id for c in valid})} exercises) -> {manifest_path}")
     return manifest
 
 
+def run_training_loop(
+    store: StandardStore,
+    checkpoint: CheckpointStore,
+    grouped: dict[str, list[VideoCandidate]],
+    ordered_ids: list[str],
+    sources: list[str],
+    *,
+    max_videos_per_exercise: int = 6,
+    height_cm: float = 175.0,
+    backend: str = "mediapipe",
+    device: str = "auto",
+    rtmlib_mode: str = "balanced",
+    save_every: int = 1,
+    keep_videos: bool = False,
+    resume: bool = True,
+    retry_skipped: bool = False,
+    no_clip_cache: bool = False,
+    limit: Optional[int] = None,
+    process_fn: Callable[..., ClipExtractionResult] = process_candidate,
+) -> dict:
+    """Durable, resumable training loop with per-clip caching and atomic per-exercise checkpoints."""
+    started = _now_iso()
+    t0_mono = time.monotonic()
+    total_matched = len(ordered_ids)
+    already_trained_ids = {s.id for s in store.list_standards()}
+    prev_skipped = checkpoint.get_skipped()
+
+    work_ids: list[str] = []
+    skipped_prior_count = 0
+    trained_prior_count = 0
+    for eid in ordered_ids:
+        if resume and eid in already_trained_ids:
+            trained_prior_count += 1
+            continue
+        if resume and not retry_skipped and eid in prev_skipped:
+            avail_count = len(grouped.get(eid) or [])
+            prev_tried = int(prev_skipped[eid].get("clips_tried", 0))
+            if avail_count <= prev_tried:
+                skipped_prior_count += 1
+                continue
+        work_ids.append(eid)
+
+    if limit is not None:
+        work_ids = work_ids[:limit]
+
+    _log(
+        f"Resume status: {trained_prior_count} already trained, "
+        f"{skipped_prior_count} previously skipped, {len(work_ids)} remaining "
+        f"(total matched: {total_matched})."
+    )
+
+    if not work_ids:
+        existing_ids = sorted(already_trained_ids)
+        cov = store.coverage_report()
+        checkpoint.save_progress({
+            "status": "completed",
+            "started_at": started,
+            "total_exercises": total_matched,
+            "trained_count": len(existing_ids),
+            "skipped_count": len(checkpoint.get_skipped()),
+            "remaining_count": 0,
+            "videos_processed": 0,
+            "elapsed_s": round(time.monotonic() - t0_mono, 1),
+            "current_exercise": None,
+            "trained_ids": existing_ids,
+        })
+        return cov
+
+    interrupted = False
+    prev_sigint = signal.getsignal(signal.SIGINT)
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _handle_stop(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+        _log(f"\n[INTERRUPT] Signal {signum} received — finishing current atomic write and checkpointing...")
+
+    can_install_signals = False
+    try:
+        signal.signal(signal.SIGINT, _handle_stop)
+        signal.signal(signal.SIGTERM, _handle_stop)
+        can_install_signals = True
+    except ValueError:
+        pass  # non-main thread
+
+    trained_this_run: list[ExerciseStandard] = []
+    pending_checkpoint: list[ExerciseStandard] = []
+    pending_rejections: list[dict] = []
+    videos_processed = 0
+    save_every_eff = max(1, int(save_every))
+    completed_work = 0
+    all_trained_ids = set(already_trained_ids)
+    total_work = len(work_ids)
+
+    def _progress_snapshot(status: str, current_exercise: Optional[str]) -> None:
+        checkpoint.save_progress({
+            "status": status,
+            "started_at": started,
+            "total_exercises": total_matched,
+            "trained_count": len(all_trained_ids),
+            "skipped_count": len(checkpoint.get_skipped()),
+            "remaining_count": max(0, total_work - completed_work),
+            "videos_processed": videos_processed,
+            "elapsed_s": round(time.monotonic() - t0_mono, 1),
+            "current_exercise": current_exercise,
+            "trained_ids": sorted(all_trained_ids),
+        })
+
+    def _flush_pending(notes: str) -> Optional[dict]:
+        nonlocal pending_rejections
+        report_out = None
+        if pending_checkpoint:
+            report_out = store.save_all(
+                pending_checkpoint,
+                sources=sources,
+                videos_processed=videos_processed,
+                started_at=started,
+                notes=notes,
+                merge_existing=True,
+            )
+            _log(
+                f"  [CHECKPOINT SAVED {report_out['trained_count']}/200] "
+                f"-> {store.db_path} ({_fmt_elapsed(time.monotonic() - t0_mono)})"
+            )
+            pending_checkpoint.clear()
+        if pending_rejections:
+            checkpoint.append_rejections(pending_rejections)
+            pending_rejections.clear()
+        return report_out
+
+    try:
+        _progress_snapshot("running", work_ids[0])
+        with tempfile.TemporaryDirectory(prefix="gymcoach_train_") as tmp_root:
+            temp_dir = Path(tmp_root) if not keep_videos else (store.out_dir / "downloaded_videos")
+            if keep_videos:
+                temp_dir.mkdir(parents=True, exist_ok=True)
+
+            for idx, eid in enumerate(work_ids, start=1):
+                if interrupted:
+                    break
+                spec = BY_ID[eid]
+                pct = (100.0 * (idx - 1)) / max(1, total_work)
+                elapsed_str = _fmt_elapsed(time.monotonic() - t0_mono)
+                all_cands = grouped[eid]
+                video_cands = sorted(
+                    [c for c in all_cands if c.metadata.get("file_kind") != "photo_pair"],
+                    key=lambda c: -c.match_score,
+                )[:max_videos_per_exercise]
+                photo_cands = sorted(
+                    [c for c in all_cands if c.metadata.get("file_kind") == "photo_pair"],
+                    key=lambda c: -c.match_score,
+                )[:1]
+
+                clip_cache = {} if no_clip_cache else checkpoint.load_clip_cache(eid)
+                results: list[ClipExtractionResult] = []
+                mid_exercise_interrupted = False
+                _progress_snapshot("running", eid)
+
+                def _run_candidate(cand: VideoCandidate, is_photo: bool = False) -> ClipExtractionResult:
+                    nonlocal videos_processed
+                    ckey = make_clip_key(cand)
+                    if ckey in clip_cache:
+                        cached_res = clip_cache[ckey]
+                        tag = "accepted" if cached_res.accepted else "rejected"
+                        _log(f"  cached ({cand.source}): {tag} ({cached_res.reason})")
+                        return cached_res
+                    res = process_fn(
+                        cand,
+                        keep_videos=keep_videos,
+                        temp_dir=temp_dir,
+                        height_cm=height_cm,
+                        backend=backend,
+                        device=device,
+                        rtmlib_mode=rtmlib_mode,
+                    )
+                    videos_processed += 1
+                    checkpoint.save_clip_result(eid, ckey, res)
+                    clip_cache[ckey] = res
+                    if not res.accepted:
+                        pending_rejections.append({
+                            "exercise_id": eid,
+                            "source": cand.source,
+                            "source_name": cand.source_name,
+                            "reason": res.reason,
+                        })
+                        checkpoint.append_rejections(pending_rejections)
+                        pending_rejections.clear()
+                        _log(f"  rejected ({cand.source}): {res.reason}")
+                    else:
+                        kind_lbl = "interp reps" if is_photo else "reps"
+                        _log(f"  accepted ({cand.source}): {res.rep_curves.shape[0]} {kind_lbl}, view={res.camera_view}, joint={res.primary_joint}")
+                    _progress_snapshot("running", eid)
+                    return res
+
+                if video_cands:
+                    _log(f"[{idx}/{total_work} | {pct:4.0f}% | {elapsed_str}] #{spec.rank:03d} {spec.id} — {len(video_cands)} real video clip(s)")
+                    for cand in video_cands:
+                        results.append(_run_candidate(cand, is_photo=False))
+                        if interrupted:
+                            mid_exercise_interrupted = True
+                            break
+
+                if not mid_exercise_interrupted and not any(r.accepted for r in results) and photo_cands:
+                    _log(f"[{idx}/{total_work} | {pct:4.0f}% | {elapsed_str}] #{spec.rank:03d} {spec.id} — falling back to free-exercise-db photo pair")
+                    for cand in photo_cands:
+                        results.append(_run_candidate(cand, is_photo=True))
+                        if interrupted:
+                            mid_exercise_interrupted = True
+                            break
+
+                if mid_exercise_interrupted:
+                    _log(f"  [PAUSED MID-EXERCISE] Cached {len(results)} clip(s) for {spec.id}; will resume cleanly.")
+                    break
+
+                if any(r.accepted for r in results):
+                    std = train_exercise_standard(spec, results)
+                    trained_this_run.append(std)
+                    pending_checkpoint.append(std)
+                    all_trained_ids.add(std.id)
+                    checkpoint.clear_skipped(std.id)
+                    _log(f"  -> TRAINED {spec.id} [{std.truth_tier}]: clips={std.ref_clip_count}, reps={std.ref_rep_count}, tol=±{std.tolerance_deg}°, quality={std.quality_score}")
+                    completed_work += 1
+                    if len(pending_checkpoint) >= save_every_eff:
+                        _flush_pending(f"Incremental checkpoint ({len(trained_this_run)} trained this run)")
+                    _progress_snapshot("running", None)
+                else:
+                    checkpoint.record_skipped(eid, reason="no_accepted_clips", clips_tried=len(results))
+                    completed_work += 1
+                    _log(f"  -> SKIPPED {spec.id}: no accepted clips (recorded so --resume skips it)")
+                    _progress_snapshot("running", None)
+    finally:
+        if can_install_signals:
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
+        final_status = "interrupted" if interrupted else "completed"
+        final_report = _flush_pending(f"Final flush ({final_status}, {len(trained_this_run)} trained this run)")
+        if final_report is None:
+            final_report = store.coverage_report()
+        _progress_snapshot(final_status, None)
+        if interrupted:
+            _log(
+                f"[SAFE STOP] Saved {len(all_trained_ids)} trained / {len(checkpoint.get_skipped())} skipped. "
+                f"Re-run with --resume to continue from where it stopped."
+            )
+
+    return final_report
+
+
 def main() -> None:
+    _configure_unbuffered_io()
     parser = argparse.ArgumentParser(
         description="Train Top-200 GymCoach biomechanical exercise standards from public datasets"
     )
@@ -451,13 +725,16 @@ def main() -> None:
     parser.add_argument("--backend", default="mediapipe", choices=["mediapipe", "rtmlib"], help="Pose estimation backend")
     parser.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"], help="Compute device for rtmlib GPU/CPU inference")
     parser.add_argument("--rtmlib-mode", default="balanced", choices=["lightweight", "balanced", "performance"], help="rtmlib Wholebody model size")
-    parser.add_argument("--resume", action="store_true", help="Skip exercises already saved in out-dir standards DB/JSON")
-    parser.add_argument("--save-every", type=int, default=5, help="Checkpoint standards to disk every N trained exercises")
+    parser.add_argument("--resume", action="store_true", help="Skip exercises already saved in out-dir standards DB/JSON and reuse clip cache")
+    parser.add_argument("--retry-skipped", action="store_true", help="Re-attempt exercises previously recorded as skipped in checkpoints/progress.json")
+    parser.add_argument("--no-clip-cache", action="store_true", help="Ignore cached per-clip extraction results and re-extract clips")
+    parser.add_argument("--save-every", type=int, default=1, help="Checkpoint standards to disk every N trained exercises (default: 1)")
     parser.add_argument("--keep-videos", action="store_true", help="Keep downloaded remote videos instead of deleting after extraction")
     parser.add_argument("--list-top200", action="store_true", help="Write top200_catalog.json and exit")
     parser.add_argument("--discover-only", action="store_true", help="Build dataset_manifest.json without running pose extraction")
     parser.add_argument("--cross-ref-free-db", action="store_true", help="Fetch free-exercise-db metadata alignment")
     parser.add_argument("--synthetic-demo", action="store_true", help="Run offline synthetic calibration demo on 5 core lifts")
+    parser.add_argument("--android-assets-dir", type=Path, default=None, help="Optional directory to sync Android template JSONs + index.json (e.g. android/app/src/main/assets/templates)")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -466,12 +743,15 @@ def main() -> None:
     if args.list_top200:
         cat_path = out_dir / "top200_catalog.json"
         cat_path.write_text(json.dumps(export_top200_catalog(), indent=2, allow_nan=False), encoding="utf-8")
-        print(f"Wrote Top 200 exercise catalog -> {cat_path}")
+        _log(f"Wrote Top 200 exercise catalog -> {cat_path}")
         return
 
     if args.synthetic_demo:
         report = run_synthetic_demo(out_dir)
-        print(json.dumps({k: report[k] for k in ("trained_count", "total_top200", "coverage_pct", "avg_quality_score")}, indent=2))
+        if args.android_assets_dir:
+            synced = StandardStore(out_dir).sync_android_assets(args.android_assets_dir)
+            _log(f"Synced {synced} Android template(s) -> {args.android_assets_dir}")
+        _log(json.dumps({k: report[k] for k in ("trained_count", "total_top200", "coverage_pct", "avg_quality_score")}, indent=2))
         return
 
     target_ids: Optional[set[str]] = None
@@ -488,12 +768,12 @@ def main() -> None:
                 if spec is not None:
                     target_ids.add(spec.id)
                 else:
-                    print(f"Warning: could not map exercise filter '{raw}'")
+                    _log(f"Warning: could not map exercise filter '{raw}'")
 
     sources = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
     if args.manifest and args.manifest.exists():
         manifest = DatasetManifest.load(args.manifest)
-        print(f"Loaded manifest: {len(manifest.candidates)} candidates from {args.manifest}")
+        _log(f"Loaded manifest: {len(manifest.candidates)} candidates from {args.manifest}")
     else:
         manifest = discover_candidates(
             sources=sources,
@@ -511,133 +791,36 @@ def main() -> None:
     if args.discover_only:
         return
 
-    started = _now_iso()
     store = StandardStore(out_dir)
+    checkpoint = CheckpointStore(out_dir)
     grouped = manifest.grouped_by_exercise()
     if target_ids is not None:
         grouped = {k: v for k, v in grouped.items() if k in target_ids}
-
     ordered_ids = sorted(grouped.keys(), key=lambda eid: BY_ID[eid].rank)
-    if args.resume:
-        already_done = {s.id for s in store.list_standards()}
-        skipped = [eid for eid in ordered_ids if eid in already_done]
-        if skipped:
-            print(f"Resume mode: skipping {len(skipped)} already-trained exercise(s).")
-            ordered_ids = [eid for eid in ordered_ids if eid not in already_done]
-    if args.limit is not None:
-        ordered_ids = ordered_ids[: args.limit]
 
-    if not ordered_ids:
-        print("No remaining matched exercise candidates to train. Pass --local-dir or omit --resume to re-train.")
-        return
-
-    trained: list[ExerciseStandard] = []
-    pending_checkpoint: list[ExerciseStandard] = []
-    rejection_log: list[dict] = []
-    videos_processed = 0
-    save_every = max(1, int(args.save_every))
-
-    with tempfile.TemporaryDirectory(prefix="gymcoach_train_") as tmp_root:
-        temp_dir = Path(tmp_root) if not args.keep_videos else (out_dir / "downloaded_videos")
-        if args.keep_videos:
-            temp_dir.mkdir(parents=True, exist_ok=True)
-
-        for eid in ordered_ids:
-            spec = BY_ID[eid]
-            all_cands = grouped[eid]
-            video_cands = sorted(
-                [c for c in all_cands if c.metadata.get("file_kind") != "photo_pair"],
-                key=lambda c: -c.match_score,
-            )[: args.max_videos_per_exercise]
-            photo_cands = sorted(
-                [c for c in all_cands if c.metadata.get("file_kind") == "photo_pair"],
-                key=lambda c: -c.match_score,
-            )[:1]
-
-            results: list[ClipExtractionResult] = []
-            if video_cands:
-                print(f"[#{spec.rank:03d} {spec.id}] Processing {len(video_cands)} real video clip(s)...")
-                for cand in video_cands:
-                    res = process_candidate(
-                        cand,
-                        keep_videos=args.keep_videos,
-                        temp_dir=temp_dir,
-                        height_cm=args.height_cm,
-                        backend=args.backend,
-                        device=args.device,
-                        rtmlib_mode=args.rtmlib_mode,
-                    )
-                    videos_processed += 1
-                    results.append(res)
-                    if not res.accepted:
-                        rejection_log.append({
-                            "exercise_id": eid,
-                            "source": cand.source,
-                            "source_name": cand.source_name,
-                            "reason": res.reason,
-                        })
-                        print(f"  rejected ({cand.source}): {res.reason}")
-                    else:
-                        print(f"  accepted ({cand.source}): {res.rep_curves.shape[0]} reps, view={res.camera_view}, joint={res.primary_joint}")
-
-            # Only fall back to public-domain photo pairs when no accepted real videos exist
-            if not any(r.accepted for r in results) and photo_cands:
-                print(f"[#{spec.rank:03d} {spec.id}] Falling back to free-exercise-db start/peak photo pair...")
-                for cand in photo_cands:
-                    res = process_candidate(
-                        cand,
-                        keep_videos=args.keep_videos,
-                        temp_dir=temp_dir,
-                        height_cm=args.height_cm,
-                        backend=args.backend,
-                        device=args.device,
-                        rtmlib_mode=args.rtmlib_mode,
-                    )
-                    videos_processed += 1
-                    results.append(res)
-                    if not res.accepted:
-                        rejection_log.append({
-                            "exercise_id": eid,
-                            "source": cand.source,
-                            "source_name": cand.source_name,
-                            "reason": res.reason,
-                        })
-                        print(f"  rejected ({cand.source}): {res.reason}")
-                    else:
-                        print(f"  accepted ({cand.source}): {res.rep_curves.shape[0]} interp reps, view={res.camera_view}, joint={res.primary_joint}")
-
-            if any(r.accepted for r in results):
-                std = train_exercise_standard(spec, results)
-                trained.append(std)
-                pending_checkpoint.append(std)
-                print(f"  -> TRAINED {spec.id} [{std.truth_tier}]: reps={std.ref_rep_count}, tol=±{std.tolerance_deg}°, quality={std.quality_score}")
-                if len(pending_checkpoint) >= save_every:
-                    ckpt_report = store.save_all(
-                        pending_checkpoint,
-                        sources=sources,
-                        videos_processed=videos_processed,
-                        started_at=started,
-                        notes=f"Incremental checkpoint ({len(trained)} trained this run)",
-                        merge_existing=True,
-                    )
-                    print(f"  [CHECKPOINT] Saved {ckpt_report['trained_count']}/200 exercises -> {store.db_path}")
-                    pending_checkpoint.clear()
-            else:
-                print(f"  -> SKIPPED {spec.id}: no accepted clips")
-
-    rej_path = out_dir / "rejected_clips.json"
-    rej_path.write_text(json.dumps(rejection_log, indent=2, allow_nan=False), encoding="utf-8")
-
-    report = store.save_all(
-        pending_checkpoint if pending_checkpoint else trained,
+    report = run_training_loop(
+        store=store,
+        checkpoint=checkpoint,
+        grouped=grouped,
+        ordered_ids=ordered_ids,
         sources=sources,
-        videos_processed=videos_processed,
-        started_at=started,
-        notes=f"Trained {len(trained)}/{len(ordered_ids)} matched exercises",
-        merge_existing=True,
+        max_videos_per_exercise=args.max_videos_per_exercise,
+        height_cm=args.height_cm,
+        backend=args.backend,
+        device=args.device,
+        rtmlib_mode=args.rtmlib_mode,
+        save_every=args.save_every,
+        keep_videos=args.keep_videos,
+        resume=args.resume,
+        retry_skipped=args.retry_skipped,
+        no_clip_cache=args.no_clip_cache,
+        limit=args.limit,
     )
-    print(f"DONE: trained={len(trained)}, videos={videos_processed}, coverage={report['trained_count']}/200 ({report['coverage_pct']}%)")
-    print(f"Outputs: {store.json_path} | {store.db_path} | {store.android_dir}")
+    _log(f"DONE: coverage={report['trained_count']}/200 ({report['coverage_pct']}%)")
+    _log(f"Outputs: {store.json_path} | {store.db_path} | {store.android_dir} | {checkpoint.progress_path}")
+    if args.android_assets_dir:
+        synced = store.sync_android_assets(args.android_assets_dir)
+        _log(f"Synced {synced} Android template(s) -> {args.android_assets_dir}")
 
 
 if __name__ == "__main__":

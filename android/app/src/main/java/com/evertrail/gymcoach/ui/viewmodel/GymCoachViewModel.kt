@@ -13,11 +13,20 @@ import com.evertrail.gymcoach.core.units.AppThemeMode
 import com.evertrail.gymcoach.core.units.LengthUnit
 import com.evertrail.gymcoach.core.units.WeightUnit
 import com.evertrail.gymcoach.data.prefs.AppPreferences
+import com.evertrail.gymcoach.domain.planning.ProgrammeEngine
+import com.evertrail.gymcoach.domain.planning.ScheduleEngine
+import com.evertrail.gymcoach.domain.planning.ScheduleMode
+import com.evertrail.gymcoach.domain.planning.StarterProgram
+import com.evertrail.gymcoach.domain.planning.TrainingProgramme
+import com.evertrail.gymcoach.domain.planning.TrainingSchedule
+import com.evertrail.gymcoach.domain.progression.FullProgressionEngine
+import com.evertrail.gymcoach.domain.progression.SetSchemeBuilder
 import com.evertrail.gymcoach.llm.LlmCoachClient
 import com.evertrail.gymcoach.llm.SessionCoachEngine
 import com.evertrail.gymcoach.llm.SessionDebriefResult
 import com.evertrail.gymcoach.media.CloudflareMediaManager
 import com.evertrail.gymcoach.platform.audio.VoiceCoach
+import com.evertrail.gymcoach.platform.media.LocalMediaHelper
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.pose.MediaPipePoseBackend
@@ -35,6 +44,7 @@ import com.evertrail.gymcoach.tracker.PrDetector
 import com.evertrail.gymcoach.tracker.RestAlarmMode
 import com.evertrail.gymcoach.tracker.RestTimerBus
 import com.evertrail.gymcoach.tracker.RestTimerService
+import com.evertrail.gymcoach.tracker.RoutineFolder
 import com.evertrail.gymcoach.tracker.RoutineTemplate
 import com.evertrail.gymcoach.tracker.TrackerState
 import com.evertrail.gymcoach.tracker.VelocityRirEstimator
@@ -80,7 +90,8 @@ data class GymCoachUiState(
     val lastDebrief: Pair<WorkoutSession, SessionDebriefResult>? = null,
     val readyMuscleCount: Int = 18,
     val restCompletedTick: Long = 0L,
-    val lastCompletedRestExercise: String = ""
+    val lastCompletedRestExercise: String = "",
+    val programmes: List<TrainingProgramme> = emptyList()
 )
 
 class GymCoachViewModel(application: Application) : AndroidViewModel(application) {
@@ -135,6 +146,11 @@ class GymCoachViewModel(application: Application) : AndroidViewModel(application
                     catalogAutoSyncAttempted = true
                     autoSyncCatalog(ts.mediaConfig)
                 }
+            }
+        }
+        viewModelScope.launch {
+            repo.programmesFlow.collect { list ->
+                _uiState.update { it.copy(programmes = list) }
             }
         }
         viewModelScope.launch {
@@ -206,34 +222,130 @@ class GymCoachViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun saveRoutine(routine: RoutineTemplate) = viewModelScope.launch {
-        val idx = _uiState.value.trackerState.routines.indexOfFirst { it.id == routine.id }.takeIf { it >= 0 } ?: 0
+        val idx = _uiState.value.trackerState.routines.indexOfFirst { it.id == routine.id }.takeIf { it >= 0 }
+            ?: _uiState.value.trackerState.routines.size
         repo.saveRoutine(routine, idx)
     }
 
     fun deleteRoutine(routineId: String) = viewModelScope.launch { repo.deleteRoutine(routineId) }
+
+    fun reorderRoutines(orderedIds: List<String>) = viewModelScope.launch {
+        repo.reorderRoutines(orderedIds)
+    }
+
+    fun duplicateRoutine(routine: RoutineTemplate) = viewModelScope.launch {
+        repo.duplicateRoutine(routine, _uiState.value.trackerState.routines.size)
+    }
+
+    fun saveFolder(name: String, existingId: String? = null) = viewModelScope.launch {
+        if (name.isBlank()) return@launch
+        val id = existingId ?: "fld_${System.currentTimeMillis()}"
+        val order = _uiState.value.trackerState.folders.size
+        repo.saveFolder(RoutineFolder(id = id, name = name.trim(), orderIndex = order))
+    }
+
+    fun deleteFolder(folderId: String) = viewModelScope.launch { repo.deleteFolder(folderId) }
+
+    fun installStarterProgram(program: StarterProgram, applyToSchedule: Boolean = true) = viewModelScope.launch {
+        repo.installStarterProgram(program, applyToSchedule)
+    }
+
+    fun setTrainingSchedule(schedule: TrainingSchedule) = viewModelScope.launch {
+        repo.setTrainingSchedule(schedule)
+    }
+
+    fun moveScheduleDay(fromDateKey: String, toDateKey: String, routineId: String) = viewModelScope.launch {
+        val updated = ScheduleEngine.moveSingleDay(_uiState.value.prefs.trainingSchedule, fromDateKey, toDateKey, routineId)
+        repo.setTrainingSchedule(updated)
+    }
+
+    fun shiftDeload(deltaWeeks: Int = 1) = viewModelScope.launch {
+        val updated = ScheduleEngine.shiftDeload(_uiState.value.prefs.trainingSchedule, deltaWeeks)
+        repo.setTrainingSchedule(updated)
+    }
+
+    fun skipDeloadWeek(weekNumber: Int) = viewModelScope.launch {
+        val updated = ScheduleEngine.skipDeloadWeek(_uiState.value.prefs.trainingSchedule, weekNumber)
+        repo.setTrainingSchedule(updated)
+    }
+
+    fun saveProgramme(programme: TrainingProgramme) = viewModelScope.launch { repo.saveProgramme(programme) }
+    fun deleteProgramme(programmeId: String) = viewModelScope.launch { repo.deleteProgramme(programmeId) }
+    fun activateProgramme(programmeId: String) = viewModelScope.launch { repo.activateProgramme(programmeId) }
+    fun advanceProgrammeWeek(programme: TrainingProgramme) = viewModelScope.launch { repo.advanceProgrammeWeek(programme) }
+    fun toggleProgrammePause(programme: TrainingProgramme) = viewModelScope.launch { repo.toggleProgrammePause(programme) }
+
     fun saveStickyNote(exerciseId: String, note: String) = viewModelScope.launch { repo.saveStickyNote(exerciseId, note) }
+    fun toggleExerciseFavorite(exerciseId: String) = viewModelScope.launch { repo.toggleExerciseFavorite(exerciseId) }
+
+    fun saveCustomExercise(def: ExerciseDef, localImageUri: Uri? = null, localVideoUri: Uri? = null) = viewModelScope.launch {
+        val imgPath = if (localImageUri != null) LocalMediaHelper.copyImageStrippingExif(app, localImageUri, def.id) else def.mediaPath
+        val vidPath = if (localVideoUri != null) LocalMediaHelper.copyVideo(app, localVideoUri, def.id) else def.videoPath
+        repo.saveCustomExercise(def.copy(mediaPath = imgPath, videoPath = vidPath, isCustom = true))
+    }
+
+    fun deleteCustomExercise(exerciseId: String) = viewModelScope.launch { repo.deleteCustomExercise(exerciseId) }
+
+    fun mergeExercises(sourceId: String, targetId: String, sourceName: String) = viewModelScope.launch {
+        repo.mergeExercises(sourceId, targetId, sourceName)
+    }
+
+    fun updateHistorySession(session: WorkoutSession) = viewModelScope.launch { repo.updateHistorySession(session) }
+    fun deleteHistorySession(sessionId: String) = viewModelScope.launch { repo.deleteHistorySession(sessionId) }
+    fun backfillHistorySession(session: WorkoutSession) = viewModelScope.launch { repo.backfillHistorySession(session) }
+    fun mergeHistorySessions(primaryId: String, secondaryId: String) = viewModelScope.launch {
+        repo.mergeHistorySessions(primaryId, secondaryId)
+    }
+
+    fun repeatWorkout(session: WorkoutSession) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        val st = _uiState.value.trackerState
+        val clonedExs = session.exercises.mapIndexed { idx, ex ->
+            ex.copy(
+                id = "we_${now}_$idx",
+                orderIndex = idx,
+                sets = ex.sets.mapIndexed { sIdx, s ->
+                    s.copy(
+                        id = "ws_${now}_${idx}_$sIdx",
+                        setIndex = sIdx,
+                        completed = false,
+                        completedAtMs = null,
+                        linkedForm = null,
+                        prBadges = emptyList()
+                    )
+                }
+            )
+        }
+        repo.saveActiveSession(
+            WorkoutSession(
+                id = "sess_$now",
+                routineId = session.routineId,
+                gymPlaceId = st.activePlaceId,
+                name = session.name,
+                startedAtMs = now,
+                bodyweightKg = st.bodyweightKg,
+                exercises = clonedExs
+            )
+        )
+        repo.setRestTimer(null)
+    }
 
     fun startRoutine(routine: RoutineTemplate?, deload: Boolean) = viewModelScope.launch {
-        val st = _uiState.value.trackerState
+        val fullUi = _uiState.value
+        val st = fullUi.trackerState
         val place = st.activePlace()
+        val catalog = st.fullCatalog()
+        val catMap = catalog.associateBy { it.id }
+        val activeProgWeek = fullUi.programmes.firstOrNull { it.isActive && !it.isPaused }
+            ?.let { ProgrammeEngine.resolveCurrentWeek(it) }
+        val effectiveDeload = deload || (activeProgWeek?.isDeload == true)
         val now = System.currentTimeMillis()
         val exs = routine?.slots?.mapIndexed { idx, slot ->
-            val def = ExerciseCatalog.findById(slot.exerciseId, st.customExercises)
-            val count = if (deload) (slot.targetSets * 0.6).toInt().coerceAtLeast(1) else slot.targetSets
+            val def = catMap[slot.exerciseId]
             val prevSets = st.history.sortedByDescending { it.startedAtMs }
                 .firstNotNullOfOrNull { s -> s.exercises.firstOrNull { it.exerciseId == slot.exerciseId } }
                 ?.workingSets().orEmpty()
-            val sets = (0 until count).map { sIdx ->
-                val ghost = prevSets.getOrNull(sIdx)
-                WorkoutSet(
-                    id = "ws_${now}_${idx}_$sIdx",
-                    setIndex = sIdx,
-                    weightKg = ghost?.weightKg ?: 0.0,
-                    reps = ghost?.reps ?: slot.targetRepMin,
-                    rir = slot.targetRir
-                )
-            }
-            WorkoutExercise(
+            val stub = WorkoutExercise(
                 id = "we_${now}_$idx",
                 exerciseId = slot.exerciseId,
                 orderIndex = idx,
@@ -241,28 +353,53 @@ class GymCoachViewModel(application: Application) : AndroidViewModel(application
                 supersetGroupId = slot.supersetGroupId,
                 isUnilateral = def?.isUnilateral ?: false,
                 isPairedDumbbell = def?.isPairedDumbbell ?: false,
-                targetSets = count,
+                targetSets = slot.targetSets,
                 targetRepMin = slot.targetRepMin,
                 targetRepMax = slot.targetRepMax,
                 targetRir = slot.targetRir,
                 restSeconds = slot.restSeconds,
                 progressionPolicy = slot.progressionPolicy,
-                sets = sets,
                 backupExerciseIds = slot.backupExerciseIds,
                 logMode = def?.logMode ?: com.evertrail.gymcoach.tracker.LogMode.REPS,
                 unitOverride = def?.unitOverride,
-                setScheme = slot.setScheme
+                setScheme = slot.setScheme,
+                rpeCap = slot.rpeCap,
+                trainingMaxKg = slot.trainingMaxKg
             )
+            val rec = if (def != null) {
+                FullProgressionEngine.recommendNext(
+                    exerciseDef = def,
+                    config = stub,
+                    history = st.history,
+                    place = place,
+                    targetDurationSec = slot.targetDurationSec
+                )
+            } else null
+            val baseWeight = rec?.nextWeightKg ?: prevSets.maxOfOrNull { it.weightKg } ?: 0.0
+            val effectiveSlot = if (rec?.nextSetTarget != null) slot.copy(targetSets = rec.nextSetTarget) else slot
+            val sets = SetSchemeBuilder.buildWorkingSets(
+                slot = effectiveSlot,
+                baseWeightKg = baseWeight,
+                def = def,
+                place = place,
+                sessionNowMs = now,
+                exIdx = idx,
+                deload = effectiveDeload,
+                programmeWeek = activeProgWeek,
+                ghostSets = prevSets,
+                recommendedReps = rec?.nextRepTarget
+            )
+            stub.copy(targetSets = sets.size, sets = sets)
         } ?: emptyList()
         val newSess = WorkoutSession(
             id = "sess_$now",
             routineId = routine?.id,
             gymPlaceId = place.id,
-            name = routine?.name ?: if (deload) "Deload Session" else "Freestyle Workout",
+            name = routine?.name ?: if (effectiveDeload) "Deload Session" else "Freestyle Workout",
             startedAtMs = now,
             bodyweightKg = st.bodyweightKg,
-            isDeload = deload,
-            noProg = deload,
+            isDeload = effectiveDeload,
+            noProg = effectiveDeload,
             exercises = exs
         )
         repo.saveActiveSession(newSess)
@@ -311,6 +448,9 @@ class GymCoachViewModel(application: Application) : AndroidViewModel(application
         }
         repo.finishSession(finishing)
         repo.setRestTimer(null)
+        if (st.prefs.trainingSchedule.mode == ScheduleMode.ROTATION_QUEUE && !finishing.isDeload) {
+            repo.setTrainingSchedule(ScheduleEngine.advanceRotation(st.prefs.trainingSchedule))
+        }
 
         if (st.prefs.modules.isOn(AppModule.AI_COACH)) {
             _uiState.update { it.copy(lastDebrief = finishing to SessionCoachEngine.offlineDebrief(finishing, catalogSnap)) }

@@ -4,7 +4,9 @@ from __future__ import annotations
 from collections import Counter
 import csv
 from datetime import datetime, timezone
+import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 from typing import Optional
@@ -12,6 +14,18 @@ import uuid
 
 from .top200_exercises import TOP_200_EXERCISES, BY_ID, match_exercise_name
 from .trainer import ExerciseStandard, sanitize_json
+
+
+def atomic_write_text(path: Path | str, text: str, encoding: str = "utf-8") -> None:
+    """Crash-safe text write: write sibling temp file, flush + fsync, then os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.tmp")
+    with open(tmp_path, "w", encoding=encoding, newline="") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, target)
 
 
 SCHEMA_SQL = """
@@ -102,6 +116,8 @@ class StandardStore:
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
         conn.executescript(SCHEMA_SQL)
         return conn
 
@@ -119,19 +135,35 @@ class StandardStore:
         self.android_dir.mkdir(parents=True, exist_ok=True)
 
         merged: dict[str, ExerciseStandard] = {}
-        if merge_existing and self.json_path.exists():
-            try:
-                for s in self.load_from_json(self.json_path):
-                    merged[s.id] = s
-            except Exception:
-                pass
+        if merge_existing:
+            if self.db_path.exists():
+                try:
+                    conn = self._connect()
+                    try:
+                        rows = conn.execute("SELECT payload_json FROM exercise_standards").fetchall()
+                        for r in rows:
+                            try:
+                                s = ExerciseStandard.from_dict(json.loads(r["payload_json"]))
+                                merged[s.id] = s
+                            except Exception:
+                                continue
+                    finally:
+                        conn.close()
+                except Exception:
+                    pass
+            if self.json_path.exists():
+                try:
+                    for s in self.load_from_json(self.json_path):
+                        merged.setdefault(s.id, s)
+                except Exception:
+                    pass
         for s in standards:
             merged[s.id] = s
 
         ordered = sorted(merged.values(), key=lambda x: (x.rank, x.id))
         now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
-        # 1. Master standards.json (strict RFC-8259, zero NaNs)
+        # 1. Master standards.json (strict RFC-8259, atomic write)
         master_payload = sanitize_json({
             "version": 1,
             "updated_at": now_iso,
@@ -139,17 +171,17 @@ class StandardStore:
             "trained_count": len(ordered),
             "exercises": [s.to_dict() for s in ordered],
         })
-        self.json_path.write_text(
+        atomic_write_text(
+            self.json_path,
             json.dumps(master_payload, indent=2, allow_nan=False),
-            encoding="utf-8",
         )
 
         # 2. Android ReferenceTemplate.fromJson()-compatible files
         for s in ordered:
             tpl = s.to_android_template_dict()
-            (self.android_dir / f"{s.id}.json").write_text(
+            atomic_write_text(
+                self.android_dir / f"{s.id}.json",
                 json.dumps(tpl, indent=2, allow_nan=False),
-                encoding="utf-8",
             )
 
         # 2b. Compact multi-dataset Source of Truth JSON + CSV
@@ -162,16 +194,17 @@ class StandardStore:
             "by_truth_tier": dict(Counter(r["truth_tier"] for r in sot_rows)),
             "exercises": sot_rows,
         })
-        self.sot_json_path.write_text(
+        atomic_write_text(
+            self.sot_json_path,
             json.dumps(sot_payload, indent=2, allow_nan=False),
-            encoding="utf-8",
         )
         if sot_rows:
             fieldnames = list(sot_rows[0].keys())
-            with open(self.sot_csv_path, "w", encoding="utf-8", newline="") as fh:
-                writer = csv.DictWriter(fh, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(sot_rows)
+            buf = io.StringIO()
+            writer = csv.DictWriter(buf, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(sot_rows)
+            atomic_write_text(self.sot_csv_path, buf.getvalue())
 
         # 3. SQLite relational database
         conn = self._connect()
@@ -277,9 +310,9 @@ class StandardStore:
 
         # 4. Coverage report
         report = self.coverage_report(ordered)
-        self.coverage_path.write_text(
+        atomic_write_text(
+            self.coverage_path,
             json.dumps(report, indent=2, allow_nan=False),
-            encoding="utf-8",
         )
         return report
 
@@ -355,6 +388,43 @@ class StandardStore:
             "missing_count": len(remaining),
             "missing_top20": [{"rank": e.rank, "id": e.id, "name": e.name} for e in remaining[:20]],
         })
+
+    def sync_android_assets(
+        self,
+        assets_dir: Path | str,
+        standards: Optional[list[ExerciseStandard]] = None,
+    ) -> int:
+        """Write Android ReferenceTemplate JSON files + index.json into an assets directory."""
+        items = standards if standards is not None else self.list_standards()
+        target = Path(assets_dir)
+        target.mkdir(parents=True, exist_ok=True)
+        now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        index_entries = []
+        for s in sorted(items, key=lambda x: (x.rank, x.id)):
+            tpl = s.to_android_template_dict()
+            atomic_write_text(
+                target / f"{s.id}.json",
+                json.dumps(tpl, indent=2, allow_nan=False),
+            )
+            index_entries.append({
+                "id": s.id,
+                "name": s.name,
+                "truth_tier": s.truth_tier,
+                "ref_clip_count": s.ref_clip_count or s.accepted_video_count,
+                "ref_rep_count": s.ref_rep_count,
+                "quality_score": s.quality_score,
+            })
+        index_payload = sanitize_json({
+            "version": 1,
+            "updated_at": now_iso,
+            "count": len(index_entries),
+            "templates": index_entries,
+        })
+        atomic_write_text(
+            target / "index.json",
+            json.dumps(index_payload, indent=2, allow_nan=False),
+        )
+        return len(index_entries)
 
 
 def load_standard_from_path(store_or_file: Path | str, exercise_id_or_name: str) -> ExerciseStandard:

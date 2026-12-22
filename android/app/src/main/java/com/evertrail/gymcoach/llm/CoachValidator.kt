@@ -45,9 +45,27 @@ object CoachValidator {
         val setObj = report.optJSONObject("set")
         if (setObj != null) {
             addIfNum(setObj, "score")
+            addIfNum(setObj, "rms_z_score")
             addIfNum(setObj, "n_reps")
+            addIfNum(setObj, "ref_lift_s")
+            addIfNum(setObj, "ref_lower_s")
+            addIfNum(setObj, "ref_clip_count")
+            addIfNum(setObj, "ref_rep_count")
             addIfNum(setObj, "velocity_loss_pct")
             addIfNum(setObj, "score_trend_delta")
+        }
+        val traits = report.optJSONArray("trait_comparisons")
+        if (traits != null) {
+            for (i in 0 until traits.length()) {
+                val tc = traits.optJSONObject(i) ?: continue
+                addIfNum(tc, "user_median")
+                addIfNum(tc, "ref_median")
+                addIfNum(tc, "diff")
+                addIfNum(tc, "ref_p10")
+                addIfNum(tc, "ref_p90")
+                addIfNum(tc, "ref_std")
+                addIfNum(tc, "z_score")
+            }
         }
         val reps = report.optJSONArray("reps")
         if (reps != null) {
@@ -64,6 +82,19 @@ object CoachValidator {
                     for (j in 0 until chk.length()) {
                         val it = chk.optJSONObject(j) ?: continue
                         addIfNum(it, "value")
+                    }
+                }
+                val kds = r.optJSONArray("key_diffs")
+                if (kds != null) {
+                    for (j in 0 until kds.length()) {
+                        val kd = kds.optJSONObject(j) ?: continue
+                        addIfNum(kd, "user_deg")
+                        addIfNum(kd, "ref_deg")
+                        addIfNum(kd, "diff_deg")
+                        addIfNum(kd, "ref_p10")
+                        addIfNum(kd, "ref_p90")
+                        addIfNum(kd, "ref_std")
+                        addIfNum(kd, "z_score")
                     }
                 }
             }

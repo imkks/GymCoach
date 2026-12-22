@@ -23,14 +23,19 @@ def _valgus_cm(xy, side, c):
     return (knee[:, 0] - line_x) * inward * c
 
 
-def build_series(tr, calib, side, joint_name, base_s=0.5):
+def build_series(tr, calib, side, joint_name, base_s=0.5, signal='height'):
     '''Frame-by-frame signals. Baselines (start lean, start hip position) come from the
     first base_s seconds, so start the clip in the set-up position.'''
     xy, fps, c = tr.xy, tr.meta.fps, calib.cm_per_px
     hip, sho, elb = joint(xy, side, 'hip'), joint(xy, side, 'sho'), joint(xy, side, 'elb')
     wri, knee, ank = joint(xy, side, 'wri'), joint(xy, side, 'knee'), joint(xy, side, 'ank')
     n = max(3, int(base_s * fps))
-    h = point_height_cm(tr, calib, joint_name, side)
+    if signal == 'wrist_sep':                        # front view: distance between the wrists (fly, pec movements)
+        h = np.abs(xy[:, KP['l_wri'], 0] - xy[:, KP['r_wri'], 0]) * c
+    elif signal == 'wrist_reach':                    # side view: how far the wrist is in front of the shoulder (face pull)
+        h = np.abs(wri[:, 0] - sho[:, 0]) * c
+    else:
+        h = point_height_cm(tr, calib, joint_name, side)
     lean = trunk_lean(xy)
     sho_hip_dy = (hip[:, 1] - sho[:, 1]) * c
     hip_x = hip[:, 0] * c
@@ -55,6 +60,8 @@ def build_series(tr, calib, side, joint_name, base_s=0.5):
         hip_h=point_height_cm(tr, calib, 'hip', side),
         wri_h=point_height_cm(tr, calib, 'wri', side),
         nose_h=point_height_cm(tr, calib, 'nose', side),
+        elb_h=point_height_cm(tr, calib, 'elb', side),
+        ank_h=point_height_cm(tr, calib, 'ank', side),
         wri_ank_dx=(wri[:, 0] - ank[:, 0]) * c,
         valgus=np.maximum(_valgus_cm(xy, 'l', c), _valgus_cm(xy, 'r', c)),
         hip_tilt=_tilt_deg(xy[:, KP['l_hip']], xy[:, KP['r_hip']]),
@@ -113,6 +120,9 @@ def rep_metrics(S, rep, fps):
         bar_ankle_dx_cm=float(np.max(np.abs(S['wri_ank_dx'][sl]))),
         hip_rise_lead_s=lead,
         wrist_above_shoulder_cm=float(np.max(S['wri_h'][sl] - S['sho_h'][sl])),
+        elbow_above_shoulder_cm=float(S['elb_h'][m] - S['sho_h'][m]),      # at the turning point
+        ankle_above_hip_cm=float(np.max(S['ank_h'][sl] - S['hip_h'][sl])),
+        body_line_mean_deg=float(np.mean(S['body_line'][sl])),
         nose_above_wrist_cm=float(np.max(S['nose_h'][sl] - S['wri_h'][sl])),
         knee_valgus_cm=float(max(0.0, np.max(S['valgus'][sl]))),
         hip_tilt_max_deg=float(np.max(S['hip_tilt'][sl])),

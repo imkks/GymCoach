@@ -3,14 +3,18 @@ package com.evertrail.gymcoach.data.db
 import com.evertrail.gymcoach.data.db.entity.BodyProfileEntity
 import com.evertrail.gymcoach.data.db.entity.ExerciseEntity
 import com.evertrail.gymcoach.data.db.entity.GymPlaceEntity
+import com.evertrail.gymcoach.data.db.entity.ProgrammeEntity
 import com.evertrail.gymcoach.data.db.entity.ReferenceTemplateEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineEntity
+import com.evertrail.gymcoach.data.db.entity.RoutineFolderEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineSlotEntity
 import com.evertrail.gymcoach.data.db.entity.RoutineWithSlots
 import com.evertrail.gymcoach.data.db.entity.WorkoutExerciseEntity
 import com.evertrail.gymcoach.data.db.entity.WorkoutSessionEntity
 import com.evertrail.gymcoach.data.db.entity.WorkoutSessionWithExercises
 import com.evertrail.gymcoach.data.db.entity.WorkoutSetEntity
+import com.evertrail.gymcoach.domain.planning.ProgrammeWeek
+import com.evertrail.gymcoach.domain.planning.TrainingProgramme
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.reference.ReferenceTemplate
 import com.evertrail.gymcoach.tracker.EquipmentKind
@@ -22,6 +26,7 @@ import com.evertrail.gymcoach.tracker.MuscleGroup
 import com.evertrail.gymcoach.tracker.PrKind
 import com.evertrail.gymcoach.tracker.ProgressionPolicy
 import com.evertrail.gymcoach.tracker.RoutineExerciseSlot
+import com.evertrail.gymcoach.tracker.RoutineFolder
 import com.evertrail.gymcoach.tracker.RoutineTemplate
 import com.evertrail.gymcoach.tracker.SetScheme
 import com.evertrail.gymcoach.tracker.SetType
@@ -103,7 +108,7 @@ object EntityMappers {
     fun ExerciseDef.toEntity(
         isRemote: Boolean,
         stickyNote: String = "",
-        isFavorite: Boolean = false,
+        isFavorite: Boolean = this.isFavorite,
         unitOverride: String? = this.unitOverride
     ): ExerciseEntity = ExerciseEntity(
         id = id,
@@ -127,7 +132,8 @@ object EntityMappers {
         isFavorite = isFavorite,
         unitOverride = unitOverride,
         isAssisted = isAssisted,
-        logMode = logMode.name
+        logMode = logMode.name,
+        level = level
     )
 
     fun ExerciseEntity.toDomain(): ExerciseDef {
@@ -153,7 +159,57 @@ object EntityMappers {
             videoPath = videoPath,
             isAssisted = isAssisted,
             logMode = LogMode.fromName(logMode),
-            unitOverride = unitOverride
+            unitOverride = unitOverride,
+            level = level.ifBlank { "Intermediate" },
+            isFavorite = isFavorite
+        )
+    }
+
+    // --- RoutineFolder ---
+    fun RoutineFolder.toEntity(): RoutineFolderEntity = RoutineFolderEntity(
+        id = id,
+        name = name,
+        orderIndex = orderIndex
+    )
+
+    fun RoutineFolderEntity.toDomain(): RoutineFolder = RoutineFolder(
+        id = id,
+        name = name,
+        orderIndex = orderIndex
+    )
+
+    // --- TrainingProgramme ---
+    fun TrainingProgramme.toEntity(): ProgrammeEntity = ProgrammeEntity(
+        id = id,
+        name = name,
+        description = description,
+        durationWeeks = durationWeeks,
+        routineIdsJson = JSONArray().apply { routineIds.forEach { put(it) } }.toString(),
+        weeksJson = JSONArray().apply { weeks.forEach { put(it.toJson()) } }.toString(),
+        currentWeek = currentWeek,
+        isPaused = isPaused,
+        completedCycles = completedCycles,
+        isActive = isActive,
+        startedAtMs = startedAtMs
+    )
+
+    fun ProgrammeEntity.toDomain(): TrainingProgramme {
+        val rArr = runCatching { JSONArray(routineIdsJson) }.getOrNull() ?: JSONArray()
+        val wArr = runCatching { JSONArray(weeksJson) }.getOrNull() ?: JSONArray()
+        val wks = (0 until wArr.length()).mapNotNull { wArr.optJSONObject(it)?.let(ProgrammeWeek::fromJson) }
+        val dur = durationWeeks.coerceIn(1, 16)
+        return TrainingProgramme(
+            id = id,
+            name = name,
+            description = description,
+            durationWeeks = dur,
+            routineIds = (0 until rArr.length()).mapNotNull { rArr.optString(it).takeIf { s -> s.isNotBlank() } },
+            weeks = wks,
+            currentWeek = currentWeek.coerceIn(1, dur),
+            isPaused = isPaused,
+            completedCycles = completedCycles.coerceAtLeast(0),
+            isActive = isActive,
+            startedAtMs = startedAtMs
         )
     }
 
@@ -163,6 +219,7 @@ object EntityMappers {
             id = id,
             name = name,
             splitTag = splitTag,
+            folderId = folderId,
             orderIndex = orderIndex
         )
         val slotEntities = slots.mapIndexed { idx, s ->
@@ -180,7 +237,9 @@ object EntityMappers {
                 supersetGroupId = s.supersetGroupId,
                 backupExerciseIdsJson = JSONArray().apply { s.backupExerciseIds.forEach { put(it) } }.toString(),
                 setScheme = s.setScheme.name,
-                targetDurationSec = s.targetDurationSec
+                targetDurationSec = s.targetDurationSec,
+                rpeCap = s.rpeCap,
+                trainingMaxKg = s.trainingMaxKg
             )
         }
         return entity to slotEntities
@@ -190,6 +249,7 @@ object EntityMappers {
         id = routine.id,
         name = routine.name,
         splitTag = routine.splitTag,
+        folderId = routine.folderId,
         slots = slots.sortedBy { it.orderIndex }.map { s ->
             val bArr = runCatching { JSONArray(s.backupExerciseIdsJson) }.getOrNull() ?: JSONArray()
             RoutineExerciseSlot(
@@ -203,7 +263,9 @@ object EntityMappers {
                 supersetGroupId = s.supersetGroupId,
                 backupExerciseIds = (0 until bArr.length()).mapNotNull { bArr.optString(it).takeIf { str -> str.isNotBlank() } },
                 setScheme = SetScheme.fromName(s.setScheme),
-                targetDurationSec = s.targetDurationSec
+                targetDurationSec = s.targetDurationSec,
+                rpeCap = s.rpeCap,
+                trainingMaxKg = s.trainingMaxKg
             )
         }
     )
@@ -251,7 +313,9 @@ object EntityMappers {
                     backupExerciseIdsJson = JSONArray().apply { ex.backupExerciseIds.forEach { put(it) } }.toString(),
                     logMode = ex.logMode.name,
                     unitOverride = ex.unitOverride,
-                    setScheme = ex.setScheme.name
+                    setScheme = ex.setScheme.name,
+                    rpeCap = ex.rpeCap,
+                    trainingMaxKg = ex.trainingMaxKg
                 )
             )
             ex.sets.forEachIndexed { sIdx, set ->
@@ -323,6 +387,8 @@ object EntityMappers {
                 logMode = LogMode.fromName(ex.logMode),
                 unitOverride = ex.unitOverride,
                 setScheme = SetScheme.fromName(ex.setScheme),
+                rpeCap = ex.rpeCap,
+                trainingMaxKg = ex.trainingMaxKg,
                 sets = exRel.sets.sortedBy { it.setIndex }.map { s ->
                     val prArr = runCatching { JSONArray(s.prBadgesJson) }.getOrNull() ?: JSONArray()
                     WorkoutSet(

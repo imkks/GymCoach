@@ -29,7 +29,7 @@ from .top200_exercises import ExerciseSpec
 
 CURVE_LEN = 50
 FEATURE_NAMES = ["elbow_deg", "shoulder_deg", "hip_deg", "knee_deg", "trunk_lean_deg"]
-CANDIDATE_PRIMARY_JOINTS = ["wri", "sho", "hip", "knee"]
+CANDIDATE_PRIMARY_JOINTS = ["wri", "sho", "hip", "knee", "ank"]
 ALL_CHECK_JOINTS = ["sho", "elb", "wri", "hip", "knee", "ank"]
 
 
@@ -101,6 +101,76 @@ class ClipExtractionResult:
     calib_method: str = ""
     angle_mode: str = "2D"
 
+    def to_dict(self) -> dict:
+        """Serialize ClipExtractionResult to strict RFC-8259 JSON dict."""
+        return sanitize_json({
+            "exercise_id": self.exercise_id,
+            "accepted": self.accepted,
+            "reason": self.reason,
+            "source": self.source,
+            "license": self.license,
+            "source_name": self.source_name,
+            "rep_curves": self.rep_curves,
+            "lift_times_s": self.lift_times_s,
+            "lower_times_s": self.lower_times_s,
+            "rep_times_s": self.rep_times_s,
+            "turning_point_idxs": self.turning_point_idxs,
+            "primary_joint": self.primary_joint,
+            "start": self.start,
+            "camera_view": self.camera_view,
+            "min_range_cm": self.min_range_cm,
+            "max_rom_cm": self.max_rom_cm,
+            "required_joints": self.required_joints,
+            "mean_visibility": self.mean_visibility,
+            "yaw_error_deg": self.yaw_error_deg,
+            "calib_method": self.calib_method,
+            "angle_mode": self.angle_mode,
+        })
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ClipExtractionResult":
+        """Reconstruct ClipExtractionResult from a JSON dict."""
+        raw_curves = d.get("rep_curves") or []
+        if not raw_curves:
+            curves = np.zeros((0, CURVE_LEN, len(FEATURE_NAMES)), dtype=float)
+        else:
+            parsed = np.full((len(raw_curves), CURVE_LEN, len(FEATURE_NAMES)), np.nan, dtype=float)
+            for i, rep in enumerate(raw_curves):
+                for j, row in enumerate(rep):
+                    if j >= CURVE_LEN:
+                        break
+                    for k, val in enumerate(row):
+                        if k >= len(FEATURE_NAMES):
+                            break
+                        if val is not None:
+                            parsed[i, j, k] = float(val)
+            curves = parsed
+        raw_yaw = d.get("yaw_error_deg")
+        yaw_val = float(raw_yaw) if raw_yaw is not None else float("nan")
+        return cls(
+            exercise_id=str(d["exercise_id"]),
+            accepted=bool(d.get("accepted", False)),
+            reason=str(d.get("reason", "")),
+            source=str(d.get("source", "unknown")),
+            license=str(d.get("license", "unknown")),
+            source_name=str(d.get("source_name", "")),
+            rep_curves=curves,
+            lift_times_s=[float(x) for x in (d.get("lift_times_s") or [])],
+            lower_times_s=[float(x) for x in (d.get("lower_times_s") or [])],
+            rep_times_s=[float(x) for x in (d.get("rep_times_s") or [])],
+            turning_point_idxs=[float(x) for x in (d.get("turning_point_idxs") or [])],
+            primary_joint=str(d.get("primary_joint", "")),
+            start=str(d.get("start", "")),
+            camera_view=str(d.get("camera_view", "side")),
+            min_range_cm=float(d.get("min_range_cm", 0.0)),
+            max_rom_cm=float(d.get("max_rom_cm", 0.0)),
+            required_joints=[str(x) for x in (d.get("required_joints") or [])],
+            mean_visibility=float(d.get("mean_visibility", 0.0)),
+            yaw_error_deg=yaw_val,
+            calib_method=str(d.get("calib_method", "")),
+            angle_mode=str(d.get("angle_mode", "2D")),
+        )
+
 
 @dataclass
 class ExerciseStandard:
@@ -142,9 +212,13 @@ class ExerciseStandard:
     trained_at: str
     truth_tier: str = "silver_single_video"  # gold_multi_video | silver_single_video | bronze_photo_pair
     canonical_mean: list[list[Optional[float]]] = field(default_factory=list)
+    canonical_within_std: list[list[Optional[float]]] = field(default_factory=list)
+    ref_clip_count: int = 0
+    clip_outliers_removed: int = 0
 
     def to_android_template_dict(self) -> dict:
-        """Emit strict RFC-8259 dict compatible with Android ReferenceTemplate.fromJson()."""
+        """Emit strict RFC-8259 dict compatible with Android ReferenceTemplate.fromJson(),
+        including optional statistical spread fields for z-score comparisons."""
         return sanitize_json({
             "id": self.id,
             "name": self.name,
@@ -162,6 +236,15 @@ class ExerciseStandard:
             "feature_weights": self.feature_weights,
             "required_joints": self.required_joints,
             "canonical_curve": self.canonical_curve,
+            "truth_tier": self.truth_tier,
+            "quality_score": self.quality_score,
+            "ref_clip_count": self.ref_clip_count or self.accepted_video_count,
+            "canonical_std": self.canonical_std,
+            "canonical_within_std": self.canonical_within_std if self.canonical_within_std else self.canonical_std,
+            "canonical_p10": self.canonical_p10,
+            "canonical_p90": self.canonical_p90,
+            "tempo_stats": self.tempo_stats,
+            "joint_stats": self.joint_stats,
         })
 
     def to_source_of_truth_row(self) -> dict:
@@ -210,6 +293,7 @@ class ExerciseStandard:
             "truth_tier": self.truth_tier,
             "canonical_mean": self.canonical_mean if self.canonical_mean else self.canonical_curve,
             "canonical_std": self.canonical_std,
+            "canonical_within_std": self.canonical_within_std if self.canonical_within_std else self.canonical_std,
             "canonical_p10": self.canonical_p10,
             "canonical_p90": self.canonical_p90,
             "joint_stats": self.joint_stats,
@@ -219,6 +303,8 @@ class ExerciseStandard:
             "accepted_video_count": self.accepted_video_count,
             "rejected_video_count": self.rejected_video_count,
             "outliers_removed": self.outliers_removed,
+            "clip_outliers_removed": self.clip_outliers_removed,
+            "ref_clip_count": self.ref_clip_count or self.accepted_video_count,
             "sources": self.sources,
             "licenses": self.licenses,
             "trained_at": self.trained_at,
@@ -263,6 +349,9 @@ class ExerciseStandard:
             trained_at=str(d.get("trained_at", "")),
             truth_tier=str(d.get("truth_tier", "silver_single_video")),
             canonical_mean=d.get("canonical_mean") or d["canonical_curve"],
+            canonical_within_std=d.get("canonical_within_std") or d.get("canonical_std") or [[None] * len(FEATURE_NAMES) for _ in range(CURVE_LEN)],
+            ref_clip_count=int(d.get("ref_clip_count", d.get("accepted_video_count", 0))),
+            clip_outliers_removed=int(d.get("clip_outliers_removed", 0)),
         )
 
 
@@ -453,13 +542,14 @@ def train_exercise_standard(
     view_votes: Counter[str] = Counter()
     joint_votes: Counter[str] = Counter()
     all_curves_list: list[np.ndarray] = []
+    all_clip_ids: list[int] = []
     all_lifts: list[float] = []
     all_lowers: list[float] = []
     all_reps_s: list[float] = []
     all_turns: list[float] = []
     all_min_ranges: list[float] = []
 
-    for c in accepted:
+    for c_idx, c in enumerate(accepted):
         n_r = int(c.rep_curves.shape[0])
         weight = max(1, int(round(n_r * max(0.5, c.mean_visibility) * 10)))
         pj_votes[c.primary_joint] += weight
@@ -468,6 +558,7 @@ def train_exercise_standard(
         for j in c.required_joints:
             joint_votes[j] += 1
         all_curves_list.append(c.rep_curves)
+        all_clip_ids.extend([c_idx] * n_r)
         all_lifts.extend(c.lift_times_s)
         all_lowers.extend(c.lower_times_s)
         all_reps_s.extend(c.rep_times_s)
@@ -475,42 +566,190 @@ def train_exercise_standard(
         all_min_ranges.append(c.min_range_cm)
 
     raw_curves = np.concatenate(all_curves_list, axis=0)  # (N_total, 50, 5)
+    raw_clip_ids = np.asarray(all_clip_ids, dtype=int)
     n_total = int(raw_curves.shape[0])
 
-    # Initial robust median & weights for MAD outlier rejection
-    with np.errstate(all="ignore"):
-        init_med = np.nanmedian(raw_curves, axis=0)
-    init_weights = _compute_feature_weights(init_med)
+    # Stage 1: Raw per-clip medians + clip-level weighted MAD outlier rejection (equal weight per clip)
+    # Doing clip-level rejection BEFORE rep-level rejection prevents a single long rogue video
+    # (e.g., 12 bad reps) from outvoting 3 clean 3-rep videos.
+    raw_clip_entries: list[dict[str, Any]] = []
+    for c_idx in range(len(accepted)):
+        idx_in_clip = np.where(raw_clip_ids == c_idx)[0]
+        if len(idx_in_clip) == 0:
+            continue
+        with np.errstate(all="ignore"):
+            c_med = np.nanmedian(raw_curves[idx_in_clip], axis=0)
+        raw_clip_entries.append({
+            "clip_idx": c_idx,
+            "rep_indices": idx_in_clip,
+            "med": c_med,
+        })
 
     outliers_removed = 0
-    keep_mask = np.ones(n_total, dtype=bool)
-    if n_total >= 4:
-        dists = np.array([_curve_weighted_mad(raw_curves[i], init_med, init_weights) for i in range(n_total)])
+    clip_outliers_removed = 0
+    surviving_clip_indices = set(e["clip_idx"] for e in raw_clip_entries)
+    if len(raw_clip_entries) >= 4:
+        clip_meds_stack = np.stack([e["med"] for e in raw_clip_entries], axis=0)
+        with np.errstate(all="ignore"):
+            med_of_meds = np.nanmedian(clip_meds_stack, axis=0)
+        mom_weights = _compute_feature_weights(med_of_meds)
+        c_dists = np.array([_curve_weighted_mad(e["med"], med_of_meds, mom_weights) for e in raw_clip_entries])
+        finite_cd = c_dists[np.isfinite(c_dists)]
+        if len(finite_cd) >= 4:
+            cd_med = float(np.median(finite_cd))
+            cd_mad = float(np.median(np.abs(finite_cd - cd_med)))
+            c_thr = max(cd_med + 2.5 * cd_mad, cd_med + 16.0)
+            c_keep = np.isfinite(c_dists) & (c_dists <= c_thr)
+            if int(c_keep.sum()) >= max(2, len(raw_clip_entries) // 2):
+                surviving_clip_indices = set()
+                for keep_flag, entry in zip(c_keep, raw_clip_entries):
+                    if keep_flag:
+                        surviving_clip_indices.add(entry["clip_idx"])
+                    else:
+                        clip_outliers_removed += 1
+                        outliers_removed += int(len(entry["rep_indices"]))
+
+    # Stage 2: Rep-level weighted MAD outlier rejection anchored on median of surviving clip medians
+    clip_ok_mask = np.isin(raw_clip_ids, list(surviving_clip_indices))
+    surviving_raw_meds = [e["med"] for e in raw_clip_entries if e["clip_idx"] in surviving_clip_indices]
+    with np.errstate(all="ignore"):
+        init_med = (
+            np.nanmedian(np.stack(surviving_raw_meds, axis=0), axis=0)
+            if len(surviving_raw_meds) >= 2
+            else np.nanmedian(raw_curves[clip_ok_mask], axis=0)
+        )
+    init_weights = _compute_feature_weights(init_med)
+
+    keep_mask = clip_ok_mask.copy()
+    n_after_clip = int(clip_ok_mask.sum())
+    if n_after_clip >= 4:
+        clip_ok_idxs = np.where(clip_ok_mask)[0]
+        dists = np.array([_curve_weighted_mad(raw_curves[i], init_med, init_weights) for i in clip_ok_idxs])
         finite_d = dists[np.isfinite(dists)]
         if len(finite_d) >= 4:
             d_med = float(np.median(finite_d))
             d_mad = float(np.median(np.abs(finite_d - d_med)))
             # Floor prevents dropping normal reps when clips are nearly identical
             threshold = max(d_med + 2.5 * d_mad, d_med + 12.0)
-            cand_mask = np.isfinite(dists) & (dists <= threshold)
-            if int(cand_mask.sum()) >= max(2, n_total // 2):
-                keep_mask = cand_mask
-                outliers_removed = int(n_total - keep_mask.sum())
+            cand_ok = np.isfinite(dists) & (dists <= threshold)
+            if int(cand_ok.sum()) >= max(2, n_after_clip // 2):
+                new_mask = np.zeros(n_total, dtype=bool)
+                new_mask[clip_ok_idxs[cand_ok]] = True
+                outliers_removed += int(n_after_clip - new_mask.sum())
+                keep_mask = new_mask
 
-    clean_curves = raw_curves[keep_mask]
-    keep_idx = np.where(keep_mask)[0]
-    clean_lifts = [all_lifts[i] for i in keep_idx]
-    clean_lowers = [all_lowers[i] for i in keep_idx]
-    clean_reps_s = [all_reps_s[i] for i in keep_idx]
-    clean_turns = [all_turns[i] for i in keep_idx]
+    # Stage 3: Recompute clean per-clip median & within-clip rep-to-rep std (equal weight per lifter/clip)
+    clip_entries: list[dict[str, Any]] = []
+    for c_idx in sorted(surviving_clip_indices):
+        idx_in_clip = np.where(keep_mask & (raw_clip_ids == c_idx))[0]
+        if len(idx_in_clip) == 0:
+            continue
+        c_curves = raw_curves[idx_in_clip]
+        c_lifts = [all_lifts[i] for i in idx_in_clip]
+        c_lowers = [all_lowers[i] for i in idx_in_clip]
+        c_reps_s = [all_reps_s[i] for i in idx_in_clip]
+        c_turns = [all_turns[i] for i in idx_in_clip]
+        with np.errstate(all="ignore"):
+            c_med = np.nanmedian(c_curves, axis=0)
+            c_wstd = np.nanstd(c_curves, axis=0, ddof=1) if len(idx_in_clip) >= 2 else None
+        clip_entries.append({
+            "clip_idx": c_idx,
+            "rep_indices": idx_in_clip,
+            "curves": c_curves,
+            "med": c_med,
+            "within_std": c_wstd,
+            "lift_med": float(np.median(c_lifts)),
+            "lower_med": float(np.median(c_lowers)),
+            "rep_med": float(np.median(c_reps_s)),
+            "turn_med": float(np.median(c_turns)),
+            "lift_std": float(np.std(c_lifts, ddof=1)) if len(c_lifts) >= 2 else None,
+            "lower_std": float(np.std(c_lowers, ddof=1)) if len(c_lowers) >= 2 else None,
+        })
+
+    # Safety fallback: if filtering wiped every clip, fall back to all raw reps
+    if not clip_entries:
+        keep_mask = np.ones(n_total, dtype=bool)
+        outliers_removed = 0
+        clip_outliers_removed = 0
+        for c_idx in range(len(accepted)):
+            idx_in_clip = np.where(raw_clip_ids == c_idx)[0]
+            if len(idx_in_clip) == 0:
+                continue
+            c_curves = raw_curves[idx_in_clip]
+            c_lifts = [all_lifts[i] for i in idx_in_clip]
+            c_lowers = [all_lowers[i] for i in idx_in_clip]
+            c_reps_s = [all_reps_s[i] for i in idx_in_clip]
+            c_turns = [all_turns[i] for i in idx_in_clip]
+            with np.errstate(all="ignore"):
+                c_med = np.nanmedian(c_curves, axis=0)
+                c_wstd = np.nanstd(c_curves, axis=0, ddof=1) if len(idx_in_clip) >= 2 else None
+            clip_entries.append({
+                "clip_idx": c_idx,
+                "rep_indices": idx_in_clip,
+                "curves": c_curves,
+                "med": c_med,
+                "within_std": c_wstd,
+                "lift_med": float(np.median(c_lifts)),
+                "lower_med": float(np.median(c_lowers)),
+                "rep_med": float(np.median(c_reps_s)),
+                "turn_med": float(np.median(c_turns)),
+                "lift_std": float(np.std(c_lifts, ddof=1)) if len(c_lifts) >= 2 else None,
+                "lower_std": float(np.std(c_lowers, ddof=1)) if len(c_lowers) >= 2 else None,
+            })
+
+    # Stage 4: Final hierarchical canonical stats (median-of-medians + mean within-clip std)
+    surviving_rep_indices = np.concatenate([e["rep_indices"] for e in clip_entries])
+    clean_curves = raw_curves[surviving_rep_indices]
+    clean_lifts = [all_lifts[i] for i in surviving_rep_indices]
+    clean_lowers = [all_lowers[i] for i in surviving_rep_indices]
+    clean_reps_s = [all_reps_s[i] for i in surviving_rep_indices]
+    clean_turns = [all_turns[i] for i in surviving_rep_indices]
     n_clean = int(clean_curves.shape[0])
+    n_clean_clips = len(clip_entries)
 
-    with np.errstate(all="ignore"):
-        canonical_curve = np.nanmedian(clean_curves, axis=0)
-        canonical_mean = np.nanmean(clean_curves, axis=0)
-        canonical_std = np.nanstd(clean_curves, axis=0) if n_clean >= 2 else np.zeros_like(canonical_curve)
-        canonical_p10 = np.nanpercentile(clean_curves, 10, axis=0)
-        canonical_p90 = np.nanpercentile(clean_curves, 90, axis=0)
+    if n_clean_clips >= 2:
+        clean_clip_meds = np.stack([e["med"] for e in clip_entries], axis=0)
+        valid_within_stds = [e["within_std"] for e in clip_entries if e["within_std"] is not None]
+        with np.errstate(all="ignore"):
+            canonical_curve = np.nanmedian(clean_clip_meds, axis=0)
+            canonical_mean = np.nanmean(clean_clip_meds, axis=0)
+            canonical_std = np.nanstd(clean_curves, axis=0)
+            canonical_within_std = (
+                np.nanmean(np.stack(valid_within_stds, axis=0), axis=0)
+                if valid_within_stds
+                else canonical_std
+            )
+            env_source = clean_clip_meds if n_clean_clips >= 3 else clean_curves
+            canonical_p10 = np.nanpercentile(env_source, 10, axis=0)
+            canonical_p90 = np.nanpercentile(env_source, 90, axis=0)
+
+        turn_idx = int(np.clip(round(float(np.median([e["turn_med"] for e in clip_entries]))), 5, CURVE_LEN - 6))
+        avg_lift = max(0.2, float(np.median([e["lift_med"] for e in clip_entries])))
+        avg_lower = max(0.2, float(np.median([e["lower_med"] for e in clip_entries])))
+        avg_rep = max(0.8, float(np.median([e["rep_med"] for e in clip_entries])))
+        valid_lift_stds = [e["lift_std"] for e in clip_entries if e["lift_std"] is not None]
+        valid_lower_stds = [e["lower_std"] for e in clip_entries if e["lower_std"] is not None]
+        lift_std_s = float(np.mean(valid_lift_stds)) if valid_lift_stds else float(np.std(clean_lifts))
+        lower_std_s = float(np.mean(valid_lower_stds)) if valid_lower_stds else float(np.std(clean_lowers))
+    else:
+        with np.errstate(all="ignore"):
+            canonical_curve = np.nanmedian(clean_curves, axis=0)
+            canonical_mean = np.nanmean(clean_curves, axis=0)
+            canonical_std = (
+                np.nanstd(clean_curves, axis=0, ddof=1)
+                if n_clean >= 2
+                else np.zeros_like(canonical_curve)
+            )
+            canonical_within_std = canonical_std
+            canonical_p10 = np.nanpercentile(clean_curves, 10, axis=0)
+            canonical_p90 = np.nanpercentile(clean_curves, 90, axis=0)
+
+        turn_idx = int(np.clip(round(float(np.median(clean_turns))), 5, CURVE_LEN - 6))
+        avg_lift = max(0.2, float(np.median(clean_lifts)))
+        avg_lower = max(0.2, float(np.median(clean_lowers)))
+        avg_rep = max(0.8, float(np.median(clean_reps_s)))
+        lift_std_s = float(np.std(clean_lifts, ddof=1)) if n_clean >= 2 else 0.0
+        lower_std_s = float(np.std(clean_lowers, ddof=1)) if n_clean >= 2 else 0.0
 
     weights = _compute_feature_weights(canonical_curve)
 
@@ -542,10 +781,6 @@ def train_exercise_standard(
             w_mean_std = float(np.average(per_joint_std, weights=per_joint_w))
             tolerance_deg = float(np.clip(1.8 * w_mean_std + 6.0, 8.0, 22.0))
 
-    turn_idx = int(np.clip(round(float(np.median(clean_turns))), 5, CURVE_LEN - 6))
-    avg_lift = max(0.2, float(np.median(clean_lifts)))
-    avg_lower = max(0.2, float(np.median(clean_lowers)))
-    avg_rep = max(0.8, float(np.median(clean_reps_s)))
     min_gap_s = float(np.clip(0.5 * avg_rep, 0.8, 2.5))
     min_range_cm = float(np.clip(np.median(all_min_ranges), 8.0, 35.0))
 
@@ -554,6 +789,7 @@ def train_exercise_standard(
     for f, j_name in enumerate(FEATURE_NAMES):
         col = canonical_curve[:, f]
         std_col = canonical_std[:, f]
+        wstd_col = canonical_within_std[:, f]
         if np.isfinite(col).any():
             joint_stats[j_name] = sanitize_json({
                 "weight": float(weights[f]),
@@ -564,19 +800,21 @@ def train_exercise_standard(
                 "max_deg": float(np.nanmax(col)),
                 "rom_deg": float(np.nanmax(col) - np.nanmin(col)),
                 "mean_std_deg": float(np.nanmean(std_col)) if np.isfinite(std_col).any() else 0.0,
+                "within_std_deg": float(np.nanmean(wstd_col)) if np.isfinite(wstd_col).any() else 0.0,
             })
         else:
             joint_stats[j_name] = sanitize_json({
                 "weight": 0.0,
                 "start_deg": None, "turning_point_deg": None, "lockout_deg": None,
-                "min_deg": None, "max_deg": None, "rom_deg": None, "mean_std_deg": None,
+                "min_deg": None, "max_deg": None, "rom_deg": None,
+                "mean_std_deg": None, "within_std_deg": None,
             })
 
     tempo_stats = sanitize_json({
         "avg_lift_s": avg_lift,
-        "lift_std_s": float(np.std(clean_lifts)) if n_clean >= 2 else 0.0,
+        "lift_std_s": lift_std_s,
         "avg_lower_s": avg_lower,
-        "lower_std_s": float(np.std(clean_lowers)) if n_clean >= 2 else 0.0,
+        "lower_std_s": lower_std_s,
         "avg_rep_s": avg_rep,
         "lower_to_lift_ratio": avg_lower / max(0.2, avg_lift),
     })
@@ -633,4 +871,7 @@ def train_exercise_standard(
         trained_at=now_iso,
         truth_tier=truth_tier,
         canonical_mean=sanitize_json(canonical_mean),
+        canonical_within_std=sanitize_json(canonical_within_std),
+        ref_clip_count=n_clean_clips,
+        clip_outliers_removed=clip_outliers_removed,
     )
