@@ -84,7 +84,16 @@ object CleaningAndAngles {
         return odd.coerceIn(5, 9)
     }
 
-    /** Clean track: drop low-conf keypoints, linear-interpolate gaps, SavGol smooth (2D + optional 3D). */
+    /**
+     * Longest occlusion (seconds) clean() will bridge by interpolation.
+     * Beyond this the joint stays NaN: a multi-second gap is missing
+     * motion, not data, and downstream scoring must see it as
+     * not-measured instead of grading fabricated positions. Edge gaps
+     * (before first / after last sighting) are never held/extrapolated.
+     */
+    const val MAX_INTERP_GAP_S = 0.5
+
+    /** Clean track: drop low-conf keypoints, interpolate only short gaps, SavGol smooth (2D + optional 3D). */
     fun clean(tr: PoseTrack, minConf: Double = 0.3, smoothWindow: Int = -1): PoseTrack {
         val win = if (smoothWindow <= 0) adaptiveSmoothWindow(tr.meta.fps) else smoothWindow
         val tCount = tr.size
@@ -108,17 +117,18 @@ object CleaningAndAngles {
                 }
             }
         }
+        val maxGap = maxOf(1, (MAX_INTERP_GAP_S * tr.meta.fps).roundToInt())
         for (j in 0 until 17) {
-            val ix = interpAndSmooth(DoubleArray(tCount) { cx[it][j] }, win)
-            val iy = interpAndSmooth(DoubleArray(tCount) { cy[it][j] }, win)
+            val ix = interpShortGapsAndSmooth(DoubleArray(tCount) { cx[it][j] }, maxGap, win)
+            val iy = interpShortGapsAndSmooth(DoubleArray(tCount) { cy[it][j] }, maxGap, win)
             for (t in 0 until tCount) {
                 cx[t][j] = ix[t]
                 cy[t][j] = iy[t]
             }
             if (has3d) {
-                val iwx = interpAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, win)
-                val iwy = interpAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, win)
-                val iwz = interpAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, win)
+                val iwx = interpShortGapsAndSmooth(DoubleArray(tCount) { cwx!![it][j] }, maxGap, win)
+                val iwy = interpShortGapsAndSmooth(DoubleArray(tCount) { cwy!![it][j] }, maxGap, win)
+                val iwz = interpShortGapsAndSmooth(DoubleArray(tCount) { cwz!![it][j] }, maxGap, win)
                 for (t in 0 until tCount) {
                     cwx!![t][j] = iwx[t]
                     cwy!![t][j] = iwy[t]
@@ -127,29 +137,6 @@ object CleaningAndAngles {
             }
         }
         return PoseTrack(tr.meta, cx, cy, tr.conf, tr.valid, cwx, cwy, cwz)
-    }
-
-    private fun interpAndSmooth(arr: DoubleArray, smoothWindow: Int): DoubleArray {
-        val n = arr.size
-        val okIdx = ArrayList<Int>()
-        for (i in 0 until n) if (arr[i].isFinite()) okIdx.add(i)
-        if (okIdx.size < 5) return arr
-        val out = DoubleArray(n)
-        var ptr = 0
-        for (i in 0 until n) {
-            if (i <= okIdx.first()) {
-                out[i] = arr[okIdx.first()]
-            } else if (i >= okIdx.last()) {
-                out[i] = arr[okIdx.last()]
-            } else {
-                while (ptr + 1 < okIdx.size && okIdx[ptr + 1] < i) ptr++
-                val i0 = okIdx[ptr]
-                val i1 = okIdx[ptr + 1]
-                val frac = (i - i0).toDouble() / (i1 - i0).toDouble()
-                out[i] = arr[i0] + frac * (arr[i1] - arr[i0])
-            }
-        }
-        return if (n > smoothWindow) savgolSmooth(out, smoothWindow) else out
     }
 
     /**

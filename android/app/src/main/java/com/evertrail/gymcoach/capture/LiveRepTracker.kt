@@ -14,7 +14,23 @@ import com.evertrail.gymcoach.video.BenchmarkMetrics
 import com.evertrail.gymcoach.video.WorkoutRunOutput
 import kotlin.math.hypot
 
+/**
+ * Accumulates live pose frames and estimates reps on the fly.
+ *
+ * Threading: addFrame runs on the camera analyzer thread while
+ * reset/finish/liveRepCount are called from the main thread, so every
+ * public entry point is serialized on [lock]. finish() snapshots the
+ * track under the lock and runs the (slow) analysis outside it, so a
+ * concurrent reset can neither corrupt the snapshot nor block on scoring.
+ *
+ * Bounds: at most [MAX_FRAMES] frames are retained (further frames are
+ * dropped, keeping the start of the set) so a forgotten recording cannot
+ * grow memory without limit; live estimation downsamples long tracks to
+ * at most [MAX_ESTIMATE_POINTS] height samples so its cost stays flat
+ * instead of growing quadratically with set length.
+ */
 class LiveRepTracker {
+    private val lock = Any()
     private val xs = ArrayList<DoubleArray>()
     private val ys = ArrayList<DoubleArray>()
     private val cs = ArrayList<DoubleArray>()
@@ -28,12 +44,13 @@ class LiveRepTracker {
     private var imgH = 0
     private var poseNsTotal = 0L
 
+    @Volatile
     var liveRepCount: Int = 0
         private set
 
-    val frameCount: Int get() = xs.size
+    val frameCount: Int get() = synchronized(lock) { xs.size }
 
-    fun reset() {
+    fun reset() = synchronized(lock) {
         xs.clear(); ys.clear(); cs.clear(); valids.clear()
         wxs.clear(); wys.clear(); wzs.clear()
         timestampsMs.clear()
@@ -41,6 +58,12 @@ class LiveRepTracker {
         imgW = 0; imgH = 0
         poseNsTotal = 0L
         liveRepCount = 0
+    }
+
+    companion object {
+        /** ~6 min at 30 fps / ~3 min at 60 fps of retained frames. */
+        const val MAX_FRAMES = 10_800
+        const val MAX_ESTIMATE_POINTS = 1_800
     }
 
     fun addFrame(
@@ -52,7 +75,8 @@ class LiveRepTracker {
         preset: ExercisePreset,
         heightCm: Double,
         profile: BodyProfile?
-    ): Int {
+    ): Int = synchronized(lock) {
+        if (xs.size >= MAX_FRAMES) return liveRepCount
         this.imgW = imgW
         this.imgH = imgH
         poseNsTotal += poseNs
@@ -112,30 +136,36 @@ class LiveRepTracker {
             if (cs[t][jIdx] < 0.3 || !ys[t][jIdx].isFinite()) Double.NaN
             else (imgH - ys[t][jIdx]) * cmPerPx
         }
+        // Bound estimation cost on long sets: stride-sample the height
+        // series to at most MAX_ESTIMATE_POINTS and scale fps to match.
+        val stride = maxOf(1, (n + MAX_ESTIMATE_POINTS - 1) / MAX_ESTIMATE_POINTS)
+        val hSampled = if (stride == 1) hCm else DoubleArray((n + stride - 1) / stride) { hCm[it * stride] }
+        val fpsSampled = approxFps / stride
+        val m = hSampled.size
         val okIdx = ArrayList<Int>()
-        for (i in 0 until n) if (hCm[i].isFinite()) okIdx.add(i)
+        for (i in 0 until m) if (hSampled[i].isFinite()) okIdx.add(i)
         if (okIdx.size < 5) return liveRepCount
 
-        val filled = DoubleArray(n)
+        val filled = DoubleArray(m)
         var ptr = 0
-        for (i in 0 until n) {
+        for (i in 0 until m) {
             if (i <= okIdx.first()) {
-                filled[i] = hCm[okIdx.first()]
+                filled[i] = hSampled[okIdx.first()]
             } else if (i >= okIdx.last()) {
-                filled[i] = hCm[okIdx.last()]
+                filled[i] = hSampled[okIdx.last()]
             } else {
                 while (ptr + 1 < okIdx.size && okIdx[ptr + 1] < i) ptr++
                 val i0 = okIdx[ptr]
                 val i1 = okIdx[ptr + 1]
                 val frac = (i - i0).toDouble() / (i1 - i0).toDouble()
-                filled[i] = hCm[i0] + frac * (hCm[i1] - hCm[i0])
+                filled[i] = hSampled[i0] + frac * (hSampled[i1] - hSampled[i0])
             }
         }
         val smoothed = CleaningAndAngles.savgolSmooth(
             filled,
-            window = CleaningAndAngles.adaptiveSmoothWindow(approxFps)
+            window = CleaningAndAngles.adaptiveSmoothWindow(fpsSampled)
         )
-        return Motion.findReps(smoothed, approxFps, preset.start, preset.minRangeCm, preset.minGapS).size
+        return Motion.findReps(smoothed, fpsSampled, preset.start, preset.minRangeCm, preset.minGapS).size
     }
 
     fun finish(
@@ -148,20 +178,27 @@ class LiveRepTracker {
         trainingStyle: TrainingStyle = TrainingStyle.BALANCED
     ): WorkoutRunOutput {
         val t0 = System.nanoTime()
-        val n = xs.size
-        val elapsedMs = if (n >= 2) (timestampsMs.last() - timestampsMs.first()).coerceAtLeast(1L) else 1000L
+        // Snapshot under lock; analysis below runs unlocked on the copy.
+        val snap = synchronized(lock) {
+            Snapshot(
+                xs.toTypedArray(), ys.toTypedArray(), cs.toTypedArray(),
+                valids.toBooleanArray(),
+                if (any3d) wxs.toTypedArray() else null,
+                if (any3d) wys.toTypedArray() else null,
+                if (any3d) wzs.toTypedArray() else null,
+                timestampsMs.firstOrNull(), timestampsMs.lastOrNull(),
+                imgW, imgH, poseNsTotal
+            )
+        }
+        val n = snap.x.size
+        val elapsedMs = if (n >= 2) ((snap.lastMs ?: 0L) - (snap.firstMs ?: 0L)).coerceAtLeast(1L) else 1000L
         val fps = if (n >= 2) ((n - 1) * 1000.0 / elapsedMs).coerceIn(10.0, 60.0) else 30.0
 
-        val meta = VideoMeta("live_camera", fps, imgW.coerceAtLeast(16), imgH.coerceAtLeast(16), n)
+        val meta = VideoMeta("live_camera", fps, snap.imgW.coerceAtLeast(16), snap.imgH.coerceAtLeast(16), n)
         val track = PoseTrack(
             meta = meta,
-            x = xs.toTypedArray(),
-            y = ys.toTypedArray(),
-            conf = cs.toTypedArray(),
-            valid = valids.toBooleanArray(),
-            wx = if (any3d) wxs.toTypedArray() else null,
-            wy = if (any3d) wys.toTypedArray() else null,
-            wz = if (any3d) wzs.toTypedArray() else null
+            x = snap.x, y = snap.y, conf = snap.conf, valid = snap.valid,
+            wx = snap.wx, wy = snap.wy, wz = snap.wz
         )
         val result = WorkoutAnalyzer.analyze(
             raw = track,
@@ -173,7 +210,7 @@ class LiveRepTracker {
         )
         val jsonStr = result.toJson().toString(2)
         val mathMs = (System.nanoTime() - t0) / 1_000_000
-        val poseMs = poseNsTotal / 1_000_000
+        val poseMs = snap.poseNsTotal / 1_000_000
         val bench = BenchmarkMetrics(
             backendLabel = backendLabel,
             activeAccel = activeAccel,
@@ -187,4 +224,12 @@ class LiveRepTracker {
         )
         return WorkoutRunOutput(bench, result, jsonStr, snapshots = emptyList())
     }
+
+    private class Snapshot(
+        val x: Array<DoubleArray>, val y: Array<DoubleArray>, val conf: Array<DoubleArray>,
+        val valid: BooleanArray,
+        val wx: Array<DoubleArray>?, val wy: Array<DoubleArray>?, val wz: Array<DoubleArray>?,
+        val firstMs: Long?, val lastMs: Long?,
+        val imgW: Int, val imgH: Int, val poseNsTotal: Long
+    )
 }

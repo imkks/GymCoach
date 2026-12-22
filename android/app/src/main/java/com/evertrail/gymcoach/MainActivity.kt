@@ -58,6 +58,7 @@ import com.evertrail.gymcoach.profile.BodyScanProcessor
 import com.evertrail.gymcoach.reference.CustomExerciseScreen
 import com.evertrail.gymcoach.trainer.ExerciseNotIdentifiedException
 import com.evertrail.gymcoach.trainer.Exercises
+import com.evertrail.gymcoach.ui.components.ActiveWorkoutDock
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
@@ -75,6 +76,7 @@ import com.evertrail.gymcoach.ui.screens.ProfileEngineLabScreen
 import com.evertrail.gymcoach.ui.screens.ProgressScreen
 import com.evertrail.gymcoach.ui.screens.TodayScreen
 import com.evertrail.gymcoach.ui.screens.SetAnalysisScreen
+import com.evertrail.gymcoach.ui.screens.StandardsLibraryScreen
 import com.evertrail.gymcoach.ui.theme.GymCoachTheme
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMotion
@@ -95,6 +97,7 @@ private enum class AppRoute {
     ACTIVE_WORKOUT,
     LIVE,
     CUSTOM,
+    STANDARDS,
     PROFILE,
     SET_ANALYSIS,
     CALCULATORS,
@@ -188,6 +191,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val activeWorkoutViewModel: ActiveWorkoutViewModel =
         viewModel(factory = ActiveWorkoutViewModel.factory(context))
     var showActiveWorkout by remember { mutableStateOf(false) }
+    val activeWorkoutState by activeWorkoutViewModel.state.collectAsStateWithLifecycle()
+    var showStandards by remember { mutableStateOf(false) }
 
     // Form <-> log link (Batch 4): persisted analyses are the source of
     // truth for badges/history; recentSets remains session UI only.
@@ -298,6 +303,21 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     exerciseId = resolvedExerciseId,
                     videoUri = videoUri
                 )
+            }
+        }
+        // Form-check from a set row (Phase 2): a finished analysis
+        // auto-completes its target set, which starts the rest timer
+        // (toggleComplete owns both). Only an explicit link can do
+        // this — standalone analyses never touch the workout — and
+        // an already-completed set is left alone, so re-running or
+        // re-picking can never toggle it back off.
+        val targetSetId = link?.setEntryId
+        if (targetSetId != null) {
+            val targetSet = activeWorkoutState.exercises
+                .flatMap { it.sets }
+                .firstOrNull { it.id == targetSetId }
+            if (targetSet != null && targetSet.completedAt == null) {
+                activeWorkoutViewModel.toggleComplete(targetSet)
             }
         }
         val id = nextRecordId++
@@ -474,8 +494,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
+    BackHandler(enabled = showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || showStandards || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
         when {
+            showStandards -> showStandards = false
             showLiveBodyScan -> showLiveBodyScan = false
             showCalculators -> showCalculators = false
             showBodyMetrics -> showBodyMetrics = false
@@ -508,6 +529,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         showCalculators -> AppRoute.CALCULATORS
         showBodyMetrics -> AppRoute.BODY_METRICS
         showActiveWorkout -> AppRoute.ACTIVE_WORKOUT
+        showStandards -> AppRoute.STANDARDS
         activeRecord != null -> AppRoute.SET_ANALYSIS
         showFormHistory && libraryState.selectedExercise != null -> AppRoute.FORM_HISTORY
         selectedTab == AppTab.LIBRARY && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
@@ -531,7 +553,21 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         containerColor = GymColors.Background,
         bottomBar = {
             if (showBottomBar) {
-                GymBottomNavBar(
+                androidx.compose.foundation.layout.Column {
+                    // Active-workout dock above the bottom nav: elapsed +
+                    // rest countdown stay visible on every tab, one tap
+                    // returns to the workout.
+                    val dockWorkout = activeWorkoutState.workout
+                    if (dockWorkout != null) {
+                        ActiveWorkoutDock(
+                            workoutName = dockWorkout.name,
+                            elapsedSec = activeWorkoutState.elapsedSec,
+                            restRunning = activeWorkoutState.rest.running,
+                            restRemainingSec = activeWorkoutState.rest.remainingSec,
+                            onResume = { showActiveWorkout = true }
+                        )
+                    }
+                    GymBottomNavBar(
                     selectedTab = selectedTab,
                     onSelectTab = { tab ->
                         activeAnalysisId = null
@@ -542,10 +578,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         showLiveBodyScan = false
                         showActiveWorkout = false
                         showFormHistory = false
+                        showStandards = false
                         pendingFormLink = null
                         selectedTab = tab
                     }
-                )
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -857,6 +895,16 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         )
                     }
 
+                    AppRoute.STANDARDS -> {
+                        StandardsLibraryScreen(
+                            heightCm = heightText.toDoubleOrNull() ?: 178.0,
+                            backendKind = backend,
+                            accelMode = accel,
+                            profile = bodyProfile,
+                            onBack = { showStandards = false }
+                        )
+                    }
+
                     AppRoute.CUSTOM -> {
                         CustomExerciseScreen(
                             heightCm = heightText.toDoubleOrNull() ?: 178.0,
@@ -1006,7 +1054,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onRerunLastVideo = { lastVideoUri?.let { runVideoAnalysis(it) } },
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id },
-                            onOpenCustom = { selectedTab = AppTab.CUSTOM }
+                            onOpenCustom = { selectedTab = AppTab.CUSTOM },
+                            onOpenStandards = { showStandards = true }
                         )
                     }
                 }

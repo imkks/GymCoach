@@ -8,6 +8,7 @@ import com.evertrail.gymcoach.trainer.Motion
 import com.evertrail.gymcoach.trainer.PoseTrack
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 object TemplateExtractor {
     const val CURVE_LEN = 50
@@ -128,9 +129,14 @@ object TemplateExtractor {
             lowerTimes.add((d1 - d0) / fps)
             repTimes.add((r.t1 - r.t0) / fps)
         }
-        val avgLiftS = liftTimes.average().coerceAtLeast(0.2)
-        val avgLowerS = lowerTimes.average().coerceAtLeast(0.2)
-        val avgRepS = repTimes.average().coerceAtLeast(0.8)
+        val avgLiftS = CleaningAndAngles.nanMedian(liftTimes.toDoubleArray()).takeIf { it.isFinite() }?.coerceAtLeast(0.2)
+            ?: liftTimes.average().coerceAtLeast(0.2)
+        val avgLowerS = CleaningAndAngles.nanMedian(lowerTimes.toDoubleArray()).takeIf { it.isFinite() }?.coerceAtLeast(0.2)
+            ?: lowerTimes.average().coerceAtLeast(0.2)
+        val avgRepS = CleaningAndAngles.nanMedian(repTimes.toDoubleArray()).takeIf { it.isFinite() }?.coerceAtLeast(0.8)
+            ?: repTimes.average().coerceAtLeast(0.8)
+        val liftStdS = sampleStd(liftTimes.toDoubleArray())
+        val lowerStdS = sampleStd(lowerTimes.toDoubleArray())
         val minGapS = (0.5 * avgRepS).coerceIn(0.8, 2.5)
         val start = reps[0].start
 
@@ -141,6 +147,24 @@ object TemplateExtractor {
         val canonical = Array(CURVE_LEN) { k ->
             DoubleArray(FEATURE_NAMES.size) { f ->
                 CleaningAndAngles.nanMedian(DoubleArray(resampledReps.size) { r -> resampledReps[r][k][f] })
+            }
+        }
+
+        // Statistical spread across this clip's reps, so self-recorded
+        // templates get z-scores too (within = std here: one lifter).
+        val canonicalStd = Array(CURVE_LEN) { k ->
+            DoubleArray(FEATURE_NAMES.size) { f ->
+                sampleStd(DoubleArray(resampledReps.size) { r -> resampledReps[r][k][f] }) ?: 0.0
+            }
+        }
+        val canonicalP10 = Array(CURVE_LEN) { k ->
+            DoubleArray(FEATURE_NAMES.size) { f ->
+                CleaningAndAngles.nanPercentile(DoubleArray(resampledReps.size) { r -> resampledReps[r][k][f] }, 10.0)
+            }
+        }
+        val canonicalP90 = Array(CURVE_LEN) { k ->
+            DoubleArray(FEATURE_NAMES.size) { f ->
+                CleaningAndAngles.nanPercentile(DoubleArray(resampledReps.size) { r -> resampledReps[r][k][f] }, 90.0)
             }
         }
 
@@ -197,7 +221,23 @@ object TemplateExtractor {
             requiredJoints = reqJoints,
             toleranceDeg = toleranceDeg.coerceIn(8.0, 25.0),
             refRepCount = reps.size,
-            turningPointIdx = turningPointIdx
+            turningPointIdx = turningPointIdx,
+            truthTier = "user_recorded",
+            refClipCount = 1,
+            canonicalStd = canonicalStd,
+            canonicalWithinStd = canonicalStd,
+            canonicalP10 = canonicalP10,
+            canonicalP90 = canonicalP90,
+            liftStdS = liftStdS,
+            lowerStdS = lowerStdS
         )
+    }
+
+    private fun sampleStd(values: DoubleArray): Double? {
+        val finite = values.filter { it.isFinite() }
+        if (finite.size < 2) return null
+        val mean = finite.average()
+        val sumSq = finite.sumOf { (it - mean) * (it - mean) }
+        return sqrt(sumSq / (finite.size - 1))
     }
 }
