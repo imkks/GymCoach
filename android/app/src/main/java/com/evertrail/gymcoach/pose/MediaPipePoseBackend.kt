@@ -67,6 +67,18 @@ class MediaPipePoseBackend(
     private var slotIdx = 0
     private var heldMpImage: MPImage? = null
 
+    // Letterbox padding geometry of the most recent inference frame.
+    // BlazePose crops an ROI around the detected person; joints near the
+    // frame edge (ankles cut off by a high camera, knees at the bottom
+    // of frame) sit at the ROI boundary and get low visibility / jitter,
+    // especially with the Heavy model. Padding the input gives the ROI
+    // room to expand past the body. Coordinates are un-projected in
+    // extract() so callers still see original-frame pixels.
+    private var padX = 0
+    private var padY = 0
+    private var paddedW = 0
+    private var paddedH = 0
+
     init {
         val bytes = modelFile.readBytes()
         val buf = ByteBuffer.allocateDirect(bytes.size).apply {
@@ -135,8 +147,15 @@ class MediaPipePoseBackend(
     }
 
     private fun copyIntoPingPongSlot(source: Bitmap): Bitmap {
-        val w = source.width.coerceAtLeast(16)
-        val h = source.height.coerceAtLeast(16)
+        val sw = source.width.coerceAtLeast(16)
+        val sh = source.height.coerceAtLeast(16)
+        // 10% margin on every side (see padX comment).
+        padX = (sw * 0.10).toInt()
+        padY = (sh * 0.10).toInt()
+        val w = sw + 2 * padX
+        val h = sh + 2 * padY
+        paddedW = w
+        paddedH = h
         val existing = pingPong[slotIdx]
         val slot = if (existing != null && !existing.isRecycled && existing.width == w && existing.height == h) {
             existing
@@ -146,7 +165,14 @@ class MediaPipePoseBackend(
             createBitmap(w, h, Bitmap.Config.ARGB_8888).also { pingPong[slotIdx] = it }
         }
         val canvas = pingPongCanvas[slotIdx] ?: Canvas(slot).also { pingPongCanvas[slotIdx] = it }
-        canvas.drawBitmap(source, Rect(0, 0, source.width, source.height), Rect(0, 0, w, h), null)
+        // Edge-replicate the border rows/columns into the margin instead
+        // of leaving black bars: a hard black edge reads as a silhouette
+        // boundary to the detector, replicated background does not.
+        canvas.drawBitmap(source, Rect(0, 0, source.width, 1), Rect(0, 0, w, padY), null)
+        canvas.drawBitmap(source, Rect(0, source.height - 1, source.width, source.height), Rect(0, padY + sh, w, h), null)
+        canvas.drawBitmap(source, Rect(0, 0, 1, source.height), Rect(0, padY, padX, padY + sh), null)
+        canvas.drawBitmap(source, Rect(source.width - 1, 0, source.width, source.height), Rect(padX + sw, padY, w, padY + sh), null)
+        canvas.drawBitmap(source, Rect(0, 0, source.width, source.height), Rect(padX, padY, padX + sw, padY + sh), null)
         slotIdx = 1 - slotIdx
         return slot
     }
@@ -201,15 +227,18 @@ class MediaPipePoseBackend(
             )
         }
         val lm = poses[0]
-        val w = bitmap.width.toDouble()
-        val h = bitmap.height.toDouble()
+        // Landmarks are normalized to the padded frame; un-project back
+        // to original-frame pixels (may legitimately fall slightly
+        // outside the frame for estimated out-of-frame joints).
+        val w = paddedW.toDouble()
+        val h = paddedH.toDouble()
         val xs = DoubleArray(17)
         val ys = DoubleArray(17)
         val cs = DoubleArray(17)
         for (i in 0 until 17) {
             val pt = lm[MAP[i]]
-            xs[i] = pt.x() * w
-            ys[i] = pt.y() * h
+            xs[i] = pt.x() * w - padX
+            ys[i] = pt.y() * h - padY
             cs[i] = pt.visibility().orElse(1.0f).toDouble()
         }
         val worldPoses = res.worldLandmarks()

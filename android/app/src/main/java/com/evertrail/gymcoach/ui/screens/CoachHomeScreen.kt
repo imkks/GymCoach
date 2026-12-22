@@ -64,6 +64,7 @@ fun CoachHomeScreen(
     onOpenBodyScan: () -> Unit,
     onOpenSet: (Long) -> Unit,
     onOpenCustom: () -> Unit = {},
+    onOpenStandards: () -> Unit = {},
     modifier: Modifier = Modifier,
     hasLastVideo: Boolean = false,
     onRerunLastVideo: () -> Unit = {}
@@ -238,6 +239,13 @@ fun CoachHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                TextButton(
+                    onClick = onOpenStandards,
+                    enabled = !analyzing,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Reference standards")
+                }
                 TextButton(
                     onClick = onOpenCustom,
                     enabled = !analyzing,

@@ -34,6 +34,7 @@ object LlmCoachClient {
         - Give at most three fixes, ordered by importance, each with one cue the person can say to themselves and one drill.
         - Group related problems into one cause.
         - If not_measured has items, explicitly note in not_measured_note what could not be measured and why (never guess them).
+        - When trait_comparisons is present, prioritize traits with large |z_score| or outside [ref_p10, ref_p90] and compare the user's set median (user_median) against the reference median (ref_median).
         - If warnings say tracking or camera angle was poor, explain how that limits certainty.
         - Do not diagnose pain or injury and do not claim to prevent injury.
         - Reply with ONE valid JSON object and nothing else, using keys:
@@ -84,6 +85,7 @@ object LlmCoachClient {
             put("profile_used", workoutJson.opt("profile_used"))
             put("anatomy_adjustments", workoutJson.opt("anatomy_adjustments") ?: JSONArray())
             put("set", workoutJson.opt("set"))
+            workoutJson.optJSONArray("trait_comparisons")?.let { put("trait_comparisons", it) }
             put("not_measured", workoutJson.opt("not_measured") ?: JSONArray())
             put("warnings", workoutJson.opt("warnings") ?: JSONArray())
             put("reps", slimReps)

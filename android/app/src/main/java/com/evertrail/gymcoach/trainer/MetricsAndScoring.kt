@@ -97,6 +97,11 @@ object WorkoutAnalyzer {
 
         val fps = tr.meta.fps
         val visFracs = jointVisibility(tr, side, preset.view, minConf)
+        // Required joints gate scoring outright: without them the preset's
+        // checks cannot be judged, so reps may still be counted but no
+        // confident score/cue is produced (never renormalize over whatever
+        // happened to be visible, e.g. tempo-only on a cropped squat).
+        val hiddenRequired = preset.requiredJoints.filter { (visFracs[it] ?: 0.0) < JOINT_VISIBLE_MIN_FRAC }
         val hiddenOptional = preset.optionalJoints.filter { (visFracs[it] ?: 0.0) < JOINT_VISIBLE_MIN_FRAC }.toSet()
         val maskedMetrics = HashMap<String, String>()
         for (j in hiddenOptional) {
@@ -118,15 +123,26 @@ object WorkoutAnalyzer {
             preset.minRangeCm
         }
         val reps = Motion.findReps(s.h, fps, preset.start, effectiveMinRangeCm, preset.minGapS)
-        val scored = reps.map { rep ->
+        val rawScored = reps.map { rep ->
             val m = repMetrics(s, rep, fps).toMutableMap()
             maskedMetrics.keys.forEach { mk -> m[mk] = Double.NaN }
             scoreRep(rep, m, preset.items)
         }
+        val scored = if (hiddenRequired.isEmpty()) rawScored else rawScored.map { r ->
+            r.copy(
+                items = r.items.map { it.copy(value = null, score = null, passed = null, fix = null) },
+                score = null, topFix = null, topItem = null
+            )
+        }
 
         val notMeasured = ArrayList<NotMeasuredItem>()
         for (spec in preset.items) {
-            val reason = maskedMetrics[spec.metric]
+            val reason = if (hiddenRequired.isNotEmpty()) {
+                "Required joint(s) not visible enough to score: " +
+                    hiddenRequired.joinToString(", ") { j -> "$j (${((visFracs[j] ?: 0.0) * 100).roundToInt()}% of frames)" }
+            } else {
+                maskedMetrics[spec.metric]
+            }
             val allNull = scored.isNotEmpty() && scored.all { r ->
                 r.items.firstOrNull { it.id == spec.id }?.value == null
             }
@@ -478,12 +494,18 @@ object WorkoutAnalyzer {
             num += spec.weight * sc
             den += spec.weight
         }
-        val score = if (den > 0) (100.0 * num / den).roundToInt() else null
+        // Coverage floor: if less than half the check weight was actually
+        // measured, a renormalized score would be a confident number built
+        // on a minority of the checks — report not-measured instead.
+        val totalWeight = items.sumOf { it.weight }
+        val score = if (den > 0 && totalWeight > 0 && den >= 0.5 * totalWeight) {
+            (100.0 * num / den).roundToInt()
+        } else null
         val top = rows.filter { it.passed == false }.maxByOrNull { it.weight * (1.0 - (it.score ?: 0.0)) }
         return ScoredRep(rep, metrics, rows, score, top?.fix, top?.id)
     }
 
-    private fun summarizeSet(scored: List<ScoredRep>): SetSummary {
+    internal fun summarizeSet(scored: List<ScoredRep>): SetSummary {
         if (scored.isEmpty()) return SetSummary(null, null, 0, null, null, null)
         val scores = scored.mapNotNull { it.score }
         val counts = HashMap<String, Int>()
@@ -502,8 +524,12 @@ object WorkoutAnalyzer {
         val repeated = if (topEntry != null && topEntry.value >= maxOf(2, ceil(0.5 * scored.size).toInt())) {
             RepeatedMistake(topEntry.key, labels[topEntry.key]!!, topEntry.value, scored.size, fixes[topEntry.key]!!)
         } else null
-        val best = scores.indices.maxByOrNull { scores[it] }?.plus(1)
-        val worst = scores.indices.minByOrNull { scores[it] }?.plus(1)
+        // Indices into the actual rep list (1-based), skipping null-score
+        // reps — not positions within the compacted non-null score list.
+        val best = scored.indices.filter { scored[it].score != null }
+            .maxByOrNull { scored[it].score!! }?.plus(1)
+        val worst = scored.indices.filter { scored[it].score != null }
+            .minByOrNull { scored[it].score!! }?.plus(1)
         val avg = if (scores.isNotEmpty()) scores.average().roundToInt() else null
         val fixFirst = repeated?.exampleFix ?: scored.firstNotNullOfOrNull { it.topFix }
         val peakSpeeds = scored.mapNotNull { r ->

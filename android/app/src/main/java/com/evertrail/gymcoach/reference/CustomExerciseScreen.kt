@@ -602,6 +602,17 @@ fun CustomExerciseScreen(
                     )
                 }
 
+                // Z-score trait bars when the template carries reference
+                // spread (bundled standards / stats-aware templates);
+                // self-recorded templates without stats keep diff bars.
+                val hasZTraits = dtw.traitComparisons.any { it.zScore != null }
+                if (hasZTraits) {
+                    ZScoreTraitBars(
+                        traits = dtw.traitComparisons,
+                        rmsZScore = dtw.rmsZScore
+                    )
+                }
+
                 // Phase-by-Phase Angle Diff Bars
                 val representativeDiffs = remember(dtw) {
                     dtw.reps.flatMap { it.keyDiffs }
@@ -611,7 +622,7 @@ fun CustomExerciseScreen(
                         .sortedByDescending { abs(it.diffDeg) }
                         .take(4)
                 }
-                if (representativeDiffs.isNotEmpty()) {
+                if (!hasZTraits && representativeDiffs.isNotEmpty()) {
                     Text(
                         text = "Phase-by-Phase Angle Diff",
                         style = MaterialTheme.typography.titleMedium,
