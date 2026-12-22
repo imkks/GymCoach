@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodySegment
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymTokens
@@ -244,6 +245,9 @@ fun BodyScanScreen(
                 value = heightText,
                 onValueChange = onHeightChange,
                 label = { Text("Your Height (cm)") },
+                supportingText = {
+                    Text("Ratios are measured from your scan; cm values are scaled by the height you enter.")
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 textStyle = GymMono.Medium.copy(color = GymColors.OnSurface),
@@ -306,6 +310,38 @@ fun BodyScanScreen(
                         style = GymMono.Medium,
                         color = GymColors.OnSurface
                     )
+                }
+                if (bodyProfile != null) {
+                    val prof = bodyProfile
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (prof.qualityScore.isFinite()) {
+                                "Scan quality: ${prof.qualityLabel} (${prof.qualityScore.toInt()}/100) · " +
+                                    "${prof.measuredCount}/${BodySegment.ALL.size} segments measured from scan"
+                            } else {
+                                "Saved before scan-quality tracking; rescan to see measured vs estimated segments."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                        if (prof.assumedSegments.isNotEmpty()) {
+                            Text(
+                                text = "Estimated from average (not measured): " +
+                                    prof.assumedSegments.joinToString(", ") { BodySegment.label(it) },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GymColors.OnSurfaceVariant
+                            )
+                        }
+                        prof.warnings
+                            .filterNot { it.startsWith("Estimated from average") }
+                            .forEach { warning ->
+                                StatusBanner(
+                                    text = warning,
+                                    tone = BannerTone.WARNING,
+                                    icon = GymIcons.CustomTune
+                                )
+                            }
+                    }
                 }
                 AnimatedVisibility(
                     visible = bodyProfile != null,

@@ -50,7 +50,7 @@ import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.TelemetryLabel
-import com.evertrail.gymcoach.ui.components.TierBadge
+import com.evertrail.gymcoach.ui.components.ExerciseCapabilityBadge
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 
@@ -299,7 +299,7 @@ private fun ExercisePickerRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TierBadge(formTier = exercise.formTier)
+                    ExerciseCapabilityBadge(slug = exercise.slug, formPresetKey = exercise.formPresetKey)
                     if (exercise.isFavorite) {
                         TelemetryLabel(
                             text = "★ Favorite",

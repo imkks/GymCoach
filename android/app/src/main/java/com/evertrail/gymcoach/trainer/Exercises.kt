@@ -1,6 +1,7 @@
 package com.evertrail.gymcoach.trainer
 
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodySegment
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
@@ -302,8 +303,11 @@ object Exercises {
         profile: BodyProfile?
     ): Pair<Map<String, ExercisePreset>, List<String>> {
         if (profile == null) return presets to emptyList()
+        // Femur/torso adjustments only from measured segments; an assumed
+        // (population-average) thigh/torso must not shift form thresholds.
         val ratio = profile.thighToTorso
-        val delta = (ratio - 0.85).coerceIn(-0.15, 0.25)
+        val ratioMeasured = profile.isMeasured(BodySegment.THIGH) && profile.isMeasured(BodySegment.TORSO)
+        val delta = if (ratioMeasured) (ratio - 0.85).coerceIn(-0.15, 0.25) else 0.0
 
         val out = LinkedHashMap<String, ExercisePreset>(presets)
         val notes = ArrayList<String>()
@@ -338,7 +342,8 @@ object Exercises {
         }
 
         val armLen = profile.upperArmCm + profile.forearmCm
-        if (armLen.isFinite() && armLen > 20.0) {
+        val armMeasured = profile.isMeasured(BodySegment.UPPER_ARM) && profile.isMeasured(BodySegment.FOREARM)
+        if (armMeasured && armLen.isFinite() && armLen > 20.0) {
             val armScale = (armLen / 59.0).coerceIn(0.80, 1.25)
             if (abs(armScale - 1.0) >= 0.05) {
                 for (exKey in listOf("curl", "press", "lateral_raise")) {

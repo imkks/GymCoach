@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -17,6 +18,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +34,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,7 +67,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
 
-private const val FULL_COUNTDOWN_MS = 2000L
 private const val FULL_FRONT_MS = 2500L
 private const val FULL_SIDE_MS = 2500L
 private const val SPLIT_CAPTURE_MS = 3500L
@@ -179,7 +182,7 @@ fun LiveBodyScanScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "The live body scan measures bone-length ratios locally on your phone. No photos or videos are saved.",
+                text = "The live body scan measures bone-length ratios locally on your phone; cm values are scaled by the height you entered. No photos or videos are saved.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -217,6 +220,8 @@ fun LiveBodyScanScreen(
     var phaseStartMs by remember { mutableLongStateOf(0L) }
     var phaseProgress by remember { mutableFloatStateOf(0f) }
     var capturedFrames by remember { mutableIntStateOf(0) }
+    var countdownElapsedMs by remember { mutableLongStateOf(0L) }
+    var countdownForLower by remember { mutableStateOf(false) }
     var latestFrame by remember { mutableStateOf<PoseFrame?>(null) }
     var frameW by remember { mutableIntStateOf(0) }
     var frameH by remember { mutableIntStateOf(0) }
@@ -309,25 +314,45 @@ fun LiveBodyScanScreen(
         }
     }
 
+    fun cancelScan() {
+        phase = ScanPhase.IDLE
+        phaseProgress = 0f
+        countdownElapsedMs = 0L
+        countdownForLower = false
+        primaryBuf.clear()
+        lowerBuf.clear()
+        capturedFrames = 0
+    }
+
     fun startScan() {
+        if (phase != ScanPhase.IDLE) return
         errorMsg = null
         primaryBuf.clear()
         lowerBuf.clear()
         capturedFrames = 0
         phaseProgress = 0f
+        countdownElapsedMs = 0L
+        countdownForLower = false
         phaseStartMs = SystemClock.elapsedRealtime()
         phase = ScanPhase.COUNTDOWN
-        speak(if (splitMode) "Get ready for upper body scan" else "Step into full view")
+        speak(if (splitMode) "Get ready for upper body scan" else "Step back into full view")
     }
 
     fun startLowerSplit() {
+        if (phase != ScanPhase.SPLIT_WAIT_LOWER) return
         errorMsg = null
         lowerBuf.clear()
         phaseProgress = 0f
+        countdownElapsedMs = 0L
+        countdownForLower = true
         phaseStartMs = SystemClock.elapsedRealtime()
-        phase = ScanPhase.SPLIT_LOWER
-        speak("Capturing lower body")
+        phase = ScanPhase.COUNTDOWN
+        speak("Step back for lower body scan")
     }
+
+    // Back during the countdown cancels back to ready instead of leaving the screen,
+    // so a mistap doesn't lose the setup. Rotation recreates state -> clean IDLE.
+    BackHandler(enabled = phase == ScanPhase.COUNTDOWN) { cancelScan() }
 
     val curFront by rememberUpdatedState(useFrontCamera)
 
@@ -386,16 +411,26 @@ fun LiveBodyScanScreen(
                         val elapsed = (nowMs - phaseStartMs).coerceAtLeast(0L)
                         when (p) {
                             ScanPhase.COUNTDOWN -> {
-                                phaseProgress = (elapsed.toFloat() / FULL_COUNTDOWN_MS).coerceIn(0f, 1f)
-                                if (elapsed >= FULL_COUNTDOWN_MS) {
+                                countdownElapsedMs = elapsed
+                                phaseProgress = scanCountdownProgress(elapsed)
+                                if (elapsed >= SCAN_COUNTDOWN_MS) {
                                     phaseStartMs = nowMs
                                     phaseProgress = 0f
-                                    if (splitMode) {
-                                        phase = ScanPhase.SPLIT_UPPER
-                                        speak("Hold still for upper body")
-                                    } else {
-                                        phase = ScanPhase.FULL_FRONT
-                                        speak("Face front")
+                                    countdownElapsedMs = 0L
+                                    when {
+                                        countdownForLower -> {
+                                            countdownForLower = false
+                                            phase = ScanPhase.SPLIT_LOWER
+                                            speak("Capturing lower body")
+                                        }
+                                        splitMode -> {
+                                            phase = ScanPhase.SPLIT_UPPER
+                                            speak("Hold still for upper body")
+                                        }
+                                        else -> {
+                                            phase = ScanPhase.FULL_FRONT
+                                            speak("Face front")
+                                        }
                                     }
                                 }
                             }
@@ -615,7 +650,7 @@ fun LiveBodyScanScreen(
                 ScanPhase.IDLE -> if (!backendReady) modelStatus
                 else if (splitMode) "Frame head to hips to start upper scan"
                 else "Step back so head to feet fit in frame"
-                ScanPhase.COUNTDOWN -> "Get ready — hold centered on the line"
+                ScanPhase.COUNTDOWN -> "Step back and get into position — capture starts at zero"
                 ScanPhase.FULL_FRONT -> "STEP 1 • Face front (~2.5s)"
                 ScanPhase.FULL_SIDE -> "STEP 2 • Turn sideways (~2.5s)"
                 ScanPhase.SPLIT_UPPER -> "UPPER • Keep shoulders & hips visible"
@@ -656,6 +691,45 @@ fun LiveBodyScanScreen(
             }
         }
 
+        // 3-2-1 countdown overlay: the one bright element on screen while the
+        // user steps back. Tap anywhere on it (or Back / Cancel) to abort.
+        if (phase == ScanPhase.COUNTDOWN) {
+            val number = scanCountdownNumber(countdownElapsedMs)
+            if (number != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(GymColors.Scrim.copy(alpha = 0.72f))
+                        .border(2.dp, GymTokens.Palette.Volt, RoundedCornerShape(32.dp))
+                        .clickable { cancelScan() }
+                        .semantics { contentDescription = "Scan starts in $number. Tap to cancel." }
+                        .padding(horizontal = 56.dp, vertical = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = number.toString(),
+                        fontSize = 120.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GymTokens.Palette.Volt,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Get into position",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Tap to cancel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GymColors.OnSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
         // Bottom Controls
         Column(
             modifier = Modifier
@@ -678,7 +752,7 @@ fun LiveBodyScanScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "On-device only. Ratios stored, video never saved.",
+                    text = "On-device only. Ratios measured from scan; cm scaled by entered height. Video never saved.",
                     style = MaterialTheme.typography.labelSmall,
                     color = GymColors.OnSurfaceVariant
                 )
@@ -733,12 +807,7 @@ fun LiveBodyScanScreen(
                 else -> {
                     GymSecondaryButton(
                         text = "Cancel Scan",
-                        onClick = {
-                            phase = ScanPhase.IDLE
-                            phaseProgress = 0f
-                            primaryBuf.clear()
-                            lowerBuf.clear()
-                        },
+                        onClick = { cancelScan() },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

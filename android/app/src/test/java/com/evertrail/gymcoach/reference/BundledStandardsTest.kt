@@ -23,39 +23,49 @@ class BundledStandardsTest {
     private val standards: List<BundledStandard> by lazy { BundledStandards.parse(assetJson) }
 
     @Test
-    fun `asset contains 148 standards with unique ids`() {
-        assertEquals(148, standards.size)
-        assertEquals(148, standards.map { it.id }.toSet().size)
+    fun `asset contains 185 records with unique ids`() {
+        // 97 V1 kept (85 bronze + 12 V2-skipped) + 88 V2 per-view records
+        // covering 51 base exercises.
+        assertEquals(185, standards.size)
+        assertEquals(185, standards.map { it.id }.toSet().size)
+        assertEquals(148, standards.map { it.baseExerciseId }.toSet().size)
+        assertEquals(88, standards.count { it.sourceVersion == 2 })
+        assertEquals(51, standards.filter { it.sourceVersion == 2 }
+            .map { it.baseExerciseId }.toSet().size)
+        assertEquals(97, standards.count { it.sourceVersion == 1 })
     }
 
     @Test
     fun `every entry round-trips through ReferenceTemplate fromJson`() {
         val exercises = JSONObject(assetJson).getJSONArray("exercises")
-        assertEquals(148, exercises.length())
+        assertEquals(185, exercises.length())
         for (i in 0 until exercises.length()) {
             val obj = exercises.getJSONObject(i)
             val template = ReferenceTemplate.fromJson(obj)
             assertEquals(obj.getString("id"), template.id)
-            assertEquals(50, template.canonicalCurve.size)
+            // V1 curves are 50 points; V2 curves are 101 phase-normalized.
+            val expectedLen = if (obj.optInt("source_version", 1) == 2) 101 else 50
+            assertEquals(expectedLen, template.canonicalCurve.size)
             assertTrue(template.canonicalCurve.all { it.size == template.featureNames.size })
             // Statistical spread matrices ship alongside the curve.
             for (field in listOf(
                 "canonical_std", "canonical_within_std", "canonical_p10", "canonical_p90"
             )) {
-                assertEquals(field, 50, obj.getJSONArray(field).length())
+                assertEquals(field, expectedLen, obj.getJSONArray(field).length())
             }
         }
     }
 
     @Test
-    fun `gate counts match audit plus provenance demotions A7 B25 C116`() {
+    fun `gate counts match v2 audit plus demotions A5 B56 C124`() {
         val byGate = standards.groupingBy { it.gate }.eachCount()
-        // Statistical audit A8/B28/C27+85 bronze, then demotions:
-        // chest_supported_row A->B; reverse_curl, incline_machine_chest_press,
-        // db_ohp, hanging_leg_raise B->C.
-        assertEquals(7, byGate[StandardGate.A_CUE_READY])
-        assertEquals(25, byGate[StandardGate.B_LIMITED])
-        assertEquals(116, byGate[StandardGate.C_LIMITED])
+        // V2 records: audit A6/B54/C28, then demotions chest_supported_row
+        // A->B, db_ohp/hanging_leg_raise/incline_machine_chest_press B->C,
+        // plank C/hold. V1 kept: 85 bronze C + 12 skipped at V1 gate
+        // (4 B, 8 C) — never upgraded without new data.
+        assertEquals(5, byGate[StandardGate.A_CUE_READY])
+        assertEquals(56, byGate[StandardGate.B_LIMITED])
+        assertEquals(124, byGate[StandardGate.C_LIMITED])
 
         val gateById = standards.associate { it.id to it.gate }
         assertEquals(StandardGate.B_LIMITED, gateById["chest_supported_row"])
@@ -64,6 +74,9 @@ class BundledStandardsTest {
         )) {
             assertEquals(id, StandardGate.C_LIMITED, gateById[id])
         }
+        // Plank is a hold, never cue-ready however strong its stats.
+        assertTrue(standards.filter { it.baseExerciseId == "plank" }
+            .all { it.gate == StandardGate.C_LIMITED })
 
         val bronze = standards.filter { it.truthTier == "bronze_photo_pair" }
         assertEquals(85, bronze.size)
@@ -76,17 +89,32 @@ class BundledStandardsTest {
             .toSet()
         assertEquals(
             setOf(
-                "bb_ohp", "leg_extension", "upright_row", "bb_rdl", "db_bicep_curl",
-                "meadows_row", "machine_shoulder_press"
+                "bb_rdl", "leg_extension__front", "push_up",
+                "weighted_dip", "weighted_dip__diagonal"
             ),
             cueReadyIds
         )
     }
 
     @Test
+    fun `v2 records carry per-view identity and scalar stats`() {
+        val v2 = standards.filter { it.sourceVersion == 2 }
+        assertTrue(v2.all { it.scalarStats.isNotEmpty() })
+        assertTrue(v2.all { it.cameraView in setOf("front", "side", "diagonal") })
+        // Exactly one primary view per V2 base exercise.
+        val primaries = v2.filter { it.isPrimaryView }
+        assertEquals(51, primaries.size)
+        assertEquals(51, primaries.map { it.baseExerciseId }.toSet().size)
+        // View variants share the base exercise and catalog mapping.
+        val legExt = standards.filter { it.baseExerciseId == "leg_extension" }
+        assertEquals(3, legExt.size)
+        assertTrue(legExt.all { it.catalogSlug == "leg-extension" })
+    }
+
+    @Test
     fun `catalog mapping only references real catalog slugs and real standards`() {
         val catalogSlugs = ExerciseCatalog.seedEntities(0L).map { it.slug }.toSet()
-        val standardIds = standards.map { it.id }.toSet()
+        val standardIds = standards.map { it.baseExerciseId }.toSet()
         for ((standardId, slug) in BundledStandards.CATALOG_SLUGS) {
             assertTrue("unknown standard $standardId", standardId in standardIds)
             assertTrue("unknown catalog slug $slug", slug in catalogSlugs)
@@ -98,16 +126,21 @@ class BundledStandardsTest {
         )
         // Parsed standards carry the mapping; unmapped stay null.
         for (standard in standards) {
-            assertEquals(BundledStandards.CATALOG_SLUGS[standard.id], standard.catalogSlug)
+            assertEquals(
+                BundledStandards.CATALOG_SLUGS[standard.baseExerciseId],
+                standard.catalogSlug
+            )
         }
     }
 
     @Test
     fun `tempo suppression covers the 0_2s floor artefacts`() {
         val byId = standards.associateBy { it.id }
-        for (id in listOf("overhead_tricep_ext", "cable_front_raise", "plank", "preacher_curl")) {
+        for (id in listOf("overhead_tricep_ext", "cable_front_raise")) {
             assertTrue(id, byId.getValue(id).suppressTempo)
         }
+        // V2 retraining fixed preacher_curl's tempo (was 0.2s floor in V1).
+        assertTrue(!byId.getValue("preacher_curl").suppressTempo)
         assertTrue(!byId.getValue("bb_back_squat").suppressTempo)
     }
 

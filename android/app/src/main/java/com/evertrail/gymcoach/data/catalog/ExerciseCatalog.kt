@@ -6,10 +6,12 @@ import com.evertrail.gymcoach.data.ExerciseEntity
  * Built-in exercise catalog (Batch 1): 60 exercises seeded into the
  * `exercises` table by [CatalogSeeder].
  *
- * Form tiers: A = full form scoring via a trainer preset ([ExerciseEntity.formPresetKey]
- * is set), B = rep count + basic checks, C = log only. Tier B/C rows have a
- * null preset key — the tier is an honest statement of what the form engine
- * supports today, not a quality ranking of the exercise.
+ * Form tiers (legacy Batch-1 column, kept for storage/export compat):
+ * A = trainer preset set ([ExerciseEntity.formPresetKey]), B/C = no preset.
+ * UI capability labels no longer read this column — they derive from the
+ * preset or the linked reference standard's audit gate
+ * (reference/ExerciseCapability.kt), because most B/C rows gained a
+ * standard (rep counting + comparison) after this catalog was written.
  *
  * Catalog rows use their slug as id so they stay stable across seed versions
  * and workout history keeps pointing at the same row after a catalog update.

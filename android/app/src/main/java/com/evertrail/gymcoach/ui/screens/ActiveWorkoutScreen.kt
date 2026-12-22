@@ -107,7 +107,8 @@ fun ActiveWorkoutScreen(
     onLaunchLiveFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit =
         { _, _, _ -> },
     onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit =
-        { _, _, _ -> }
+        { _, _, _ -> },
+    onLaunchStandardCheck: (standardBaseId: String) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showPicker by rememberSaveable { mutableStateOf(false) }
@@ -152,7 +153,8 @@ fun ActiveWorkoutScreen(
                 onDiscard = { showDiscardConfirm = true },
                 formScores = formScores,
                 onLaunchLiveFormCheck = onLaunchLiveFormCheck,
-                onLaunchUploadFormCheck = onLaunchUploadFormCheck
+                onLaunchUploadFormCheck = onLaunchUploadFormCheck,
+                onLaunchStandardCheck = onLaunchStandardCheck
             )
         }
     }
@@ -414,7 +416,8 @@ private fun ActiveWorkoutContent(
     onDiscard: () -> Unit,
     formScores: Map<String, Int>,
     onLaunchLiveFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit,
-    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit
+    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit,
+    onLaunchStandardCheck: (standardBaseId: String) -> Unit = {}
 ) {
     val workout = state.workout ?: return
     // Only one exercise expanded: by default the first with an
@@ -568,7 +571,8 @@ private fun ActiveWorkoutContent(
                         },
                         formScores = formScores,
                         onLaunchLiveFormCheck = onLaunchLiveFormCheck,
-                        onLaunchUploadFormCheck = onLaunchUploadFormCheck
+                        onLaunchUploadFormCheck = onLaunchUploadFormCheck,
+                        onLaunchStandardCheck = onLaunchStandardCheck
                     )
                 } else {
                     ExerciseSummaryRow(
@@ -788,14 +792,25 @@ private fun ExerciseLogCard(
     onCollapse: () -> Unit,
     formScores: Map<String, Int>,
     onLaunchLiveFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit,
-    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit
+    onLaunchUploadFormCheck: (exerciseId: String, setEntryId: String?, presetKey: String) -> Unit,
+    onLaunchStandardCheck: (standardBaseId: String) -> Unit = {}
 ) {
     val exercise = active.exercise
     var showFormChoice by rememberSaveable { mutableStateOf(false) }
-    // Full form scoring needs a Tier A exercise with a trainer preset;
-    // anything else is honest meta text, never a fake score.
+    // Capability from evidence: trainer preset (live/upload full scoring)
+    // or linked reference standard (video comparison + rep counting in
+    // the standards library). Neither = log only, never a fake score.
     val formPresetKey = exercise?.formPresetKey?.takeIf { it.isNotBlank() }
-    val formCheckAvailable = exercise?.formTier == "A" && formPresetKey != null
+    val capability = exercise?.let {
+        com.evertrail.gymcoach.reference.ExerciseCapabilities
+            .forCatalogExercise(it.slug, formPresetKey)
+    }
+    val standardBaseId = exercise?.let {
+        com.evertrail.gymcoach.reference.ExerciseCapabilities
+            .standardBaseIdForSlug(it.slug)
+    }
+    val formCheckAvailable = formPresetKey != null
+    val standardCheckAvailable = !formCheckAvailable && standardBaseId != null
     // Set options start open only when RPE is already logged, so logged
     // data is never hidden behind the expand.
     var showSetOptions by rememberSaveable(active.workoutExercise.id) {
@@ -831,13 +846,7 @@ private fun ExerciseLogCard(
                 val meta = listOf(
                     exercise?.let { prettyExerciseValue(it.primaryMuscle) } ?: "",
                     exercise?.let { prettyExerciseValue(it.equipment) } ?: "",
-                    when {
-                        exercise == null -> ""
-                        formCheckAvailable -> "Form AI"
-                        exercise.formTier == "B" ->
-                            "Form AI not available yet — rep-count coming"
-                        else -> "Form AI not available yet — log only"
-                    },
+                    capability?.label ?: "",
                     supersetLabel ?: ""
                 ).filter { it.isNotBlank() }.joinToString(" · ")
                 if (meta.isNotBlank()) {
@@ -850,12 +859,18 @@ private fun ExerciseLogCard(
                     )
                 }
             }
-            if (formCheckAvailable) {
+            if (formCheckAvailable || standardCheckAvailable) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button) { showFormChoice = true }
+                        .clickable(role = Role.Button) {
+                            if (formCheckAvailable) {
+                                showFormChoice = true
+                            } else if (standardBaseId != null) {
+                                onLaunchStandardCheck(standardBaseId)
+                            }
+                        }
                         .semantics {
                             contentDescription =
                                 "Form check ${active.displayName} set"

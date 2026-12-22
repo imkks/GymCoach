@@ -33,7 +33,8 @@ data class ExerciseEntity(
     val movementPattern: String = "",
     /** weight_reps | reps | time | distance */
     val loggingType: String = "weight_reps",
-    /** A = full form scoring, B = rep count + basic checks, C = log only. */
+    /** Legacy Batch-1 tier (A = preset set, B/C = none). UI capability
+     *  labels derive from preset/standard evidence, not this column. */
     val formTier: String = "C",
     /** Key into trainer.Exercises.PRESETS when form-supported. */
     val formPresetKey: String? = null,

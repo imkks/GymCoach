@@ -2,6 +2,7 @@ package com.evertrail.gymcoach.capture
 
 import com.evertrail.gymcoach.pose.PoseFrame
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.profile.BodySegment
 import com.evertrail.gymcoach.trainer.CleaningAndAngles
 import com.evertrail.gymcoach.trainer.ExercisePreset
 import com.evertrail.gymcoach.trainer.KP
@@ -129,7 +130,8 @@ class LiveRepTracker {
             }
         }
         val medTorsoPx = CleaningAndAngles.nanMedian(torsoLens)
-        val torsoCm = profile?.torsoCm ?: (0.288 * heightCm)
+        // Measured torso only; an assumed torso is just the population value.
+        val torsoCm = profile?.takeIf { it.isMeasured(BodySegment.TORSO) }?.torsoCm ?: (0.288 * heightCm)
         val cmPerPx = if (medTorsoPx.isFinite() && medTorsoPx > 5.0) torsoCm / medTorsoPx else heightCm / imgH.coerceAtLeast(1)
 
         val hCm = DoubleArray(n) { t ->

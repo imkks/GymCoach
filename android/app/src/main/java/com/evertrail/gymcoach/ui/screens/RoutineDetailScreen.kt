@@ -48,7 +48,7 @@ import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
 import com.evertrail.gymcoach.ui.components.TelemetryLabel
-import com.evertrail.gymcoach.ui.components.TierBadge
+import com.evertrail.gymcoach.ui.components.ExerciseCapabilityBadge
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.tabular
@@ -304,7 +304,7 @@ private fun RoutineExerciseCard(
                     )
                 }
                 if (exercise != null) {
-                    TierBadge(formTier = exercise.formTier)
+                    ExerciseCapabilityBadge(slug = exercise.slug, formPresetKey = exercise.formPresetKey)
                 }
             }
             GymIconCircleButton(
