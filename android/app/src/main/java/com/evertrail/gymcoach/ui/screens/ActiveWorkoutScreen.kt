@@ -1,5 +1,12 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +35,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,8 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +81,8 @@ import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
 import com.evertrail.gymcoach.feature.workout.RestTimerState
 import com.evertrail.gymcoach.feature.workout.SetLoggingGuard
 import com.evertrail.gymcoach.feature.workout.WorkoutSummaryUi
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
 import com.evertrail.gymcoach.ui.components.GymOverflowButton
@@ -76,8 +91,10 @@ import com.evertrail.gymcoach.ui.components.GymSecondaryButton
 import com.evertrail.gymcoach.ui.components.StatBlock
 import com.evertrail.gymcoach.ui.components.TrackerIcons
 import com.evertrail.gymcoach.ui.components.gymSetRowColors
+import com.evertrail.gymcoach.ui.components.rememberReducedMotion
 import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
@@ -87,10 +104,11 @@ import java.util.Locale
  * Active workout logging, final design. With no workout in progress
  * this is the start screen (empty workout or a routine/template);
  * with one, it is the logging surface: fixed header (name + elapsed,
- * overflow), rest timer strip sticky under the header, scrolling
- * flat exercise sections with big-tap set rows (previous performance
- * ghosted into empty fields), collapsed exercises as one-line
- * "0 / 3 sets" rows, and Finish workout as the sticky thumb-zone
+ * overflow), rest strip with ring sticky under the header, scrolling
+ * exercise blocks as grouped cards with big-tap set rows in done /
+ * current / upcoming states (previous performance ghosted into empty
+ * fields), collapsed exercises as grouped summary cards, and Finish
+ * workout as the sticky thumb-zone
  * primary above the bottom nav. State lives in
  * [ActiveWorkoutViewModel] backed by Room, so leaving and returning
  * (or process death) restores the workout.
@@ -535,7 +553,8 @@ private fun ActiveWorkoutContent(
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (state.exercises.isEmpty()) {
                 item(key = "no-exercises") {
@@ -549,10 +568,6 @@ private fun ActiveWorkoutContent(
                 }
             }
             items(state.exercises, key = { it.workoutExercise.id }) { active ->
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
-                )
                 if (active.workoutExercise.id == expandedExerciseId) {
                     ExerciseLogSection(
                         active = active,
@@ -584,31 +599,25 @@ private fun ActiveWorkoutContent(
                 }
             }
             item(key = "add-exercise") {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button, onClick = onAddExercise)
-                        .semantics { contentDescription = "Add exercise" }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = GymIcons.Add,
-                        contentDescription = null,
-                        tint = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Add exercise",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = GymColors.OnSurfaceVariant
-                    )
+                GymGroupedCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clickable(role = Role.Button, onClick = onAddExercise)
+                            .semantics { contentDescription = "Add exercise" }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        GymIconChip(icon = GymIcons.Add)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Add exercise",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -741,9 +750,10 @@ private fun ActiveWorkoutContent(
 }
 
 /**
- * Slim rest strip under the header: huge glanceable countdown, thin
- * progress, compact text adjustments. No card border, no telemetry
- * label, no exercise name (the exercise below names it).
+ * Rest strip under the header: volt ring (Canvas arc over the gliding
+ * remaining fraction, Timer glyph centered), label + tabular
+ * countdown, boxed +30s and quiet Skip. Volt lives in the ring;
+ * digits only take it in the final three seconds.
  */
 @Composable
 private fun RestTimerBar(
@@ -752,57 +762,136 @@ private fun RestTimerBar(
     onSkip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    val reducedMotion = rememberReducedMotion()
+    // Glide between whole seconds instead of stepping once per second.
+    val targetFraction = if (rest.totalSec > 0) {
+        (rest.remainingSec.toFloat() / rest.totalSec).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val fraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 1000, easing = LinearEasing)
+        },
+        label = "restFraction"
+    )
+    // Last three seconds: quiet emphasis only — volt digits, slight
+    // scale, no pulse loop.
+    val finishing = rest.remainingSec in 1..3
+    val digitColor by animateColorAsState(
+        targetValue = if (finishing) GymColors.Primary else GymColors.OnSurface,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            tween(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+        },
+        label = "restDigitColor"
+    )
+    val digitScale by animateFloatAsState(
+        targetValue = if (finishing && !reducedMotion) 1.04f else 1f,
+        animationSpec = tween(
+            GymMotion.SURFACE_ENTER_MS,
+            easing = GymMotion.EaseSurfaceEnter
+        ),
+        label = "restDigitScale"
+    )
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Huge glanceable countdown, total ghosted beside it.
-            // Volt lives in the progress line, not the digits.
-            Text(
-                text = LoggingMath.formatDuration(rest.remainingSec.toLong()),
-                style = GymTokens.Type.StatNumber,
-                color = GymColors.OnSurface,
-                maxLines = 1,
-                modifier = Modifier.semantics {
-                    contentDescription =
-                        "Rest ${rest.remainingSec} seconds remaining"
+            Box(
+                modifier = Modifier.size(56.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 5.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(
+                        size.width - strokePx, size.height - strokePx
+                    )
+                    drawArc(
+                        color = GymColors.Raised,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    if (fraction > 0f) {
+                        drawArc(
+                            color = GymColors.Primary,
+                            startAngle = -90f,
+                            sweepAngle = fraction * 360f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(
+                                width = strokePx, cap = StrokeCap.Round
+                            )
+                        )
+                    }
                 }
-            )
-            if (rest.totalSec > 0) {
+                Icon(
+                    imageVector = GymIcons.Timer,
+                    contentDescription = null,
+                    tint = GymColors.Primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = "/ ${LoggingMath.formatDuration(rest.totalSec.toLong())}",
-                    style = GymMono.Medium,
+                    text = "Rest timer",
+                    style = MaterialTheme.typography.bodySmall,
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1
                 )
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = LoggingMath.formatDuration(rest.remainingSec.toLong()),
+                        style = GymTokens.Type.StatNumber,
+                        color = digitColor,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = digitScale
+                                scaleY = digitScale
+                            }
+                            .semantics {
+                                contentDescription =
+                                    "Rest ${rest.remainingSec} seconds remaining"
+                            }
+                    )
+                    if (rest.totalSec > 0) {
+                        Text(
+                            text = "/ " +
+                                LoggingMath.formatDuration(rest.totalSec.toLong()),
+                            style = GymMono.Medium,
+                            color = GymColors.OnSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.weight(1f))
-            RestAdjustButton(label = "−15s") { onAdjust(-15) }
-            RestAdjustButton(label = "+15s") { onAdjust(15) }
+            RestAdjustButton(label = "-15s", boxed = true) { onAdjust(-15) }
+            RestAdjustButton(label = "+30s", boxed = true) { onAdjust(30) }
             RestAdjustButton(label = "Skip", onClick = onSkip)
         }
-        LinearProgressIndicator(
-            progress = {
-                if (rest.totalSec > 0) {
-                    (rest.remainingSec.toFloat() / rest.totalSec).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape),
-            color = GymColors.Primary,
-            trackColor = GymColors.SurfaceContainerHigh
-        )
+        HorizontalDivider(thickness = 1.dp, color = GymColors.Hairline)
     }
 }
 
@@ -810,34 +899,44 @@ private fun RestTimerBar(
 private fun RestAdjustButton(
     label: String,
     modifier: Modifier = Modifier,
+    boxed: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (boxed) GymColors.Raised else Color.Transparent)
+            .border(
+                1.dp,
+                if (boxed) GymColors.Hairline else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = when (label) {
-                    "−15s" -> "Rest 15 seconds less"
-                    "+15s" -> "Rest 15 seconds more"
+                    "+30s" -> "Rest 30 seconds more"
+                    "-15s" -> "Rest 15 seconds less"
                     else -> "Skip rest"
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = GymColors.OnSurface,
+            style = MaterialTheme.typography.labelLarge.tabular(),
+            color = if (boxed) GymColors.OnSurface else GymColors.OnSurfaceVariant,
             maxLines = 1
         )
     }
 }
 
 /**
- * One-line summary for a collapsed exercise: name, sets done, top set.
- * Tap expands it (accordion — see ActiveWorkoutContent).
+ * Summary card for a collapsed exercise: icon chip, name + meta,
+ * sets done, chevron. Tap expands it (accordion — see
+ * ActiveWorkoutContent). A finished exercise swaps the chip glyph
+ * to a check.
  */
 @Composable
 private fun ExerciseSummaryRow(
@@ -851,75 +950,81 @@ private fun ExerciseSummaryRow(
     val topSet = active.sets
         .filter { it.weightKg != null }
         .maxByOrNull { it.weightKg ?: 0.0 }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clickable(role = Role.Button, onClick = onExpand)
-            .semantics {
-                contentDescription = "Expand ${active.displayName}"
-                stateDescription = "Collapsed"
-            }
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (allDone) {
-            Icon(
-                imageVector = TrackerIcons.Check,
-                contentDescription = null,
-                tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = active.displayName,
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val meta = listOfNotNull(
-                supersetLabel,
-                topSet?.let { top ->
-                    "top " +
-                        SetLoggingGuard.formatDisplayWeight(
-                            top.weightKg ?: 0.0, units
-                        ) +
-                        " ${SetLoggingGuard.unitLabel(units)}" +
-                        (top.reps?.let { " × $it" } ?: "")
+    GymGroupedCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .clickable(role = Role.Button, onClick = onExpand)
+                .semantics {
+                    contentDescription = "Expand ${active.displayName}"
+                    stateDescription = "Collapsed"
                 }
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) {
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            GymIconChip(
+                icon = if (allDone) GymIcons.CheckCircle else GymIcons.Dumbbell
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant,
+                    text = active.displayName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = GymColors.OnSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val meta = listOfNotNull(
+                    active.exercise?.primaryMuscle
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { prettyExerciseValue(it) },
+                    supersetLabel,
+                    topSet?.let { top ->
+                        "top " +
+                            SetLoggingGuard.formatDisplayWeight(
+                                top.weightKg ?: 0.0, units
+                            ) +
+                            " ${SetLoggingGuard.unitLabel(units)}" +
+                            (top.reps?.let { " × $it" } ?: "")
+                    }
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+            Text(
+                text = if (active.sets.isEmpty()) {
+                    "No sets yet"
+                } else {
+                    "$doneCount/${active.sets.size}"
+                },
+                style = MaterialTheme.typography.bodyLarge.tabular(),
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = GymIcons.ChevronDown,
+                contentDescription = null,
+                tint = GymColors.Muted,
+                modifier = Modifier.size(20.dp)
+            )
         }
-        Text(
-            text = if (active.sets.isEmpty()) {
-                "No sets yet"
-            } else {
-                "$doneCount / ${active.sets.size} sets"
-            },
-            style = MaterialTheme.typography.bodyMedium.tabular(),
-            color = GymColors.OnSurfaceVariant,
-            maxLines = 1
-        )
     }
 }
 
 /**
- * The expanded (current) exercise, flat section: name + muted
- * "Form check" text action, set rows up front with previous
+ * The expanded (current) exercise as a grouped card: name + muted
+ * "Form check" chip-button, set rows up front with previous
  * performance ghosted into empty fields, and plate hint / warm-up /
  * RPE / delete-set / remove-exercise behind the
  * "Set options" expand; set type cycles on the row itself.
@@ -988,16 +1093,17 @@ private fun ExerciseLogSection(
                 suspicion
         }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    GymGroupedCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -1038,9 +1144,12 @@ private fun ExerciseLogSection(
                 }
             }
             if (formCheckAvailable || standardCheckAvailable) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GymColors.SurfaceContainerLowest)
+                        .border(1.dp, GymColors.Hairline, RoundedCornerShape(12.dp))
                         .clickable(role = Role.Button) {
                             if (formCheckAvailable) {
                                 showFormChoice = true
@@ -1052,14 +1161,17 @@ private fun ExerciseLogSection(
                             contentDescription =
                                 "Form check ${active.displayName} set"
                         }
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    GymIconChip(icon = GymIcons.Videocam)
                     Text(
                         text = "Form check",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.Muted,
-                        maxLines = 1
+                        maxLines = 1,
+                        modifier = Modifier.padding(end = 6.dp)
                     )
                 }
             }
@@ -1104,28 +1216,28 @@ private fun ExerciseLogSection(
             }
         }
 
-        active.sets.forEachIndexed { index, set ->
-            if (index > 0) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
+        // Set rows in completion states: done, current (first
+        // incomplete), upcoming muted.
+        val currentSetIndex = active.sets.indexOfFirst { it.completedAt == null }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            active.sets.forEachIndexed { index, set ->
+                SetRow(
+                    setNumber = index + 1,
+                    previousSet = active.previousSets.getOrNull(index),
+                    set = set,
+                    units = units,
+                    exerciseName = active.displayName,
+                    formScore = formScores[set.id],
+                    showOptions = showSetOptions,
+                    isCurrent = index == currentSetIndex,
+                    onCycleType = { viewModel.cycleSetType(set) },
+                    onWeightChange = { viewModel.updateWeight(set, it) },
+                    onRepsChange = { viewModel.updateReps(set, it) },
+                    onRpeChange = { viewModel.updateRpe(set, it) },
+                    onToggleComplete = { requestToggleComplete(set) },
+                    onDelete = { viewModel.deleteSet(set) }
                 )
             }
-            SetRow(
-                set = set,
-                setNumber = index + 1,
-                previousSet = active.previousSets.getOrNull(index),
-                units = units,
-                exerciseName = active.displayName,
-                formScore = formScores[set.id],
-                showOptions = showSetOptions,
-                onCycleType = { viewModel.cycleSetType(set) },
-                onWeightChange = { viewModel.updateWeight(set, it) },
-                onRepsChange = { viewModel.updateReps(set, it) },
-                onRpeChange = { viewModel.updateRpe(set, it) },
-                onToggleComplete = { requestToggleComplete(set) },
-                onDelete = { viewModel.deleteSet(set) }
-            )
         }
 
         // Plate/warm-up hints, RPE and delete-set behind one expand.
@@ -1213,28 +1325,28 @@ private fun ExerciseLogSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(GymColors.SurfaceContainerLowest)
+                .border(1.dp, GymColors.Hairline, RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button) {
                     viewModel.addSet(active.workoutExercise.id)
                 }
                 .semantics {
                     contentDescription = "Add set to ${active.displayName}"
                 }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = GymIcons.Add,
-                contentDescription = null,
-                tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
+            GymIconChip(icon = GymIcons.Add)
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = "Add set",
                 style = MaterialTheme.typography.bodyLarge,
                 color = GymColors.OnSurfaceVariant
             )
+        }
         }
     }
 
@@ -1401,10 +1513,12 @@ private fun SetColumnHeader(label: String, modifier: Modifier = Modifier) {
  * speed first), previous performance ghosted into empty fields —
  * marking the set done adopts the ghost. The left box shows the set
  * number for working sets and W/D/F for warmup/drop/failure; tapping
- * it cycles the type in one tap. Completed rows go quiet (plain
- * muted check, no filled boxes); the current row keeps boxed inputs
- * and a boxed check. RPE and delete-set live in a sub-row when
- * [showOptions] is on.
+ * it cycles the type in one tap. Completion states: done = volt
+ * check circle filled with a dark check, muted values; current
+ * ([isCurrent], first incomplete) = raised row with a hairline volt
+ * outline on row and inputs; upcoming = muted with a plain outline
+ * circle. RPE and delete-set live in a sub-row when [showOptions]
+ * is on.
  */
 @Composable
 private fun SetRow(
@@ -1415,6 +1529,7 @@ private fun SetRow(
     exerciseName: String,
     formScore: Int?,
     showOptions: Boolean,
+    isCurrent: Boolean = false,
     onCycleType: () -> Unit,
     onWeightChange: (Double?) -> Unit,
     onRepsChange: (Int?) -> Unit,
@@ -1436,11 +1551,54 @@ private fun SetRow(
         ActiveWorkoutViewModel.SET_TYPE_FAILURE -> "failure"
         else -> "working"
     }
+    val reducedMotion = rememberReducedMotion()
+    val haptics = LocalHapticFeedback.current
+    // Check pop only on the incomplete -> complete transition, never
+    // on first composition of an already-completed row.
+    val checkScale = remember(set.id) { Animatable(1f) }
+    var wasCompleted by remember(set.id) { mutableStateOf(completed) }
+    LaunchedEffect(completed) {
+        if (completed && !wasCompleted && !reducedMotion) {
+            checkScale.snapTo(0.6f)
+            checkScale.animateTo(
+                1f,
+                tween(
+                    GymMotion.SURFACE_ENTER_MS,
+                    easing = GymMotion.EaseSurfaceEnter
+                )
+            )
+        }
+        wasCompleted = completed
+    }
+    val rowBackground by animateColorAsState(
+        targetValue = if (isCurrent && !completed) {
+            GymColors.Raised
+        } else {
+            Color.Transparent
+        },
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            tween(GymMotion.SURFACE_ENTER_MS, easing = GymMotion.EaseSurfaceEnter)
+        },
+        label = "setRowBackground"
+    )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 6.dp),
+                .clip(RoundedCornerShape(16.dp))
+                .background(rowBackground)
+                .border(
+                    1.dp,
+                    if (isCurrent && !completed) {
+                        GymColors.Primary.copy(alpha = 0.55f)
+                    } else {
+                        Color.Transparent
+                    },
+                    RoundedCornerShape(16.dp)
+                )
+                .padding(vertical = 8.dp, horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1501,7 +1659,8 @@ private fun SetRow(
                     SetLoggingGuard.formatDisplayWeight(it, units)
                 } ?: SetLoggingGuard.unitLabel(units),
                 decimal = true,
-                quiet = completed,
+                quiet = completed || !isCurrent,
+                emphasis = isCurrent && !completed,
                 contentDescription = "Weight in " +
                     "${SetLoggingGuard.unitLabel(units)} for " +
                     "$exerciseName set $setNumber" +
@@ -1522,7 +1681,11 @@ private fun SetRow(
             Text(
                 text = "×",
                 style = MaterialTheme.typography.bodyMedium,
-                color = GymColors.OnSurfaceVariant,
+                color = if (isCurrent && !completed) {
+                    GymColors.OnSurfaceVariant
+                } else {
+                    GymColors.Muted
+                },
                 maxLines = 1
             )
             SetNumberField(
@@ -1530,7 +1693,8 @@ private fun SetRow(
                 initialText = set.reps?.toString() ?: "",
                 placeholder = previousSet?.reps?.toString() ?: "reps",
                 decimal = false,
-                quiet = completed,
+                quiet = completed || !isCurrent,
+                emphasis = isCurrent && !completed,
                 contentDescription = "Reps for $exerciseName set $setNumber" +
                     (previousSet?.reps?.let { ", last time $it reps" } ?: ""),
                 onCommit = { text -> onRepsChange(text.toIntOrNull()) },
@@ -1539,18 +1703,15 @@ private fun SetRow(
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (completed) Color.Transparent
-                        else GymColors.SurfaceContainerHigh
-                    )
-                    .border(
-                        1.dp,
-                        if (completed) Color.Transparent
-                        else GymColors.OutlineVariant,
-                        RoundedCornerShape(12.dp)
-                    )
-                    .clickable(role = Role.Button, onClick = onToggleComplete)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        if (!completed) {
+                            haptics.performHapticFeedback(
+                                HapticFeedbackType.TextHandleMove
+                            )
+                        }
+                        onToggleComplete()
+                    }
                     .semantics {
                         contentDescription = if (completed) {
                             "Mark $exerciseName set $setNumber not done"
@@ -1560,16 +1721,38 @@ private fun SetRow(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = TrackerIcons.Check,
-                    contentDescription = null,
-                    tint = if (completed) {
-                        GymColors.OnSurfaceVariant
-                    } else {
-                        GymColors.OnSurface
-                    },
-                    modifier = Modifier.size(24.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .graphicsLayer {
+                            scaleX = checkScale.value
+                            scaleY = checkScale.value
+                        }
+                        .clip(CircleShape)
+                        .background(
+                            if (completed) GymColors.Primary
+                            else Color.Transparent
+                        )
+                        .border(
+                            1.dp,
+                            when {
+                                completed -> Color.Transparent
+                                isCurrent -> GymColors.Outline
+                                else -> GymColors.Hairline
+                            },
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (completed) {
+                        Icon(
+                            imageVector = TrackerIcons.Check,
+                            contentDescription = null,
+                            tint = GymColors.OnPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
             if (formScore != null) {
                 FormScoreBadge(score = formScore, exerciseName = exerciseName)
@@ -1630,7 +1813,8 @@ private fun SetNumberField(
     contentDescription: String,
     onCommit: (String) -> Unit,
     modifier: Modifier = Modifier,
-    quiet: Boolean = false
+    quiet: Boolean = false,
+    emphasis: Boolean = false
 ) {
     var value by remember(resetKey) { mutableStateOf(TextFieldValue(initialText)) }
     var focused by remember(resetKey) { mutableStateOf(false) }
@@ -1666,16 +1850,13 @@ private fun SetNumberField(
         modifier = modifier
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (quiet && !focused) Color.Transparent
-                else GymColors.SurfaceContainerHigh
-            )
+            .background(GymColors.Background)
             .border(
                 1.dp,
                 when {
                     focused -> GymColors.Primary
-                    quiet -> Color.Transparent
-                    else -> GymColors.OutlineVariant
+                    emphasis -> GymColors.Primary.copy(alpha = 0.55f)
+                    else -> GymColors.Hairline
                 },
                 RoundedCornerShape(12.dp)
             )

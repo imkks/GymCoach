@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,10 +64,11 @@ import kotlin.math.abs
  * once in honest gate wording (never "Full" unless the real gate
  * is A / a live preset — e.g. squat reads as its limited check),
  * Form check as a secondary action beside that capability line,
- * personal records and recent sessions as flat tabular rows when
- * the caller supplies them (no placeholder numbers), the logged-set
- * history chart (e1RM / top set / volume / best reps, unit-aware,
- * honest empty state) behind a "Your progress" expand row, secondary
+ * personal records and recent sessions as tabular rows in grouped
+ * hairline cards when the caller supplies them (no placeholder
+ * numbers), the logged-set history chart (e1RM / top set / volume /
+ * best reps, unit-aware, honest empty state) behind a "Your
+ * progress" expand row, secondary
  * sections collapsed behind expand rows, and "Start with this
  * exercise" as the sticky thumb-zone primary when the caller wires
  * [onStartWithExercise]. Until then the sticky bar keeps the
@@ -121,6 +123,11 @@ fun ExerciseDetailScreen(
         .forCatalogExercise(exercise.slug, presetKey)
     val standardBaseId = com.evertrail.gymcoach.reference.ExerciseCapabilities
         .standardBaseIdForSlug(exercise.slug)
+    // Keyed by exercise: opening an alternative starts at the top,
+    // not at the previous exercise's scroll position.
+    val scrollState = remember(exercise.id) {
+        androidx.compose.foundation.ScrollState(0)
+    }
     val isPreset = capability ==
         com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI
 
@@ -177,7 +184,7 @@ fun ExerciseDetailScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(top = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -198,73 +205,106 @@ fun ExerciseDetailScreen(
                     .takeIf { it.isNotBlank() }?.let { add(it) }
                 if (exercise.isCustom) add("Custom exercise")
             }.joinToString(" · ")
-            if (meta.isNotBlank()) {
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
 
             key(exercise.id) {
                 Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    // Capability stated once, in honest gate wording
-                    // from evidence (capability.title/body): "Full"
-                    // only for a live preset or A-gate standard.
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = capability.title,
-                            style = MaterialTheme.typography.titleMedium
-                                .copy(fontWeight = FontWeight.SemiBold),
-                            color = GymColors.OnSurface
-                        )
-                        Text(
-                            text = capability.body,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                        // Form check secondary, beside the capability
-                        // line, once Start owns the sticky primary.
-                        if (onStartWithExercise != null) {
-                            if (presetKey != null && onStartFormCheck != null) {
-                                GymSecondaryButton(
-                                    text = "Form check",
-                                    icon = GymIcons.Videocam,
-                                    onClick = { onStartFormCheck(presetKey) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
-                                        .padding(top = 8.dp)
+                    // Header + capability in one grouped card: meta
+                    // line, then capability stated once, in honest
+                    // gate wording from evidence (capability.title/
+                    // body): "Full" only for a live preset or A-gate
+                    // standard.
+                    GymGroupedCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (meta.isNotBlank()) {
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GymColors.OnSurfaceVariant
                                 )
-                            } else if (standardBaseId != null &&
-                                onOpenStandardCheck != null
+                            }
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                GymSecondaryButton(
-                                    text = "Form check",
-                                    icon = GymIcons.Videocam,
-                                    onClick = {
-                                        onOpenStandardCheck(standardBaseId)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 52.dp)
-                                        .padding(top = 8.dp)
+                                GymIconChip(
+                                    icon = if (
+                                        capability ==
+                                        com.evertrail.gymcoach.reference
+                                            .ExerciseCapability.LOG_ONLY
+                                    ) {
+                                        GymIcons.Dumbbell
+                                    } else {
+                                        GymIcons.Videocam
+                                    }
                                 )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = capability.title,
+                                        style = MaterialTheme.typography.titleMedium
+                                            .copy(fontWeight = FontWeight.SemiBold),
+                                        color = GymColors.OnSurface
+                                    )
+                                    Text(
+                                        text = capability.body,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = GymColors.OnSurfaceVariant
+                                    )
+                                }
+                            }
+                            // Form check secondary, beside the capability
+                            // line, once Start owns the sticky primary.
+                            if (onStartWithExercise != null) {
+                                if (presetKey != null && onStartFormCheck != null) {
+                                    GymSecondaryButton(
+                                        text = "Form check",
+                                        icon = GymIcons.Videocam,
+                                        onClick = { onStartFormCheck(presetKey) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                    )
+                                } else if (standardBaseId != null &&
+                                    onOpenStandardCheck != null
+                                ) {
+                                    GymSecondaryButton(
+                                        text = "Form check",
+                                        icon = GymIcons.Videocam,
+                                        onClick = {
+                                            onOpenStandardCheck(standardBaseId)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Personal records: flat tabular rows, only when
+                    // Personal records: tabular rows in a grouped
+                    // card, only when
                     // the caller supplies real records.
                     if (personalRecords.isNotEmpty()) {
-                        Column {
-                            Text(
-                                text = "Personal records",
-                                style = MaterialTheme.typography.titleMedium
-                                    .copy(fontWeight = FontWeight.SemiBold),
-                                color = GymColors.OnSurface,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                GymIconChip(icon = GymIcons.Trophy)
+                                Text(
+                                    text = "Personal records",
+                                    style = MaterialTheme.typography.titleMedium
+                                        .copy(fontWeight = FontWeight.SemiBold),
+                                    color = GymColors.OnSurface
+                                )
+                            }
+                            GymGroupedCard {
                             personalRecords.forEachIndexed { index, record ->
                                 if (index > 0) {
                                     HorizontalDivider(
@@ -276,7 +316,7 @@ fun ExerciseDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 56.dp)
-                                        .padding(vertical = 10.dp),
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -309,19 +349,27 @@ fun ExerciseDetailScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
 
-                    // Recent sessions: flat tabular rows, real data only.
+                    // Recent sessions: tabular rows in a grouped
+                    // card, real data only.
                     if (recentSessions.isNotEmpty()) {
-                        Column {
-                            Text(
-                                text = "Recent sessions",
-                                style = MaterialTheme.typography.titleMedium
-                                    .copy(fontWeight = FontWeight.SemiBold),
-                                color = GymColors.OnSurface,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                GymIconChip(icon = GymIcons.History)
+                                Text(
+                                    text = "Recent sessions",
+                                    style = MaterialTheme.typography.titleMedium
+                                        .copy(fontWeight = FontWeight.SemiBold),
+                                    color = GymColors.OnSurface
+                                )
+                            }
+                            GymGroupedCard {
                             recentSessions.forEachIndexed { index, session ->
                                 if (index > 0) {
                                     HorizontalDivider(
@@ -333,7 +381,7 @@ fun ExerciseDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 52.dp)
-                                        .padding(vertical = 10.dp),
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -352,6 +400,7 @@ fun ExerciseDetailScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
 
@@ -364,7 +413,6 @@ fun ExerciseDetailScreen(
 
                     // Preset only: form history + camera setup.
                     if (isPreset && formSummary != null) {
-                        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
                         FormHistorySection(
                             summary = formSummary,
                             onOpenFormHistory = onOpenFormHistory
@@ -372,10 +420,10 @@ fun ExerciseDetailScreen(
                     }
                     if (isPreset) {
                         CameraSetupGuides.forPreset(presetKey)?.let { guide ->
-                            HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
                             DetailExpandSection(
                                 title = "Camera setup",
-                                subtitle = guide.angle
+                                subtitle = guide.angle,
+                                leading = { GymIconChip(icon = GymIcons.Videocam) }
                             ) {
                                 CameraSetupContent(guide = guide)
                             }
@@ -384,8 +432,10 @@ fun ExerciseDetailScreen(
 
                     // Technique: cues + mistakes in one expand, plain lists.
                     if (cues.isNotEmpty() || mistakes.isNotEmpty()) {
-                        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-                        DetailExpandSection(title = "Technique") {
+                        DetailExpandSection(
+                            title = "Technique",
+                            leading = { GymIconChip(icon = GymIcons.List) }
+                        ) {
                             if (cues.isNotEmpty()) {
                                 Text(
                                     text = "Setup cues",
@@ -447,20 +497,22 @@ fun ExerciseDetailScreen(
                         }
                     }
                     if (detailRows.isNotEmpty()) {
-                        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-                        DetailExpandSection(title = "Details") {
+                        DetailExpandSection(
+                            title = "Details",
+                            leading = { GymIconChip(icon = GymIcons.CustomTune) }
+                        ) {
                             detailRows.forEach { (label, value) ->
                                 DetailInfoRow(label, value)
                             }
                         }
                     }
 
-                    // Alternatives: collapsed, flat rows, badge only.
+                    // Alternatives: collapsed, grouped rows, badge only.
                     if (alternatives.isNotEmpty()) {
-                        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
                         DetailExpandSection(
                             title = "Alternatives",
-                            subtitle = "${alternatives.size} swaps for the same muscles"
+                            subtitle = "${alternatives.size} swaps for the same muscles",
+                            leading = { GymIconChip(icon = GymIcons.Dumbbell) }
                         ) {
                             alternatives.forEachIndexed { index, alternative ->
                                 if (index > 0) {
@@ -477,8 +529,9 @@ fun ExerciseDetailScreen(
                                         .semantics { role = Role.Button }
                                         .padding(vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    GymIconChip(icon = GymIcons.Dumbbell)
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -536,6 +589,7 @@ fun ExerciseDetailScreen(
                 if (onStartWithExercise != null) {
                     GymPrimaryButton(
                         text = "Start with this exercise",
+                        icon = GymIcons.Play,
                         onClick = onStartWithExercise,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -911,8 +965,9 @@ private fun detailFormatDate(epochMillis: Long): String =
     SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(epochMillis))
 
 /**
- * One collapsed section: a 48dp header row (title, optional quiet
- * subtitle, chevron) that expands its content in place.
+ * One collapsed section in a grouped card: header row (icon chip,
+ * title, optional quiet subtitle, chevron) that expands its
+ * content in place inside the same card.
  */
 @Composable
 private fun DetailExpandSection(
@@ -922,7 +977,7 @@ private fun DetailExpandSection(
     content: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable(title) { mutableStateOf(false) }
-    Column {
+    GymGroupedCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -932,9 +987,9 @@ private fun DetailExpandSection(
                     role = Role.Button
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
                 }
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (leading != null) leading()
             Column(
@@ -969,7 +1024,9 @@ private fun DetailExpandSection(
             exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
         ) {
             Column(
-                modifier = Modifier.padding(bottom = 12.dp),
+                modifier = Modifier.padding(
+                    start = 16.dp, end = 16.dp, bottom = 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content
             )
@@ -1051,10 +1108,12 @@ private fun FormHistorySection(
     onOpenFormHistory: (() -> Unit)?
 ) {
     if (summary.count <= 0) {
+        GymGroupedCard {
         Column(
-            modifier = Modifier.padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            GymIconChip(icon = GymIcons.History)
             Text(
                 text = "Form history",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -1067,6 +1126,7 @@ private fun FormHistorySection(
                 color = GymColors.OnSurfaceVariant
             )
         }
+        }
         return
     }
     val recurringFault = summary.recurringFault?.takeIf { it.isNotBlank() }
@@ -1076,7 +1136,8 @@ private fun FormHistorySection(
         subtitle = "Latest ${formScoreText(summary.latestScore)} · " +
             "Best ${formScoreText(summary.bestScore)} · " +
             "${formTrendText(summary.trendDelta)} pts" +
-            (if (hasRecurring) " · recurring fault" else "")
+            (if (hasRecurring) " · recurring fault" else ""),
+        leading = { GymIconChip(icon = GymIcons.History) }
     ) {
         Text(
             text = if (summary.count == 1) "1 form check" else "${summary.count} form checks",

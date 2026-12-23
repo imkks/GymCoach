@@ -6,13 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -46,7 +51,8 @@ import com.evertrail.gymcoach.ui.theme.onContainerColor
  * `GymCard`, `GymPillChip`, `GymIconCircleButton`, `ScoreRing`,
  * `StatusBanner`, `GymBottomNavBar`. This file adds the missing pieces:
  * [StatBlock], [CapabilityBadge], [GymSetTypeChip] + [gymSetRowColors],
- * [SectionHeader], [TelemetryLabel], [StatusChip].
+ * [SectionHeader], [TelemetryLabel], [StatusChip], and the grouped-list
+ * pair [GymGroupedCard] + [GymIconChip].
  *
  * Rules enforced here:
  * - Emerald/amber/crimson ([GymStatus]) appear ONLY for biomechanical
@@ -459,4 +465,67 @@ fun StatusChip(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+/**
+ * Icon chip: 40dp rounded square (12dp radius) on the raised surface
+ * with a 20dp glyph, muted by default. The leading element of grouped
+ * list rows (Train start options, routines, Profile settings): every
+ * row in a group gets the same chip treatment and the same muted
+ * tint, so no single option is visually nudged over its siblings.
+ * Volt tints are reserved for a genuinely selected/primary state,
+ * never for one choice among equals.
+ *
+ * Decorative for accessibility (no content description): the row
+ * beside it carries the label and semantics.
+ */
+@Composable
+fun GymIconChip(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    tint: Color = GymTokens.Palette.Muted,
+    container: Color = GymTokens.Palette.Raised
+) {
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(container),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+/**
+ * Grouped list card: one layered surface (card step over the obsidian
+ * background) with a hairline border and 16dp corners, holding rows
+ * divided by hairlines inside the card instead of separate floating
+ * cards per row. No shadow, no glow — depth comes from the surface
+ * steps alone.
+ *
+ * The card adds no internal padding: rows own their padding
+ * (16dp horizontal is the house inset) so dividers between rows can
+ * run full-bleed edge to edge, e.g.
+ * `HorizontalDivider(color = GymTokens.Palette.Hairline)` between
+ * rows. Rows should pair a [GymIconChip] with title/subtitle text
+ * and a chevron or trailing action.
+ */
+@Composable
+fun GymGroupedCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(GymTokens.Shape.Card)
+            .background(GymTokens.Palette.Surface)
+            .border(1.dp, GymTokens.Palette.Hairline, GymTokens.Shape.Card),
+        content = content
+    )
 }
