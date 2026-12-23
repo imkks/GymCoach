@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -48,6 +47,10 @@ import kotlin.math.max
  * Dependency-free charts for the Progress tab (Batch 5), drawn with Compose
  * Canvas only. Both charts tolerate empty, single-point and flat series
  * without producing NaN coordinates.
+ *
+ * Quieted palette: one volt series (the line), neutrals for everything
+ * else. No alpha-layered volt fills, no amber/lime volume bars, no
+ * status colors — volume is not a biomechanical verdict.
  */
 
 /**
@@ -86,7 +89,7 @@ fun LineChart(
             Text(
                 text = emptyText,
                 style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant,
+                color = GymColors.Muted,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -133,19 +136,19 @@ fun LineChart(
                 Text(
                     text = valueLabel(axisMax),
                     style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     maxLines = 1
                 )
                 Text(
                     text = valueLabel(axisMid),
                     style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     maxLines = 1
                 )
                 Text(
                     text = valueLabel(axisMin),
                     style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     maxLines = 1
                 )
             }
@@ -159,10 +162,10 @@ fun LineChart(
                             valueLabel(sorted.last().value)
                     }
             ) {
-                val padLeft = 6.dp.toPx()
-                val padRight = 10.dp.toPx()
-                val padTop = 10.dp.toPx()
-                val padBottom = 10.dp.toPx()
+                val padLeft = 4.dp.toPx()
+                val padRight = 8.dp.toPx()
+                val padTop = 8.dp.toPx()
+                val padBottom = 8.dp.toPx()
                 val plotWidth = (size.width - padLeft - padRight).coerceAtLeast(1f)
                 val plotHeight = (size.height - padTop - padBottom).coerceAtLeast(1f)
                 val range = (axisMax - axisMin).takeIf { it > 0.0 && it.isFinite() } ?: 1.0
@@ -180,43 +183,24 @@ fun LineChart(
                 fun yFor(value: Double): Float =
                     padTop + plotHeight * (1f - ((value - axisMin) / range).toFloat())
 
-                // Gridlines at min / mid / max.
+                // Hairline gridlines at min / mid / max; no axis frame.
                 listOf(axisMin, axisMid, axisMax).forEach { value ->
                     val y = yFor(value)
                     drawLine(
-                        color = GymColors.OutlineVariant.copy(alpha = 0.7f),
+                        color = GymColors.Hairline,
                         start = Offset(padLeft, y),
                         end = Offset(padLeft + plotWidth, y),
                         strokeWidth = 1.dp.toPx()
                     )
                 }
-                // Axes.
-                drawLine(
-                    color = GymColors.Outline,
-                    start = Offset(padLeft, padTop),
-                    end = Offset(padLeft, padTop + plotHeight),
-                    strokeWidth = 1.dp.toPx()
-                )
-                drawLine(
-                    color = GymColors.Outline,
-                    start = Offset(padLeft, padTop + plotHeight),
-                    end = Offset(padLeft + plotWidth, padTop + plotHeight),
-                    strokeWidth = 1.dp.toPx()
-                )
 
                 val coords = sorted.mapIndexed { index, point ->
                     Offset(xFor(index, point), yFor(point.value))
                 }
 
                 if (coords.size > 1) {
-                    val area = Path().apply {
-                        moveTo(coords.first().x, padTop + plotHeight)
-                        coords.forEach { lineTo(it.x, it.y) }
-                        lineTo(coords.last().x, padTop + plotHeight)
-                        close()
-                    }
-                    drawPath(area, color = lineColor.copy(alpha = 0.12f))
-
+                    // No area fill: alpha-layered volt is exactly the
+                    // glow this pass removes. The line alone is the series.
                     val line = Path().apply {
                         moveTo(coords.first().x, coords.first().y)
                         coords.drop(1).forEach { lineTo(it.x, it.y) }
@@ -225,14 +209,16 @@ fun LineChart(
                         path = line,
                         color = lineColor,
                         style = Stroke(
-                            width = 2.5.dp.toPx(),
+                            width = 2.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
                     )
                 }
 
-                val dotRadius = if (coords.size > 40) 2.dp.toPx() else 3.5.dp.toPx()
+                // History points are neutral; only the latest point
+                // carries the series color.
+                val dotRadius = 2.dp.toPx()
                 coords.forEachIndexed { index, center ->
                     if (index == coords.lastIndex) {
                         drawCircle(
@@ -242,11 +228,11 @@ fun LineChart(
                         )
                         drawCircle(
                             color = lineColor,
-                            radius = 4.5.dp.toPx(),
+                            radius = 4.dp.toPx(),
                             center = center
                         )
-                    } else {
-                        drawCircle(color = lineColor, radius = dotRadius, center = center)
+                    } else if (coords.size <= 40) {
+                        drawCircle(color = GymColors.Muted, radius = dotRadius, center = center)
                     }
                 }
             }
@@ -262,7 +248,7 @@ fun LineChart(
                 Text(
                     text = formatChartDate(sorted.first().timestamp),
                     style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     maxLines = 1
                 )
                 Spacer(Modifier.weight(1f))
@@ -274,7 +260,7 @@ fun LineChart(
                         sorted.last().timestamp
                     ),
                     style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     maxLines = 1
                 )
                 Spacer(Modifier.weight(1f))
@@ -285,7 +271,7 @@ fun LineChart(
                         sorted.last().timestamp
                     ),
                     style = GymMono.XSmall,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     maxLines = 1
                 )
             }
@@ -295,9 +281,10 @@ fun LineChart(
 
 /**
  * Horizontal bars of weekly sets per muscle against each muscle's target
- * range, shown as a shaded band behind the bar. Bars below target are
- * amber, inside the band primary, above it secondary. Rows keep the
- * caller's order.
+ * range, shown as a raised band behind the bar. Bars are neutral and
+ * the band is a surface step with outline ticks: below/above target is
+ * read from the bar against the band and the set count, not from
+ * amber/lime status color. Rows keep the caller's order.
  */
 @Composable
 fun MuscleBarChart(
@@ -314,7 +301,7 @@ fun MuscleBarChart(
             Text(
                 text = "No sets logged this week yet.",
                 style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant,
+                color = GymColors.Muted,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -362,7 +349,7 @@ fun MuscleBarChart(
 
                     // Track.
                     drawRoundRect(
-                        color = GymColors.SurfaceContainerHighest,
+                        color = GymColors.Raised,
                         topLeft = Offset(0f, trackTop),
                         size = Size(size.width, trackHeight),
                         cornerRadius = corner
@@ -372,13 +359,13 @@ fun MuscleBarChart(
                     val bandRight = xFor(week.targetMax.toDouble())
                     if (bandRight > bandLeft) {
                         drawRect(
-                            color = GymColors.Primary.copy(alpha = 0.22f),
-                            topLeft = Offset(bandLeft, trackTop - 3.dp.toPx()),
-                            size = Size(bandRight - bandLeft, trackHeight + 6.dp.toPx())
+                            color = GymColors.Hairline,
+                            topLeft = Offset(bandLeft, trackTop - 4.dp.toPx()),
+                            size = Size(bandRight - bandLeft, trackHeight + 8.dp.toPx())
                         )
                         listOf(bandLeft, bandRight).forEach { x ->
                             drawLine(
-                                color = GymColors.Primary.copy(alpha = 0.85f),
+                                color = GymColors.Outline,
                                 start = Offset(x, trackTop - 4.dp.toPx()),
                                 end = Offset(x, trackTop + trackHeight + 4.dp.toPx()),
                                 strokeWidth = 1.5.dp.toPx(),
@@ -386,16 +373,11 @@ fun MuscleBarChart(
                             )
                         }
                     }
-                    // Sets bar.
+                    // Sets bar: neutral in every state.
                     if (week.sets > 0) {
-                        val barColor = when {
-                            week.sets < week.targetMin -> GymColors.Warning
-                            week.sets > week.targetMax -> GymColors.Secondary
-                            else -> GymColors.Primary
-                        }
                         val barWidth = max(xFor(week.sets.toDouble()), trackHeight)
                         drawRoundRect(
-                            color = barColor,
+                            color = GymColors.Muted,
                             topLeft = Offset(0f, trackTop),
                             size = Size(barWidth, trackHeight),
                             cornerRadius = corner
@@ -405,7 +387,7 @@ fun MuscleBarChart(
                 Text(
                     text = if (week.sets == 1) "1 set" else "${week.sets} sets",
                     style = GymMono.Small,
-                    color = GymColors.OnSurfaceVariant,
+                    color = GymColors.Muted,
                     textAlign = TextAlign.End,
                     maxLines = 1,
                     modifier = Modifier.width(64.dp)
@@ -420,17 +402,17 @@ fun MuscleBarChart(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 100.dp, top = 2.dp),
+                .padding(start = 100.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .width(14.dp)
+                    .width(12.dp)
                     .height(8.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(GymColors.Primary.copy(alpha = 0.25f))
-                    .border(1.dp, GymColors.Primary.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
+                    .background(GymColors.Hairline)
+                    .border(1.dp, GymColors.Outline, RoundedCornerShape(2.dp))
             )
             Text(
                 text = if (uniformTarget) {
@@ -439,7 +421,7 @@ fun MuscleBarChart(
                     "Shaded band = target range"
                 },
                 style = GymMono.XSmall,
-                color = GymColors.OnSurfaceVariant,
+                color = GymColors.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -459,7 +441,9 @@ data class BarPoint(
  * a zero week is an empty slot with a "0" label, never skipped — and
  * each bar carries its value, so the chart needs no y-axis guessing.
  * [valueLabel] formats the value above each bar (include no unit; the
- * caller captions the unit once).
+ * caller captions the unit once). Quiet palette like the rest of this
+ * file: history bars are neutral, volt marks only the in-progress
+ * period's bar — its labels stay neutral-strong, never volt text.
  */
 @Composable
 fun WeeklyBarChart(
@@ -490,9 +474,9 @@ fun WeeklyBarChart(
                     text = valueLabel(bar.value),
                     style = GymMono.XSmall,
                     color = if (bar.highlighted) {
-                        GymColors.Primary
+                        GymColors.OnSurface
                     } else {
-                        GymColors.OnSurfaceVariant
+                        GymColors.Muted
                     },
                     maxLines = 1
                 )
@@ -515,7 +499,7 @@ fun WeeklyBarChart(
                             color = if (bar.highlighted) {
                                 GymColors.Primary
                             } else {
-                                GymColors.Primary.copy(alpha = 0.45f)
+                                GymColors.Muted
                             },
                             topLeft = Offset(left, size.height - barHeight),
                             size = Size(barWidth, barHeight),
@@ -534,9 +518,9 @@ fun WeeklyBarChart(
                     text = bar.label,
                     style = GymMono.XSmall,
                     color = if (bar.highlighted) {
-                        GymColors.Primary
+                        GymColors.OnSurface
                     } else {
-                        GymColors.OnSurfaceVariant
+                        GymColors.Muted
                     },
                     maxLines = 1,
                     textAlign = TextAlign.Center

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,22 +41,24 @@ import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.RoutineExerciseEntity
 import com.evertrail.gymcoach.ui.components.EmptyState
-import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
+import com.evertrail.gymcoach.ui.components.GymMenuAction
+import com.evertrail.gymcoach.ui.components.GymOverflowButton
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
-import com.evertrail.gymcoach.ui.components.GymSecondaryButton
-import com.evertrail.gymcoach.ui.components.TelemetryLabel
-import com.evertrail.gymcoach.ui.components.ExerciseCapabilityBadge
 import com.evertrail.gymcoach.ui.theme.GymColors
-import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.tabular
 
 /**
- * Routine detail (Batch 2): rename, edit target sets/reps/rest per exercise
- * with big steppers, add/remove exercises, duplicate, delete, and start a
- * workout from the routine. Stateless; [TrainScreen] wires the callbacks.
+ * Routine detail, final design: fixed centered header (back, name,
+ * overflow — rename / duplicate / delete live only there), honest
+ * meta line, scrolling flat hairline exercise rows (name, muted
+ * "Form check" marker only for full checks, sets · reps; tap a row
+ * to edit target sets/reps/rest with big steppers or remove it),
+ * "+ Add exercise" in-flow, and the one volt primary — Start
+ * workout — sticky in the thumb zone above the bottom nav.
+ * Stateless; [TrainScreen] wires the callbacks.
  */
 @Composable
 fun RoutineDetailScreen(
@@ -86,107 +88,86 @@ fun RoutineDetailScreen(
             .background(GymColors.Background)
             .statusBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(top = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(top = 12.dp, bottom = 16.dp)
     ) {
+        // Fixed header: back, centered routine name, overflow only
+        // (rename / duplicate / delete).
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             GymIconCircleButton(
                 icon = GymIcons.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack,
-                size = 48.dp
-            )
-            GymPillChip(
-                label = "Rename",
-                selected = false,
-                onClick = { showRenameDialog = true },
-                modifier = Modifier.heightIn(min = 48.dp)
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TelemetryLabel(
-                text = if (routine.isTemplate) "Starter routine" else "My routine",
-                color = GymColors.Primary
+                size = 48.dp,
+                containerColor = androidx.compose.ui.graphics.Color.Transparent
             )
             Text(
                 text = routine.name,
-                style = MaterialTheme.typography.displayMedium,
-                color = GymColors.OnSurface
+                style = MaterialTheme.typography.titleLarge,
+                color = GymColors.OnSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = buildString {
-                    append(
-                        if (items.size == 1) "1 exercise" else "${items.size} exercises"
+            GymOverflowButton(
+                contentDescription = "Routine actions",
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                actions = listOf(
+                    GymMenuAction(
+                        label = "Rename routine",
+                        onClick = { showRenameDialog = true }
+                    ),
+                    GymMenuAction(
+                        label = "Duplicate routine",
+                        icon = GymIcons.Copy,
+                        onClick = {
+                            // Back to the list so the new copy is visible.
+                            onDuplicate()
+                            onBack()
+                        }
+                    ),
+                    GymMenuAction(
+                        label = "Delete routine",
+                        icon = GymIcons.Delete,
+                        destructive = true,
+                        onClick = { showDeleteDialog = true }
                     )
-                    append(" • ")
-                    append(items.sumOf { it.targetSets.coerceAtLeast(0) })
-                    append(" target sets")
-                },
-                style = GymMono.Small,
-                color = GymColors.OnSurfaceVariant
-            )
-            if (routine.notes.isNotBlank()) {
-                Text(
-                    text = routine.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
                 )
-            }
+            )
         }
 
-        GymPrimaryButton(
-            text = if (hasActiveWorkout) "Start workout (one in progress)"
-            else "Start workout",
-            icon = GymIcons.PlayCircle,
-            onClick = onStart,
-            enabled = items.isNotEmpty(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 60.dp)
+        Text(
+            text = buildString {
+                append(
+                    if (items.size == 1) "1 exercise" else "${items.size} exercises"
+                )
+                append(" · ")
+                append(items.sumOf { it.targetSets.coerceAtLeast(0) })
+                append(" target sets")
+                if (routine.isTemplate) append(" · starter routine")
+            },
+            style = MaterialTheme.typography.bodyMedium.tabular(),
+            color = GymColors.OnSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp)
         )
-        if (items.isEmpty()) {
+        if (routine.notes.isNotBlank()) {
             Text(
-                text = "Add at least one exercise to start this routine.",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
+                text = routine.notes,
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GymSecondaryButton(
-                text = "Duplicate",
-                icon = GymIcons.Copy,
-                // Back to the list so the new copy is visible.
-                onClick = {
-                    onDuplicate()
-                    onBack()
-                },
-                modifier = Modifier.weight(1f)
-            )
-            GymSecondaryButton(
-                text = "Delete",
-                icon = GymIcons.Delete,
-                onClick = { showDeleteDialog = true },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        TrainSectionHeader(title = "Exercises · ${items.size}")
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+                .weight(1f)
+                .padding(top = 8.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             if (items.isEmpty()) {
                 item(key = "routine-empty") {
@@ -195,13 +176,16 @@ fun RoutineDetailScreen(
                         body = "Add exercises from the library and set target " +
                             "sets, reps and rest for each one.",
                         icon = GymIcons.Dumbbell,
-                        telemetryLabel = "ROUTINE",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
             items(items, key = { it.id }) { item ->
-                RoutineExerciseCard(
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = GymColors.OutlineVariant
+                )
+                RoutineExerciseRow(
                     item = item,
                     exercise = exerciseById[item.exerciseId],
                     onUpdateItem = onUpdateItem,
@@ -212,16 +196,53 @@ fun RoutineDetailScreen(
                 )
             }
             item(key = "add-exercise") {
-                GymSecondaryButton(
-                    text = "Add exercise",
-                    icon = GymIcons.Add,
-                    onClick = { showPicker = true },
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = GymColors.OutlineVariant
+                )
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                )
+                        .clickable { showPicker = true }
+                        .semantics { contentDescription = "Add exercise" }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = GymIcons.Add,
+                        contentDescription = null,
+                        tint = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Add exercise",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
             }
         }
+
+        // Sticky thumb-zone primary above the bottom nav.
+        if (items.isEmpty()) {
+            Text(
+                text = "Add at least one exercise to start this routine.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = GymColors.OnSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        GymPrimaryButton(
+            text = if (hasActiveWorkout) "Start workout (one in progress)"
+            else "Start workout",
+            onClick = onStart,
+            enabled = items.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
+        )
     }
 
     if (showPicker) {
@@ -279,8 +300,13 @@ fun RoutineDetailScreen(
     }
 }
 
+/**
+ * Flat routine row: name + muted Form check marker, sets · reps meta,
+ * chevron. Tap expands the target steppers and remove action in
+ * place — editing stays one tap away without card chrome.
+ */
 @Composable
-private fun RoutineExerciseCard(
+private fun RoutineExerciseRow(
     item: RoutineExerciseEntity,
     exercise: ExerciseEntity?,
     onUpdateItem: (RoutineExerciseEntity) -> Unit,
@@ -289,52 +315,79 @@ private fun RoutineExerciseCard(
     val exerciseName = exercise?.name ?: "Exercise"
     val defaultRestSec = exercise?.defaultRestSec ?: 90
     val restSec = item.restSec ?: defaultRestSec
+    var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+    val repsLabel = when {
+        item.targetRepsMin != null && item.targetRepsMax != null ->
+            if (item.targetRepsMin == item.targetRepsMax) {
+                "${item.targetRepsMin} reps"
+            } else {
+                "${item.targetRepsMin}-${item.targetRepsMax} reps"
+            }
+        item.targetRepsMin != null -> "${item.targetRepsMin}+ reps"
+        item.targetRepsMax != null -> "up to ${item.targetRepsMax} reps"
+        else -> null
+    }
 
-    GymCard(contentPadding = PaddingValues(20.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable { expanded = !expanded }
+                .semantics {
+                    contentDescription =
+                        if (expanded) "Collapse $exerciseName targets"
+                        else "Edit $exerciseName targets"
+                }
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = exerciseName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (exercise != null) {
+                        ExerciseCapabilityBadgeIfFull(exercise = exercise)
+                    }
+                }
                 Text(
-                    text = exerciseName,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = GymColors.OnSurface,
-                    maxLines = 2,
+                    text = listOfNotNull(
+                        if (item.targetSets == 1) "1 set"
+                        else "${item.targetSets} sets",
+                        repsLabel
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subtitle = listOfNotNull(
-                    exercise?.primaryMuscle?.let { prettyExerciseValue(it) }
-                        ?.takeIf { it.isNotBlank() },
-                    exercise?.equipment?.let { prettyExerciseValue(it) }
-                        ?.takeIf { it.isNotBlank() }
-                ).joinToString(" • ")
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = GymMono.Small,
-                        color = GymColors.OnSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (exercise != null) {
-                    ExerciseCapabilityBadge(slug = exercise.slug, formPresetKey = exercise.formPresetKey)
-                }
             }
-            GymIconCircleButton(
-                icon = GymIcons.Delete,
-                contentDescription = "Remove $exerciseName from routine",
-                onClick = onRemove,
-                size = 48.dp,
-                iconTint = GymColors.OnSurfaceVariant
+            Icon(
+                imageVector = if (expanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
+                contentDescription = null,
+                tint = GymColors.OnSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
 
+        if (expanded) {
+            Column(
+                modifier = Modifier.padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
         TargetStepper(
             label = "Sets",
             valueLabel = item.targetSets.toString(),
@@ -416,9 +469,35 @@ private fun RoutineExerciseCard(
         if (item.notes.isNotBlank()) {
             Text(
                 text = item.notes,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onRemove)
+                .semantics {
+                    contentDescription = "Remove $exerciseName from routine"
+                }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = GymIcons.Delete,
+                contentDescription = null,
+                tint = GymColors.OnSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "Remove from routine",
+                style = MaterialTheme.typography.bodyLarge,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+            }
         }
     }
 }
@@ -436,7 +515,12 @@ private fun TargetStepper(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        TelemetryLabel(text = label, modifier = Modifier.weight(1f))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = GymColors.OnSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
         StepperButton(symbol = "−", contentDescription = "Decrease $label", onClick = onDecrement)
         Text(
             text = valueLabel,

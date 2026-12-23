@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.data.ExerciseEntity
@@ -47,6 +48,7 @@ import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.GymTokens
+import com.evertrail.gymcoach.ui.theme.tabular
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,10 +58,19 @@ import kotlin.math.abs
  * Exercise detail. Stateless: the caller resolves [alternatives]
  * from the exercise's slug list and handles navigation/favorites.
  *
- * Decluttered: title + one meta line + one quiet capability line up
- * top, every secondary section (form history, camera setup,
- * technique, details, alternatives) collapsed behind an expand row,
- * and the primary action pinned in a sticky bottom bar.
+ * Final design: fixed header (back, centered name, overflow with
+ * the favorite toggle), scrolling content with capability stated
+ * once in honest gate wording (never "Full" unless the real gate
+ * is A / a live preset — e.g. squat reads as its limited check),
+ * Form check as a secondary action beside that capability line,
+ * personal records and recent sessions as flat tabular rows when
+ * the caller supplies them (no placeholder numbers), the logged-set
+ * history chart (e1RM / top set / volume / best reps, unit-aware,
+ * honest empty state) behind a "Your progress" expand row, secondary
+ * sections collapsed behind expand rows, and "Start with this
+ * exercise" as the sticky thumb-zone primary when the caller wires
+ * [onStartWithExercise]. Until then the sticky bar keeps the
+ * form-check primary so no action is lost.
  *
  * Capability is derived from evidence (trainer preset, or the audit
  * gate of the linked reference standard), not the stale catalog tier:
@@ -70,6 +81,19 @@ import kotlin.math.abs
  * For preset exercises the caller should also pass [formSummary]
  * (even when its count is 0) and [onOpenFormHistory].
  */
+/** One personal-record row, e.g. ("Best set", "Mon, 21 Dec", "110 kg × 5"). */
+data class ExerciseRecordRow(
+    val label: String,
+    val detail: String? = null,
+    val value: String
+)
+
+/** One recent-session row, e.g. ("Mon, 21 Dec", "105 kg × 5"). */
+data class ExerciseSessionRow(
+    val label: String,
+    val value: String
+)
+
 @Composable
 fun ExerciseDetailScreen(
     exercise: ExerciseEntity,
@@ -81,7 +105,10 @@ fun ExerciseDetailScreen(
     onStartFormCheck: ((String) -> Unit)? = null,
     onOpenStandardCheck: ((String) -> Unit)? = null,
     formSummary: FormHistorySummary? = null,
-    onOpenFormHistory: (() -> Unit)? = null
+    onOpenFormHistory: (() -> Unit)? = null,
+    onStartWithExercise: (() -> Unit)? = null,
+    personalRecords: List<ExerciseRecordRow> = emptyList(),
+    recentSessions: List<ExerciseSessionRow> = emptyList()
 ) {
     val cues = exercise.cues.lines().map { it.trim() }.filter { it.isNotEmpty() }
     val mistakes = exercise.commonMistakes.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -101,86 +128,239 @@ fun ExerciseDetailScreen(
         modifier = modifier
             .fillMaxSize()
             .background(GymColors.Background)
+            .statusBarsPadding()
+            .padding(horizontal = GymTokens.Spacing.ScreenPadding)
+            .padding(top = 12.dp)
     ) {
+        // Fixed header: back, centered name, overflow (favorite).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GymIconCircleButton(
+                icon = GymIcons.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack,
+                size = 48.dp,
+                containerColor = androidx.compose.ui.graphics.Color.Transparent
+            )
+            Text(
+                text = exercise.name,
+                style = MaterialTheme.typography.titleLarge,
+                color = GymColors.OnSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            GymOverflowButton(
+                contentDescription = "Exercise actions",
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                actions = listOf(
+                    GymMenuAction(
+                        label = if (exercise.isFavorite) {
+                            "Remove from favorites"
+                        } else {
+                            "Add to favorites"
+                        },
+                        icon = if (exercise.isFavorite) {
+                            TrackerIcons.Star
+                        } else {
+                            TrackerIcons.StarOutline
+                        },
+                        onClick = onToggleFavorite
+                    )
+                )
+            )
+        }
+
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .padding(horizontal = GymTokens.Spacing.ScreenPadding)
-                .padding(top = 20.dp, bottom = 24.dp),
+                .padding(top = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Top bar: back + favorite
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GymIconCircleButton(
-                    icon = GymIcons.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack,
-                    size = 48.dp
-                )
-                ExerciseFavoriteStar(
-                    exerciseName = exercise.name,
-                    isFavorite = exercise.isFavorite,
-                    onToggleFavorite = onToggleFavorite
-                )
-            }
-
-            // Title + one meta line (muscles, equipment, difficulty).
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = exercise.name,
-                    style = MaterialTheme.typography.displayMedium,
-                    color = GymColors.OnSurface
-                )
-                val meta = buildList {
-                    val primary = prettyExerciseValue(exercise.primaryMuscle)
-                    if (primary.isNotBlank()) {
-                        add(
-                            if (secondaryMuscles.isEmpty()) primary
-                            else "$primary · with ${secondaryMuscles.joinToString(", ")}"
-                        )
-                    } else if (secondaryMuscles.isNotEmpty()) {
-                        add(secondaryMuscles.joinToString(", "))
-                    }
-                    prettyExerciseValue(exercise.equipment)
-                        .takeIf { it.isNotBlank() }?.let { add(it) }
-                    prettyExerciseValue(exercise.difficulty)
-                        .takeIf { it.isNotBlank() }?.let { add(it) }
-                    if (exercise.isCustom) add("Custom exercise")
-                }.joinToString(" · ")
-                if (meta.isNotBlank()) {
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GymColors.OnSurfaceVariant
+            // One meta line (muscles, equipment, difficulty).
+            val meta = buildList {
+                val primary = prettyExerciseValue(exercise.primaryMuscle)
+                if (primary.isNotBlank()) {
+                    add(
+                        if (secondaryMuscles.isEmpty()) primary
+                        else "$primary · with ${secondaryMuscles.joinToString(", ")}"
                     )
+                } else if (secondaryMuscles.isNotEmpty()) {
+                    add(secondaryMuscles.joinToString(", "))
                 }
+                prettyExerciseValue(exercise.equipment)
+                    .takeIf { it.isNotBlank() }?.let { add(it) }
+                prettyExerciseValue(exercise.difficulty)
+                    .takeIf { it.isNotBlank() }?.let { add(it) }
+                if (exercise.isCustom) add("Custom exercise")
+            }.joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant
+                )
             }
 
-            // Capability: badge + one quiet line; paragraph behind expand.
-            val capabilityTitle = capability.title
-            val capabilityBody = capability.body
             key(exercise.id) {
-                Column {
-                    DetailExpandSection(
-                        title = capabilityTitle,
-                        leading = { CapabilityBadge(capability = capability) }
-                    ) {
+                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    // Capability stated once, in honest gate wording
+                    // from evidence (capability.title/body): "Full"
+                    // only for a live preset or A-gate standard.
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = capabilityBody,
+                            text = capability.title,
+                            style = MaterialTheme.typography.titleMedium
+                                .copy(fontWeight = FontWeight.SemiBold),
+                            color = GymColors.OnSurface
+                        )
+                        Text(
+                            text = capability.body,
                             style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnSurfaceVariant
                         )
+                        // Form check secondary, beside the capability
+                        // line, once Start owns the sticky primary.
+                        if (onStartWithExercise != null) {
+                            if (presetKey != null && onStartFormCheck != null) {
+                                GymSecondaryButton(
+                                    text = "Form check",
+                                    icon = GymIcons.Videocam,
+                                    onClick = { onStartFormCheck(presetKey) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .padding(top = 8.dp)
+                                )
+                            } else if (standardBaseId != null &&
+                                onOpenStandardCheck != null
+                            ) {
+                                GymSecondaryButton(
+                                    text = "Form check",
+                                    icon = GymIcons.Videocam,
+                                    onClick = {
+                                        onOpenStandardCheck(standardBaseId)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .padding(top = 8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Personal records: flat tabular rows, only when
+                    // the caller supplies real records.
+                    if (personalRecords.isNotEmpty()) {
+                        Column {
+                            Text(
+                                text = "Personal records",
+                                style = MaterialTheme.typography.titleMedium
+                                    .copy(fontWeight = FontWeight.SemiBold),
+                                color = GymColors.OnSurface,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                            personalRecords.forEachIndexed { index, record ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = GymColors.OutlineVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = record.label,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = GymColors.OnSurface
+                                        )
+                                        record.detail?.takeIf { it.isNotBlank() }
+                                            ?.let { detail ->
+                                                Text(
+                                                    text = detail,
+                                                    style = MaterialTheme
+                                                        .typography.bodySmall,
+                                                    color = GymColors
+                                                        .OnSurfaceVariant
+                                                )
+                                            }
+                                    }
+                                    Text(
+                                        text = record.value,
+                                        style = MaterialTheme.typography
+                                            .titleMedium.tabular(),
+                                        color = GymColors.OnSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Recent sessions: flat tabular rows, real data only.
+                    if (recentSessions.isNotEmpty()) {
+                        Column {
+                            Text(
+                                text = "Recent sessions",
+                                style = MaterialTheme.typography.titleMedium
+                                    .copy(fontWeight = FontWeight.SemiBold),
+                                color = GymColors.OnSurface,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                            recentSessions.forEachIndexed { index, session ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = GymColors.OutlineVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = session.label,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = GymColors.OnSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = session.value,
+                                        style = MaterialTheme.typography
+                                            .bodyLarge.tabular(),
+                                        color = GymColors.OnSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Logged-set history for this exercise (real sets only).
                     HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-                    ExerciseProgressSection(exercise = exercise)
+                    ExerciseProgressSection(
+                        exercise = exercise,
+                        showRecords = personalRecords.isEmpty()
+                    )
 
                     // Preset only: form history + camera setup.
                     if (isPreset && formSummary != null) {
@@ -228,7 +408,7 @@ fun ExerciseDetailScreen(
                                 )
                                 mistakes.forEach { mistake ->
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.Top
                                     ) {
                                         Icon(
@@ -295,7 +475,7 @@ fun ExerciseDetailScreen(
                                         .heightIn(min = 48.dp)
                                         .clickable { onOpenAlternative(alternative.id) }
                                         .semantics { role = Role.Button }
-                                        .padding(vertical = 10.dp),
+                                        .padding(vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -321,12 +501,12 @@ fun ExerciseDetailScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    ExerciseCapabilityBadgeFor(exercise = alternative)
+                                    ExerciseCapabilityBadgeIfFull(exercise = alternative)
                                     Icon(
                                         imageVector = GymIcons.ChevronRight,
                                         contentDescription = "Open ${alternative.name}",
                                         tint = GymColors.OnSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -336,47 +516,46 @@ fun ExerciseDetailScreen(
             }
         }
 
-        // Sticky bottom bar: primary always visible; log-only exercises
-        // get the honest one-liner instead of no action at all.
-        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(GymColors.Background)
-                .navigationBarsPadding()
-                .padding(
-                    horizontal = GymTokens.Spacing.ScreenPadding,
-                    vertical = 12.dp
-                )
+        // Sticky bottom bar only when a check can actually start:
+        // live form check for preset exercises, video comparison for
+        // standard-linked ones. Log-only exercises get no permanent
+        // apology bar — capability was stated once above, and the
+        // technique cues are the useful content.
+        if (onStartWithExercise != null ||
+            (presetKey != null && onStartFormCheck != null) ||
+            (standardBaseId != null && onOpenStandardCheck != null)
         ) {
-            if (presetKey != null && onStartFormCheck != null) {
-                GymPrimaryButton(
-                    text = "Start form check",
-                    icon = GymIcons.Videocam,
-                    onClick = { onStartFormCheck(presetKey) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else if (standardBaseId != null && onOpenStandardCheck != null) {
-                GymPrimaryButton(
-                    text = "Check form from a video",
-                    icon = GymIcons.Videocam,
-                    onClick = { onOpenStandardCheck(standardBaseId) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                Text(
-                    text = if (capability ==
-                        com.evertrail.gymcoach.reference.ExerciseCapability.LOG_ONLY
-                    ) {
-                        "Log only — the camera can't judge this exercise. Log your sets manually."
-                    } else {
-                        "${capability.label} — open Coach, then the standards " +
-                            "library, to compare a filmed set."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GymColors.OnSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
+            HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GymColors.Background)
+                    .navigationBarsPadding()
+                    .padding(vertical = 12.dp)
+            ) {
+                if (onStartWithExercise != null) {
+                    GymPrimaryButton(
+                        text = "Start with this exercise",
+                        onClick = onStartWithExercise,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                    )
+                } else if (presetKey != null && onStartFormCheck != null) {
+                    GymPrimaryButton(
+                        text = "Start form check",
+                        icon = GymIcons.Videocam,
+                        onClick = { onStartFormCheck(presetKey) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (standardBaseId != null && onOpenStandardCheck != null) {
+                    GymPrimaryButton(
+                        text = "Check form from a video",
+                        icon = GymIcons.Videocam,
+                        onClick = { onOpenStandardCheck(standardBaseId) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -390,7 +569,10 @@ fun ExerciseDetailScreen(
  * sample data. Display units follow settings; values are stored kg.
  */
 @Composable
-private fun ExerciseProgressSection(exercise: ExerciseEntity) {
+private fun ExerciseProgressSection(
+    exercise: ExerciseEntity,
+    showRecords: Boolean = true
+) {
     val context = LocalContext.current
     var data by remember(exercise.id) { mutableStateOf<ProgressData?>(null) }
     var loadFailed by remember(exercise.id) { mutableStateOf(false) }
@@ -527,7 +709,6 @@ private fun ExerciseProgressSection(exercise: ExerciseEntity) {
                                 latest.value, effectiveMetric, units
                             ),
                             unit = detailMetricUnit(effectiveMetric, units),
-                            accentColor = GymColors.Primary,
                             modifier = Modifier.weight(1f)
                         )
                         Column(
@@ -549,12 +730,8 @@ private fun ExerciseProgressSection(exercise: ExerciseEntity) {
                                         " since " +
                                         detailFormatDate(first.timestamp),
                                     style = MaterialTheme.typography.bodySmall
-                                        .copy(fontWeight = FontWeight.Bold),
-                                    color = if (delta > 0.0) {
-                                        GymColors.Primary
-                                    } else {
-                                        GymColors.OnSurfaceVariant
-                                    },
+                                        .tabular(),
+                                    color = GymColors.OnSurfaceVariant,
                                     maxLines = 1
                                 )
                             }
@@ -632,7 +809,7 @@ private fun ExerciseProgressSection(exercise: ExerciseEntity) {
                         add("Best set volume" to detailFormatWeight(it, units))
                     }
                 }
-                if (prLines.isNotEmpty()) {
+                if (showRecords && prLines.isNotEmpty()) {
                     Text(
                         text = "Personal records",
                         style = MaterialTheme.typography.titleSmall,
@@ -755,9 +932,9 @@ private fun DetailExpandSection(
                     role = Role.Button
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
                 }
-                .padding(vertical = 10.dp),
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (leading != null) leading()
             Column(
@@ -783,7 +960,7 @@ private fun DetailExpandSection(
                 imageVector = if (expanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
                 contentDescription = if (expanded) "Collapse $title" else "Expand $title",
                 tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
         AnimatedVisibility(
@@ -792,8 +969,8 @@ private fun DetailExpandSection(
             exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
         ) {
             Column(
-                modifier = Modifier.padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content
             )
         }
@@ -813,13 +990,13 @@ private fun CameraSetupContent(guide: CameraSetupGuide) {
         )
         guide.framingChecklist.forEach { item ->
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
                     imageVector = GymIcons.CheckCircle,
                     contentDescription = null,
-                    tint = GymColors.Primary,
+                    tint = GymColors.OnSurfaceVariant,
                     modifier = Modifier
                         .size(18.dp)
                         .padding(top = 1.dp)
@@ -841,7 +1018,7 @@ private fun CameraSetupContent(guide: CameraSetupGuide) {
         )
         guide.commonSetupMistakes.forEach { mistake ->
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
@@ -875,7 +1052,7 @@ private fun FormHistorySection(
 ) {
     if (summary.count <= 0) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier.padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -922,7 +1099,7 @@ private fun FormHistorySection(
                 Text(
                     text = "Recurring fault: ${prettyFormFault(recurringFault)} " +
                         "(${summary.recurringFaultCount} of ${summary.count} checks)",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurface,
                     modifier = Modifier.weight(1f)
                 )
