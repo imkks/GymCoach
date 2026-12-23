@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.evertrail.gymcoach.data.ProgressData
 import com.evertrail.gymcoach.data.ProgressRepository
+import com.evertrail.gymcoach.data.SettingsRepository
+import com.evertrail.gymcoach.data.UnitSystem
+import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.domain.ProgressMath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,12 +16,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
-import java.time.Instant
 import java.time.ZoneId
-import java.time.temporal.TemporalAdjusters
 
-/** An exercise that has at least one completed set, for the picker. */
+/**
+ * Chartable per-exercise metrics. BEST_REPS is separate from
+ * [ProgressMath.ExerciseMetric] because it also counts bodyweight sets,
+ * which the weighted metrics deliberately omit.
+ */
+enum class ProgressMetric { E1RM, TOP_SET, VOLUME, BEST_REPS }
+
+/** An exercise that has at least one counted (non-warmup) set, for the picker. */
 data class ProgressExerciseOption(
     val id: String,
     val name: String,
@@ -30,12 +37,16 @@ data class ProgressUiState(
     /** Exercises with completed sets, sorted by name. */
     val exercisesWithData: List<ProgressExerciseOption> = emptyList(),
     val selectedExerciseId: String? = null,
-    val metric: ProgressMath.ExerciseMetric = ProgressMath.ExerciseMetric.E1RM,
+    val metric: ProgressMetric = ProgressMetric.E1RM,
+    /** Display units from settings; all series values stay in kg. */
+    val units: UnitSystem = UnitSystem.KG,
     /** Series for [selectedExerciseId] under [metric], oldest first. */
     val series: List<ProgressMath.SeriesPoint> = emptyList(),
     /** Current week (Monday start, local) sets per muscle vs 10–20 target. */
     val weeklyMuscles: List<ProgressMath.MuscleWeek> = emptyList(),
     val weekStartMillis: Long = 0L,
+    /** Last 8 Monday-start weeks of training totals, zero-filled. */
+    val weeklyTraining: List<ProgressMath.WeekBucket> = emptyList(),
     val streak: ProgressMath.StreakInfo? = null,
     val prs: List<ProgressMath.ExercisePrs> = emptyList(),
     val bodyweight: List<ProgressMath.SeriesPoint> = emptyList(),
@@ -58,7 +69,8 @@ data class ProgressUiState(
  * that exercise still has data.
  */
 class ProgressViewModel(
-    private val repository: ProgressRepository
+    private val repository: ProgressRepository,
+    private val settingsRepository: SettingsRepository? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ProgressUiState())
@@ -66,9 +78,27 @@ class ProgressViewModel(
 
     private var latestData: ProgressData? = null
     private var selectedExerciseId: String? = null
-    private var metric: ProgressMath.ExerciseMetric = ProgressMath.ExerciseMetric.E1RM
+    private var metric: ProgressMetric = ProgressMetric.E1RM
+    /** True once the user picks a metric; until then a bodyweight-only
+     *  exercise falls back to BEST_REPS instead of an empty e1RM chart. */
+    private var metricExplicit: Boolean = false
+    private var units: UnitSystem = UnitSystem.KG
 
     init {
+        settingsRepository?.let { settings ->
+            viewModelScope.launch {
+                try {
+                    settings.settings.collect { appSettings ->
+                        units = appSettings.units
+                        publish()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep the last known units; progress data still loads.
+                }
+            }
+        }
         viewModelScope.launch {
             try {
                 repository.data.collect { data ->
@@ -91,11 +121,13 @@ class ProgressViewModel(
 
     fun selectExercise(id: String) {
         selectedExerciseId = id
+        metricExplicit = false
         publish()
     }
 
-    fun selectMetric(metric: ProgressMath.ExerciseMetric) {
+    fun selectMetric(metric: ProgressMetric) {
         this.metric = metric
+        metricExplicit = true
         publish()
     }
 
@@ -103,13 +135,16 @@ class ProgressViewModel(
         val data = latestData
         if (data == null) {
             _state.update {
-                it.copy(selectedExerciseId = selectedExerciseId, metric = metric)
+                it.copy(selectedExerciseId = selectedExerciseId, metric = metric, units = units)
             }
             return
         }
 
+        // Counted sets only: warmups must not put an exercise in the
+        // picker, inflate its set count, or win the default selection.
         val completedSets = data.timedSets.filter {
-            it.set.completedAt != null && it.set.deletedAt == null
+            it.set.completedAt != null && it.set.deletedAt == null &&
+                !LoggingMath.isWarmup(it.set)
         }
 
         val exercisesWithData = completedSets
@@ -139,26 +174,49 @@ class ProgressViewModel(
 
         val nowMillis = System.currentTimeMillis()
         val zoneId = ZoneId.systemDefault()
-        val weekStartMillis = currentWeekStartMillis(nowMillis, zoneId)
+        val weekStartMillis = ProgressMath.weekStartMillisFor(nowMillis, zoneId)
 
-        val series = selectedId
-            ?.let { ProgressMath.exerciseSeries(completedSets, it, metric) }
-            .orEmpty()
-            .filter { it.value.isFinite() }
-            .sortedBy { it.timestamp }
+        fun seriesFor(m: ProgressMetric): List<ProgressMath.SeriesPoint> =
+            selectedId?.let { id ->
+                when (m) {
+                    ProgressMetric.E1RM -> ProgressMath.exerciseSeries(
+                        completedSets, id, ProgressMath.ExerciseMetric.E1RM
+                    )
+                    ProgressMetric.TOP_SET -> ProgressMath.exerciseSeries(
+                        completedSets, id, ProgressMath.ExerciseMetric.TOP_SET
+                    )
+                    ProgressMetric.VOLUME -> ProgressMath.exerciseSeries(
+                        completedSets, id, ProgressMath.ExerciseMetric.VOLUME
+                    )
+                    ProgressMetric.BEST_REPS ->
+                        ProgressMath.bestRepsSeries(completedSets, id)
+                }
+            }.orEmpty()
+                .filter { it.value.isFinite() }
+                .sortedBy { it.timestamp }
 
-        val weeklyMuscles = ProgressMath
-            .weeklyMuscleSets(completedSets, weekStartMillis)
-            .sortedWith(
-                compareByDescending<ProgressMath.MuscleWeek> { it.sets }
-                    .thenBy { it.muscle.lowercase() }
-            )
+        var effectiveMetric = metric
+        var series = seriesFor(metric)
+        if (series.isEmpty() && !metricExplicit &&
+            metric != ProgressMetric.BEST_REPS
+        ) {
+            val repsSeries = seriesFor(ProgressMetric.BEST_REPS)
+            if (repsSeries.isNotEmpty()) {
+                effectiveMetric = ProgressMetric.BEST_REPS
+                series = repsSeries
+            }
+        }
 
-        val prs = ProgressMath.prList(completedSets)
+        val weeklyMuscles = ProgressMath.weeklyMuscleSetsIncludingRecent(
+            completedSets, weekStartMillis, zoneId = zoneId
+        )
+
+        val prs = ProgressMath.prBoard(completedSets)
             .filter { entry ->
                 val records = entry.records
                 records.heaviestKg != null || records.bestE1rmKg != null ||
-                    records.bestVolumeSetKg != null || records.mostRepsAtWeight != null
+                    records.bestVolumeSetKg != null ||
+                    records.mostRepsAtWeight != null || records.bestReps != null
             }
             .sortedBy { it.exerciseName.lowercase() }
 
@@ -176,10 +234,19 @@ class ProgressViewModel(
             isLoading = false,
             exercisesWithData = exercisesWithData,
             selectedExerciseId = selectedId,
-            metric = metric,
+            metric = effectiveMetric,
+            units = units,
             series = series,
             weeklyMuscles = weeklyMuscles,
             weekStartMillis = weekStartMillis,
+            weeklyTraining = ProgressMath.weeklyTraining(
+                sets = completedSets,
+                finishedWorkoutStartedAt =
+                    data.finishedWorkouts.map { it.startedAt },
+                nowMillis = nowMillis,
+                weeks = 8,
+                zoneId = zoneId
+            ),
             streak = ProgressMath.streakInfo(
                 data.finishedWorkouts.map { it.startedAt },
                 nowMillis,
@@ -205,19 +272,10 @@ class ProgressViewModel(
                         "Unknown ViewModel class: ${modelClass.name}"
                     }
                     return ProgressViewModel(
-                        ProgressRepository.create(context.applicationContext)
+                        ProgressRepository.create(context.applicationContext),
+                        SettingsRepository(context.applicationContext)
                     ) as T
                 }
             }
     }
 }
-
-/** Epoch millis of Monday 00:00 local time for the week containing [nowMillis]. */
-private fun currentWeekStartMillis(nowMillis: Long, zoneId: ZoneId): Long =
-    Instant.ofEpochMilli(nowMillis)
-        .atZone(zoneId)
-        .toLocalDate()
-        .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        .atStartOfDay(zoneId)
-        .toInstant()
-        .toEpochMilli()

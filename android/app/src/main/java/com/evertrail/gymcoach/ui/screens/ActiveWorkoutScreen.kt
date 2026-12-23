@@ -59,21 +59,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.SetEntryEntity
+import com.evertrail.gymcoach.data.UnitSystem
 import com.evertrail.gymcoach.domain.Calculators
 import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.feature.workout.ActiveExerciseUi
 import com.evertrail.gymcoach.feature.workout.ActiveWorkoutUiState
 import com.evertrail.gymcoach.feature.workout.ActiveWorkoutViewModel
 import com.evertrail.gymcoach.feature.workout.RestTimerState
+import com.evertrail.gymcoach.feature.workout.SetLoggingGuard
 import com.evertrail.gymcoach.feature.workout.WorkoutSummaryUi
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
 import com.evertrail.gymcoach.ui.components.GymOverflowButton
-import com.evertrail.gymcoach.ui.components.TrackerIcons
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
-import com.evertrail.gymcoach.ui.components.GymSetTypeChip
 import com.evertrail.gymcoach.ui.components.StatBlock
+import com.evertrail.gymcoach.ui.components.TrackerIcons
+import com.evertrail.gymcoach.ui.components.gymSetRowColors
 import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
@@ -254,6 +256,7 @@ fun ActiveWorkoutScreen(
     state.summary?.let { summary ->
         WorkoutSummaryDialog(
             summary = summary,
+            units = state.units,
             onDone = {
                 viewModel.dismissSummary()
                 onFinished()
@@ -457,6 +460,18 @@ private fun ActiveWorkoutContent(
         }
         labels
     }
+    // Finishing with sets still open is the one accidental tap that
+    // ends a session early, so it confirms; an all-done workout
+    // finishes in one tap as before.
+    var showFinishConfirm by rememberSaveable(workout.id) {
+        mutableStateOf(false)
+    }
+    val incompleteSets = state.exercises.sumOf { active ->
+        active.sets.count { it.completedAt == null }
+    }
+    val completedSets = state.exercises.sumOf { active ->
+        active.sets.count { it.completedAt != null }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Fixed header: name + elapsed inline, overflow (discard).
@@ -541,6 +556,7 @@ private fun ActiveWorkoutContent(
                 if (active.workoutExercise.id == expandedExerciseId) {
                     ExerciseLogSection(
                         active = active,
+                        units = state.units,
                         supersetLabel = active.workoutExercise.supersetGroupId
                             ?.let { supersetLabels[it] },
                         viewModel = viewModel,
@@ -557,6 +573,7 @@ private fun ActiveWorkoutContent(
                 } else {
                     ExerciseSummaryRow(
                         active = active,
+                        units = state.units,
                         supersetLabel = active.workoutExercise.supersetGroupId
                             ?.let { supersetLabels[it] },
                         onExpand = {
@@ -596,6 +613,61 @@ private fun ActiveWorkoutContent(
             }
         }
 
+        // Deleted-set undo: delete is one tap (speed), this bar is the
+        // safety net for a sweaty mis-tap. Auto-expires in the VM.
+        if (state.lastDeletedSet != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GymColors.SurfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Set deleted",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) {
+                            viewModel.undoDeleteSet()
+                        }
+                        .semantics { contentDescription = "Undo set delete" }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Undo",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = GymColors.Primary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) {
+                            viewModel.dismissDeletedSet()
+                        }
+                        .semantics { contentDescription = "Dismiss undo" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = TrackerIcons.Close,
+                        contentDescription = null,
+                        tint = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
         // Sticky thumb-zone primary above the bottom nav.
         Box(
             modifier = Modifier
@@ -605,13 +677,66 @@ private fun ActiveWorkoutContent(
         ) {
             GymPrimaryButton(
                 text = "Finish workout",
-                onClick = viewModel::finish,
+                onClick = {
+                    if (incompleteSets > 0 || completedSets == 0) {
+                        showFinishConfirm = true
+                    } else {
+                        viewModel.finish()
+                    }
+                },
                 enabled = !state.isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 60.dp)
             )
         }
+    }
+
+    if (showFinishConfirm) {
+        AlertDialog(
+            onDismissRequest = { showFinishConfirm = false },
+            containerColor = GymColors.SurfaceContainer,
+            title = {
+                Text(
+                    text = "Finish workout?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = GymColors.OnSurface
+                )
+            },
+            text = {
+                Text(
+                    text = when {
+                        completedSets == 0 ->
+                            "No sets are marked done yet. Finishing now " +
+                                "saves an empty session."
+                        incompleteSets == 1 ->
+                            "1 set is not marked done. It will stay " +
+                                "unlogged in the finished workout."
+                        else ->
+                            "$incompleteSets sets are not marked done. " +
+                                "They will stay unlogged in the " +
+                                "finished workout."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant
+                )
+            },
+            confirmButton = {
+                GymPrimaryButton(
+                    text = "Finish",
+                    onClick = {
+                        showFinishConfirm = false
+                        viewModel.finish()
+                    }
+                )
+            },
+            dismissButton = {
+                GymSecondaryButton(
+                    text = "Keep going",
+                    onClick = { showFinishConfirm = false }
+                )
+            }
+        )
     }
 }
 
@@ -717,11 +842,15 @@ private fun RestAdjustButton(
 @Composable
 private fun ExerciseSummaryRow(
     active: ActiveExerciseUi,
+    units: UnitSystem,
     supersetLabel: String?,
     onExpand: () -> Unit
 ) {
     val doneCount = active.sets.count { it.completedAt != null }
     val allDone = active.sets.isNotEmpty() && doneCount == active.sets.size
+    val topSet = active.sets
+        .filter { it.weightKg != null }
+        .maxByOrNull { it.weightKg ?: 0.0 }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -754,12 +883,24 @@ private fun ExerciseSummaryRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (supersetLabel != null) {
+            val meta = listOfNotNull(
+                supersetLabel,
+                topSet?.let { top ->
+                    "top " +
+                        SetLoggingGuard.formatDisplayWeight(
+                            top.weightKg ?: 0.0, units
+                        ) +
+                        " ${SetLoggingGuard.unitLabel(units)}" +
+                        (top.reps?.let { " × $it" } ?: "")
+                }
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
                 Text(
-                    text = supersetLabel,
+                    text = meta,
                     style = MaterialTheme.typography.bodySmall,
                     color = GymColors.OnSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -780,12 +921,13 @@ private fun ExerciseSummaryRow(
  * The expanded (current) exercise, flat section: name + muted
  * "Form check" text action, set rows up front with previous
  * performance ghosted into empty fields, and plate hint / warm-up /
- * RPE / set type / delete-set / remove-exercise behind the
- * "Set options" expand.
+ * RPE / delete-set / remove-exercise behind the
+ * "Set options" expand; set type cycles on the row itself.
  */
 @Composable
 private fun ExerciseLogSection(
     active: ActiveExerciseUi,
+    units: UnitSystem,
     supersetLabel: String?,
     viewModel: ActiveWorkoutViewModel,
     onRemove: () -> Unit,
@@ -812,8 +954,40 @@ private fun ExerciseLogSection(
     var showSetOptions by rememberSaveable(active.workoutExercise.id) {
         mutableStateOf(active.sets.any { it.rpe != null })
     }
-    val hint = plateHint(active)
-    val warmup = warmupHint(active)
+    val hint = plateHint(active, units)
+    val warmup = warmupHint(active, units)
+    // A set that looks like a typo (extra zero, huge jump vs last time)
+    // confirms before it is logged; normal sets never prompt.
+    var pendingSuspicious by remember {
+        mutableStateOf<Pair<SetEntryEntity, SetLoggingGuard.Suspicion>?>(null)
+    }
+    fun requestToggleComplete(set: SetEntryEntity) {
+        if (set.completedAt != null) {
+            viewModel.toggleComplete(set)
+            return
+        }
+        val index = active.sets.indexOfFirst { it.id == set.id }
+        val ghost = active.previousSets.getOrNull(index)
+        val (weightKg, reps) = SetLoggingGuard.fillBlanksFromGhost(
+            set.weightKg, set.reps, ghost?.weightKg, ghost?.reps
+        )
+        val previousWorking = active.previousSets
+            .filter { it.setType != ActiveWorkoutViewModel.SET_TYPE_WARMUP }
+        val suspicion = SetLoggingGuard.suspicion(
+            weightKg = weightKg,
+            reps = reps,
+            previousTopWeightKg = previousWorking
+                .mapNotNull { it.weightKg }.maxOrNull(),
+            previousTopReps = previousWorking
+                .mapNotNull { it.reps }.maxOrNull()
+        )
+        if (suspicion == null) {
+            viewModel.toggleComplete(set)
+        } else {
+            pendingSuspicious = set.copy(weightKg = weightKg, reps = reps) to
+                suspicion
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -897,7 +1071,8 @@ private fun ExerciseLogSection(
             Text(
                 text = "Last time " + active.previousSets.joinToString("  ·  ") { set ->
                     val weight = set.weightKg?.let {
-                        "${formatNumber(it)} kg"
+                        "${SetLoggingGuard.formatDisplayWeight(it, units)} " +
+                            SetLoggingGuard.unitLabel(units)
                     } ?: "BW"
                     "$weight × ${set.reps ?: "–"}"
                 },
@@ -908,6 +1083,27 @@ private fun ExerciseLogSection(
             )
         }
 
+        if (active.sets.isNotEmpty()) {
+            // Quiet column labels for the set rows below; the weight
+            // label carries the lifter's unit.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SetColumnHeader("Set", Modifier.width(48.dp))
+                SetColumnHeader(
+                    SetLoggingGuard.unitLabel(units), Modifier.weight(1.1f)
+                )
+                Spacer(Modifier.width(14.dp))
+                SetColumnHeader("Reps", Modifier.weight(0.9f))
+                SetColumnHeader("Done", Modifier.width(56.dp))
+                if (active.sets.any { formScores[it.id] != null }) {
+                    Spacer(Modifier.width(56.dp))
+                }
+            }
+        }
+
         active.sets.forEachIndexed { index, set ->
             if (index > 0) {
                 HorizontalDivider(
@@ -916,9 +1112,10 @@ private fun ExerciseLogSection(
                 )
             }
             SetRow(
+                set = set,
                 setNumber = index + 1,
                 previousSet = active.previousSets.getOrNull(index),
-                set = set,
+                units = units,
                 exerciseName = active.displayName,
                 formScore = formScores[set.id],
                 showOptions = showSetOptions,
@@ -926,12 +1123,12 @@ private fun ExerciseLogSection(
                 onWeightChange = { viewModel.updateWeight(set, it) },
                 onRepsChange = { viewModel.updateReps(set, it) },
                 onRpeChange = { viewModel.updateRpe(set, it) },
-                onToggleComplete = { viewModel.toggleComplete(set) },
-                onDelete = { viewModel.deleteSet(set.id) }
+                onToggleComplete = { requestToggleComplete(set) },
+                onDelete = { viewModel.deleteSet(set) }
             )
         }
 
-        // Plate hint, RPE, set type and delete-set behind one expand.
+        // Plate/warm-up hints, RPE and delete-set behind one expand.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -949,9 +1146,9 @@ private fun ExerciseLogSection(
         ) {
             Text(
                 text = if (hint != null) {
-                    "Plates · warm-up · RPE · set type"
+                    "Plates · warm-up · RPE"
                 } else {
-                    "RPE · set type"
+                    "RPE"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = GymColors.OnSurfaceVariant,
@@ -1105,6 +1302,67 @@ private fun ExerciseLogSection(
             }
         )
     }
+
+    pendingSuspicious?.let { (set, suspicion) ->
+        val unit = SetLoggingGuard.unitLabel(units)
+        val weightText = set.weightKg?.let {
+            "${SetLoggingGuard.formatDisplayWeight(it, units)} $unit"
+        } ?: "Bodyweight"
+        val previousTop = active.previousSets
+            .filter { it.setType != ActiveWorkoutViewModel.SET_TYPE_WARMUP }
+            .mapNotNull { it.weightKg }.maxOrNull()
+        AlertDialog(
+            onDismissRequest = { pendingSuspicious = null },
+            containerColor = GymColors.SurfaceContainer,
+            title = {
+                Text(
+                    text = "Check this set",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = GymColors.OnSurface
+                )
+            },
+            text = {
+                Text(
+                    text = buildString {
+                        append("$weightText × ${set.reps ?: "–"}")
+                        append(
+                            when (suspicion) {
+                                SetLoggingGuard.Suspicion.ABSURD_WEIGHT ->
+                                    " is beyond a plausible gym load — " +
+                                        "extra zero?"
+                                SetLoggingGuard.Suspicion.ABSURD_REPS ->
+                                    " is a lot of reps for one set — typo?"
+                                SetLoggingGuard.Suspicion.HEAVY_JUMP ->
+                                    " is far above last time's top set" +
+                                        (previousTop?.let {
+                                            " (${SetLoggingGuard.formatDisplayWeight(it, units)} $unit)"
+                                        } ?: "") + " — typo?"
+                                SetLoggingGuard.Suspicion.REP_JUMP ->
+                                    " is far more reps than last time — typo?"
+                            }
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant
+                )
+            },
+            confirmButton = {
+                GymPrimaryButton(
+                    text = "Log it",
+                    onClick = {
+                        pendingSuspicious = null
+                        viewModel.toggleComplete(set)
+                    }
+                )
+            },
+            dismissButton = {
+                GymSecondaryButton(
+                    text = "Edit",
+                    onClick = { pendingSuspicious = null }
+                )
+            }
+        )
+    }
 }
 
 /** Latest form score for a set, inline at the end of the set row. */
@@ -1126,19 +1384,34 @@ private fun FormScoreBadge(score: Int, exerciseName: String) {
     )
 }
 
+@Composable
+private fun SetColumnHeader(label: String, modifier: Modifier = Modifier) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodySmall,
+        color = GymColors.OnSurfaceVariant,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        modifier = modifier
+    )
+}
+
 /**
- * Set row: number, kg, reps and done up front (logging speed
- * first), previous performance ghosted into empty fields. Completed
- * rows go quiet (plain muted check, no filled boxes); the current
- * row keeps boxed inputs and a boxed check. A non-working set type
- * stays visible as a passive label; cycling the type, RPE and
- * delete-set appear in a sub-row when [showOptions] is on.
+ * Set row: set number/type, weight, reps and done up front (logging
+ * speed first), previous performance ghosted into empty fields —
+ * marking the set done adopts the ghost. The left box shows the set
+ * number for working sets and W/D/F for warmup/drop/failure; tapping
+ * it cycles the type in one tap. Completed rows go quiet (plain
+ * muted check, no filled boxes); the current row keeps boxed inputs
+ * and a boxed check. RPE and delete-set live in a sub-row when
+ * [showOptions] is on.
  */
 @Composable
 private fun SetRow(
+    set: SetEntryEntity,
     setNumber: Int,
     previousSet: SetEntryEntity?,
-    set: SetEntryEntity,
+    units: UnitSystem,
     exerciseName: String,
     formScore: Int?,
     showOptions: Boolean,
@@ -1150,6 +1423,19 @@ private fun SetRow(
     onDelete: () -> Unit
 ) {
     val completed = set.completedAt != null
+    val rowColors = gymSetRowColors(set.setType, completed)
+    val typeLabel = when (set.setType) {
+        ActiveWorkoutViewModel.SET_TYPE_WARMUP -> "W"
+        ActiveWorkoutViewModel.SET_TYPE_DROP -> "D"
+        ActiveWorkoutViewModel.SET_TYPE_FAILURE -> "F"
+        else -> setNumber.toString()
+    }
+    val typeDescription = when (set.setType) {
+        ActiveWorkoutViewModel.SET_TYPE_WARMUP -> "warm-up"
+        ActiveWorkoutViewModel.SET_TYPE_DROP -> "drop"
+        ActiveWorkoutViewModel.SET_TYPE_FAILURE -> "failure"
+        else -> "working"
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier
@@ -1158,38 +1444,83 @@ private fun SetRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = setNumber.toString(),
-                style = MaterialTheme.typography.bodyMedium.tabular(),
-                color = GymColors.OnSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(24.dp)
-            )
-            if (set.setType != ActiveWorkoutViewModel.SET_TYPE_WORKING) {
-                // Passive label so warmup/drop/failure sets stay
-                // identifiable without the options expand.
-                GymSetTypeChip(
-                    setType = set.setType,
-                    completed = completed,
-                    modifier = Modifier.width(52.dp)
+            // Set number for working sets, W/D/F otherwise; one tap
+            // cycles warmup -> working -> drop -> failure. Flat/quiet
+            // for working sets so the row stays clutter-free.
+            Box(
+                modifier = Modifier
+                    .size(width = 48.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (set.setType ==
+                            ActiveWorkoutViewModel.SET_TYPE_WORKING
+                        ) {
+                            Color.Transparent
+                        } else {
+                            rowColors.chipContainer
+                        }
+                    )
+                    .border(
+                        1.dp,
+                        if (set.setType ==
+                            ActiveWorkoutViewModel.SET_TYPE_WORKING
+                        ) {
+                            Color.Transparent
+                        } else {
+                            rowColors.chipBorder
+                        },
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable(role = Role.Button, onClick = onCycleType)
+                    .semantics {
+                        contentDescription =
+                            "Set $setNumber, $typeDescription set. " +
+                                "Tap to change set type."
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = typeLabel,
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    color = if (set.setType ==
+                        ActiveWorkoutViewModel.SET_TYPE_WORKING
+                    ) {
+                        GymColors.OnSurfaceVariant
+                    } else {
+                        rowColors.chipContent
+                    },
+                    maxLines = 1
                 )
             }
             SetNumberField(
-                resetKey = "${set.id}-weight",
-                initialText = set.weightKg?.let { formatNumber(it) } ?: "",
-                placeholder = previousSet?.weightKg?.let { formatNumber(it) }
-                    ?: "kg",
+                resetKey = "${set.id}-weight-$units",
+                initialText = set.weightKg?.let {
+                    SetLoggingGuard.formatDisplayWeight(it, units)
+                } ?: "",
+                placeholder = previousSet?.weightKg?.let {
+                    SetLoggingGuard.formatDisplayWeight(it, units)
+                } ?: SetLoggingGuard.unitLabel(units),
                 decimal = true,
                 quiet = completed,
-                contentDescription = "Weight in kg for $exerciseName set" +
+                contentDescription = "Weight in " +
+                    "${SetLoggingGuard.unitLabel(units)} for " +
+                    "$exerciseName set $setNumber" +
                     (previousSet?.weightKg?.let {
-                        ", last time ${formatNumber(it)} kg"
+                        ", last time " +
+                            "${SetLoggingGuard.formatDisplayWeight(it, units)} " +
+                            SetLoggingGuard.unitLabel(units)
                     } ?: ""),
-                onCommit = { text -> onWeightChange(text.toDoubleOrNull()) },
+                onCommit = { text ->
+                    onWeightChange(
+                        text.toDoubleOrNull()?.let {
+                            SetLoggingGuard.fromDisplayWeight(it, units)
+                        }
+                    )
+                },
                 modifier = Modifier.weight(1.1f)
             )
             Text(
-                text = "kg ×",
+                text = "×",
                 style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant,
                 maxLines = 1
@@ -1200,7 +1531,7 @@ private fun SetRow(
                 placeholder = previousSet?.reps?.toString() ?: "reps",
                 decimal = false,
                 quiet = completed,
-                contentDescription = "Reps for $exerciseName set" +
+                contentDescription = "Reps for $exerciseName set $setNumber" +
                     (previousSet?.reps?.let { ", last time $it reps" } ?: ""),
                 onCommit = { text -> onRepsChange(text.toIntOrNull()) },
                 modifier = Modifier.weight(0.9f)
@@ -1222,9 +1553,9 @@ private fun SetRow(
                     .clickable(role = Role.Button, onClick = onToggleComplete)
                     .semantics {
                         contentDescription = if (completed) {
-                            "Mark $exerciseName set not done"
+                            "Mark $exerciseName set $setNumber not done"
                         } else {
-                            "Mark $exerciseName set done"
+                            "Mark $exerciseName set $setNumber done"
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -1250,17 +1581,13 @@ private fun SetRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                SetTypeChip(
-                    setType = set.setType,
-                    onClick = onCycleType,
-                    modifier = Modifier.width(72.dp)
-                )
+                Spacer(Modifier.width(48.dp))
                 SetNumberField(
                     resetKey = "${set.id}-rpe",
                     initialText = set.rpe?.let { formatNumber(it) } ?: "",
                     placeholder = "RPE",
                     decimal = true,
-                    contentDescription = "RPE for $exerciseName set",
+                    contentDescription = "RPE for $exerciseName set $setNumber",
                     onCommit = { text -> onRpeChange(text.toDoubleOrNull()) },
                     modifier = Modifier.width(88.dp)
                 )
@@ -1271,7 +1598,8 @@ private fun SetRow(
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onDelete)
                         .semantics {
-                            contentDescription = "Delete $exerciseName set"
+                            contentDescription =
+                                "Delete $exerciseName set $setNumber"
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -1285,17 +1613,6 @@ private fun SetRow(
             }
         }
     }
-}
-
-/** Set-type chip: delegates to the design-system [GymSetTypeChip]
- *  (volt/neutrals only — amber/crimson are biomechanical status). */
-@Composable
-private fun SetTypeChip(
-    setType: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    GymSetTypeChip(setType = setType, modifier = modifier, onClick = onClick)
 }
 
 /**
@@ -1415,6 +1732,7 @@ private fun filterNumericInput(raw: String, decimal: Boolean): String {
 @Composable
 private fun WorkoutSummaryDialog(
     summary: WorkoutSummaryUi,
+    units: UnitSystem,
     onDone: () -> Unit
 ) {
     AlertDialog(
@@ -1451,8 +1769,12 @@ private fun WorkoutSummaryDialog(
                     )
                     StatBlock(
                         label = "Total volume",
-                        value = formatVolume(summary.volumeKg),
-                        unit = "kg",
+                        value = formatVolume(
+                            SetLoggingGuard.toDisplayWeight(
+                                summary.volumeKg, units
+                            )
+                        ),
+                        unit = SetLoggingGuard.unitLabel(units),
                         modifier = Modifier.weight(1f),
                         accentColor = GymColors.Primary,
                         compact = true
@@ -1490,7 +1812,15 @@ private fun WorkoutSummaryDialog(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = formatNumber(pr.value),
+                                    // PR values are kg except reps PRs.
+                                    text = if (pr.kind == "reps") {
+                                        formatNumber(pr.value)
+                                    } else {
+                                        SetLoggingGuard.formatDisplayWeight(
+                                            pr.value, units
+                                        ) + " " +
+                                            SetLoggingGuard.unitLabel(units)
+                                    },
                                     style = GymMono.Medium,
                                     color = GymColors.OnSurfaceVariant
                                 )
@@ -1515,49 +1845,67 @@ private fun WorkoutSummaryDialog(
 
 // ---- Formatting helpers ----
 
+/** Weight of the set being worked toward: first open working set, else
+ *  the first working set, else the previous top set. */
+private fun targetWorkingWeightKg(active: ActiveExerciseUi): Double? {
+    val working = active.sets.filter {
+        it.setType == ActiveWorkoutViewModel.SET_TYPE_WORKING &&
+            it.weightKg != null
+    }
+    return (working.firstOrNull { it.completedAt == null }
+        ?: working.firstOrNull())?.weightKg
+        ?: active.previousSets
+            .filter { it.setType != ActiveWorkoutViewModel.SET_TYPE_WARMUP }
+            .mapNotNull { it.weightKg }.maxOrNull()
+}
+
+private fun isBarbell(active: ActiveExerciseUi): Boolean =
+    active.exercise?.equipment.equals("barbell", ignoreCase = true)
+
 /**
- * Warm-up ramp toward the first working weight, e.g.
- * "Warm-up: 20 kg × 8 · 40 kg × 5 · 60 kg × 3". Barbell work only,
- * same gate as [plateHint]; null when there is nothing to ramp to.
- * This (with the plate hint above it) is the in-workout home of the
- * Plates + Warm-up calculators.
+ * "Plates/side: 20 + 10 + 2.5 kg · 20 kg bar" for the current target
+ * set, in the lifter's units (45 lb bar + lb plates for LB). When the
+ * exact load cannot be made with standard plates, the load that can
+ * be made is named instead of pretending.
  */
-private fun warmupHint(active: ActiveExerciseUi): String? {
-    val equipment = active.exercise?.equipment ?: return null
-    if (!equipment.equals("barbell", ignoreCase = true)) return null
-    val firstWorkingWeight = active.sets
-        .firstOrNull {
-            it.setType == ActiveWorkoutViewModel.SET_TYPE_WORKING &&
-                it.weightKg != null
-        }
-        ?.weightKg ?: return null
-    val sets = Calculators.warmupSets(firstWorkingWeight, BAR_KG)
-    if (sets.isEmpty()) return null
-    return "Warm-up: " + sets.joinToString(" · ") { set ->
-        "${formatNumber(set.weightKg)} kg × ${set.reps}"
+private fun plateHint(active: ActiveExerciseUi, units: UnitSystem): String? {
+    if (!isBarbell(active)) return null
+    val targetKg = targetWorkingWeightKg(active) ?: return null
+    val unit = SetLoggingGuard.unitLabel(units)
+    val bar = if (units == UnitSystem.LB) 45.0 else 20.0
+    val plates = if (units == UnitSystem.LB) {
+        listOf(45.0, 35.0, 25.0, 10.0, 5.0, 2.5)
+    } else {
+        listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25)
+    }
+    val target = SetLoggingGuard.toDisplayWeight(targetKg, units)
+    if (target < bar - 0.01) return null
+    if (kotlin.math.abs(target - bar) <= 0.01) {
+        return "Empty bar · ${formatNumber(bar)} $unit"
+    }
+    val loading = Calculators.plateLoading(target, bar, plates)
+    if (loading.perSideKg.isEmpty()) return null
+    val base = "Plates/side: " +
+        loading.perSideKg.joinToString(" + ") { formatNumber(it) } +
+        " $unit · ${formatNumber(bar)} $unit bar"
+    return if (loading.remainderKg > 0.01) {
+        base + " · loads ${formatNumber(loading.achievedKg)} $unit"
+    } else {
+        base
     }
 }
 
-/** "20 kg bar · plates/side: 20 + 10 + 2.5" for barbell work, else null. */
-private fun plateHint(active: ActiveExerciseUi): String? {
-    val equipment = active.exercise?.equipment ?: return null
-    if (!equipment.equals("barbell", ignoreCase = true)) return null
-    val firstWorkingWeight = active.sets
-        .firstOrNull {
-            it.setType == ActiveWorkoutViewModel.SET_TYPE_WORKING &&
-                it.weightKg != null
-        }
-        ?.weightKg ?: return null
-    if (firstWorkingWeight < BAR_KG) return null
-    if (firstWorkingWeight == BAR_KG) return "Empty bar · ${formatNumber(BAR_KG)} kg"
-    val plates = LoggingMath.plateCalculator(firstWorkingWeight)
-    if (plates.isEmpty()) return null
-    return "Plates/side: " +
-        plates.joinToString(" + ") { formatNumber(it) } +
-        " kg · ${formatNumber(BAR_KG)} kg bar"
+/** "Warm-up: 20×8 · 40×5 · 60×3 · 80×2 kg" ramp to the target set,
+ *  in the lifter's units. Barbell work only, same gate as [plateHint]. */
+private fun warmupHint(active: ActiveExerciseUi, units: UnitSystem): String? {
+    if (!isBarbell(active)) return null
+    val targetKg = targetWorkingWeightKg(active) ?: return null
+    val ramp = Calculators.warmupSets(targetKg)
+    if (ramp.isEmpty()) return null
+    return "Warm-up: " + ramp.joinToString(" · ") { set ->
+        "${SetLoggingGuard.formatDisplayWeight(set.weightKg, units)}×${set.reps}"
+    } + " ${SetLoggingGuard.unitLabel(units)}"
 }
-
-private const val BAR_KG = 20.0
 
 /** 60.0 -> "60", 62.5 -> "62.5", 2.25 -> "2.25". */
 private fun formatNumber(value: Double): String {

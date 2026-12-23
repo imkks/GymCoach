@@ -31,19 +31,29 @@ class ExerciseRepository(private val dao: ExerciseDao) {
 
     /**
      * Creates a log-only (form tier C) custom exercise and returns it.
-     * The row uses a UUID id; the slug is derived from [name].
+     * The row uses a UUID id; the slug is derived from [name]. If an
+     * exercise with the same name already exists (catalog or custom),
+     * that row is returned instead of minting a duplicate the picker
+     * would show twice.
      */
     suspend fun createCustom(
         name: String,
         muscle: String,
         equipment: String
     ): ExerciseEntity {
+        val trimmedName = name.trim().ifBlank { "Custom exercise" }
+        dao.getAllIncludingDeleted()
+            .firstOrNull {
+                it.deletedAt == null &&
+                    it.name.equals(trimmedName, ignoreCase = true)
+            }
+            ?.let { return it }
         val now = System.currentTimeMillis()
         val exercise = ExerciseEntity(
             id = Ids.newId(),
-            slug = ExerciseFilter.slugify(name),
-            name = name.trim(),
-            primaryMuscle = muscle.trim(),
+            slug = ExerciseFilter.slugify(trimmedName),
+            name = trimmedName,
+            primaryMuscle = muscle.trim().ifBlank { "Other" },
             equipment = equipment.trim(),
             formTier = "C",
             isCustom = true,
