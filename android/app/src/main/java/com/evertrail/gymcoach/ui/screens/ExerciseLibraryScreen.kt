@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,8 +49,9 @@ import com.evertrail.gymcoach.ui.theme.GymTokens
  *
  * Final design: fixed centered header, sticky search + muscle chips
  * (equipment / difficulty / favorites behind the Filters chip in the
- * same row — the same finding model as the picker), scrolling flat
- * hairline rows shared with the picker, a muted "Form check" marker
+ * same row — the same finding model as the picker), scrolling rows
+ * grouped into hairline cards (chunked so the LazyColumn still
+ * recycles) shared with the picker, a muted "Form check" marker
  * only where the real gate supports a full check (silence otherwise),
  * create custom has one entry (the header +), and the capability
  * explainer is a quiet footer instead of a card on every visit.
@@ -71,6 +73,10 @@ fun ExerciseLibraryScreen(
     onBack: (() -> Unit)? = null
 ) {
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    // Saveable so back from exercise detail restores catalog scroll.
+    val listState = rememberSaveable(
+        saver = androidx.compose.foundation.lazy.LazyListState.Saver
+    ) { androidx.compose.foundation.lazy.LazyListState() }
     var filtersExpanded by rememberSaveable { mutableStateOf(false) }
     // Filters hidden behind the expand (muscle stays visible by default).
     val hiddenFilterCount = listOf(
@@ -157,8 +163,18 @@ fun ExerciseLibraryScreen(
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            // Card treatment: grouped-card radius on the layered
+            // surface container (see libraryTextFieldColors).
+            shape = RoundedCornerShape(16.dp),
             colors = libraryTextFieldColors(),
+            leadingIcon = {
+                Icon(
+                    imageVector = GymIcons.Search,
+                    contentDescription = null,
+                    tint = GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
             trailingIcon = if (state.query.isNotEmpty()) {
                 {
                     Box(
@@ -301,7 +317,7 @@ fun ExerciseLibraryScreen(
                             "Try a different search or clear the filters to see " +
                                 "the full catalog."
                         },
-                        icon = GymIcons.Dumbbell,
+                        icon = GymIcons.Search,
                         actionLabel = "Clear search & filters",
                         onAction = {
                             onQueryChange("")
@@ -315,24 +331,41 @@ fun ExerciseLibraryScreen(
             }
 
             else -> {
+                // Grouped cards per chunk: one card per chunk keeps
+                // LazyColumn recycling (a chunk is about a screenful)
+                // instead of composing the whole catalog in one card.
+                val chunks = remember(state.exercises) {
+                    state.exercises.chunked(EXERCISE_CHUNK_SIZE)
+                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    itemsIndexed(state.exercises, key = { _, it -> it.id }) { index, exercise ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = GymColors.OutlineVariant
-                            )
+                    itemsIndexed(
+                        chunks,
+                        key = { _, chunk -> chunk.first().id }
+                    ) { _, chunk ->
+                        GymGroupedCard {
+                            chunk.forEachIndexed { index, exercise ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = GymColors.OutlineVariant
+                                    )
+                                }
+                                ExerciseLibraryRow(
+                                    exercise = exercise,
+                                    onToggleFavorite = {
+                                        onToggleFavorite(exercise.id)
+                                    },
+                                    onOpen = { onOpenExercise(exercise.id) }
+                                )
+                            }
                         }
-                        ExerciseLibraryRow(
-                            exercise = exercise,
-                            onToggleFavorite = { onToggleFavorite(exercise.id) },
-                            onOpen = { onOpenExercise(exercise.id) }
-                        )
                     }
                     item(key = "capability-explainer") { CapabilityExplainerFooter() }
                 }
@@ -389,8 +422,18 @@ internal fun FiltersToggleChip(
             }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        Icon(
+            imageVector = GymIcons.Filter,
+            contentDescription = null,
+            tint = if (activeCount > 0) {
+                GymColors.OnPrimary
+            } else {
+                GymColors.OnSurfaceVariant
+            },
+            modifier = Modifier.size(16.dp)
+        )
         Text(
             text = if (activeCount > 0) "Filters · $activeCount" else "Filters",
             style = MaterialTheme.typography.labelLarge,
@@ -457,11 +500,16 @@ private fun ExerciseLibraryRow(
     }
 }
 
+/** Rows per grouped card in the library/picker lists (~a screenful). */
+internal const val EXERCISE_CHUNK_SIZE = 8
+
 /**
  * The one exercise list row, shared by the library and the picker:
- * flat, divider-separated by the caller, name + muscle/equipment meta,
- * capability badge only for full form checks, then the trailing action
+ * Dumbbell icon chip, name + muscle/equipment meta, muted capability
+ * marker only for full form checks, then the trailing action
  * (favorite star in the library, add/favorite in the picker).
+ * Lives inside a [GymGroupedCard]; the caller draws the hairline
+ * divider between rows.
  */
 @Composable
 internal fun ExerciseFlatRow(
@@ -480,10 +528,11 @@ internal fun ExerciseFlatRow(
                 role = Role.Button
                 if (selected != null) this.selected = selected
             }
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        GymIconChip(icon = GymIcons.Dumbbell)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -540,7 +589,7 @@ private fun CapabilityExplainerFooter() {
             "Log only = camera cannot judge. We never fake a score.",
         style = MaterialTheme.typography.bodySmall,
         color = GymColors.OnSurfaceVariant,
-        modifier = Modifier.padding(top = 16.dp)
+        modifier = Modifier.padding(top = 4.dp)
     )
 }
 
@@ -692,15 +741,26 @@ internal fun ExerciseCapabilityBadgeIfFull(
     if (capability == com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI ||
         capability == com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_CHECK
     ) {
-        Text(
-            text = "Form check",
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.Muted,
-            maxLines = 1,
+        Row(
             modifier = modifier.semantics {
                 contentDescription = capability.description
-            }
-        )
+            },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = GymIcons.Videocam,
+                contentDescription = null,
+                tint = GymColors.Muted,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Form check",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.Muted,
+                maxLines = 1
+            )
+        }
     }
 }
 

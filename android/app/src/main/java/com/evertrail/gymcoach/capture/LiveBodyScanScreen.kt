@@ -15,6 +15,8 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +59,7 @@ import com.evertrail.gymcoach.trainer.PoseTrack
 import com.evertrail.gymcoach.trainer.VideoMeta
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
@@ -687,16 +691,73 @@ fun LiveBodyScanScreen(
                         .padding(horizontal = 56.dp, vertical = 36.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = number.toString(),
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 120.sp,
-                            lineHeight = 120.sp,
-                            fontWeight = FontWeight.Bold
-                        ).tabular(),
-                        color = GymTokens.Palette.Volt,
-                        textAlign = TextAlign.Center
-                    )
+                    val reducedMotion = rememberReducedMotion()
+                    // Genuinely live state: each count lands slightly
+                    // large and settles; the ring sweeps the remaining
+                    // countdown. Reduced motion keeps the ring as a
+                    // plain progress readout, with no scale pulse.
+                    val numberScale = remember(number) {
+                        Animatable(if (reducedMotion) 1f else 1.18f)
+                    }
+                    LaunchedEffect(number, reducedMotion) {
+                        if (reducedMotion) {
+                            numberScale.snapTo(1f)
+                        } else {
+                            numberScale.snapTo(1.18f)
+                            numberScale.animateTo(
+                                1f,
+                                tween(
+                                    450,
+                                    easing = GymMotion.EaseSurfaceEnter
+                                )
+                            )
+                        }
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        Canvas(modifier = Modifier.size(168.dp)) {
+                            val stroke = 4.dp.toPx()
+                            val inset = stroke / 2f
+                            val arcSize = androidx.compose.ui.geometry.Size(
+                                size.width - stroke,
+                                size.height - stroke
+                            )
+                            drawArc(
+                                color = GymColors.SurfaceContainerHighest,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = GymTokens.Palette.Volt,
+                                startAngle = -90f,
+                                sweepAngle = 360f *
+                                    (1f - scanCountdownProgress(
+                                        countdownElapsedMs
+                                    )),
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                        }
+                        Text(
+                            text = number.toString(),
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 120.sp,
+                                lineHeight = 120.sp,
+                                fontWeight = FontWeight.Bold
+                            ).tabular(),
+                            color = GymTokens.Palette.Volt,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = numberScale.value
+                                scaleY = numberScale.value
+                            }
+                        )
+                    }
                     Text(
                         text = "Get into position",
                         style = MaterialTheme.typography.titleMedium,

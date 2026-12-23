@@ -3,6 +3,7 @@ package com.evertrail.gymcoach.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +39,10 @@ import java.util.Locale
  * progress and the user is on another tab. One tap returns to the
  * workout; elapsed time and the rest countdown stay glanceable so a
  * form check or library detour never loses the session context.
+ *
+ * Slide/fade in-out is handled by the call site (MainActivity wraps
+ * this in AnimatedVisibility and retains the last snapshot so the
+ * exit can render after the workout ends).
  */
 @Composable
 fun ActiveWorkoutDock(
@@ -52,9 +59,13 @@ fun ActiveWorkoutDock(
     } else {
         null
     }
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .fillMaxWidth()
+            // Gentler than button press: the dock is wide, so 0.99
+            // reads as a press without the edges visibly pulling in.
+            .pressScale(interactionSource, pressedScale = 0.99f)
             .padding(
                 horizontal = GymTokens.Spacing.ScreenPadding,
                 vertical = 8.dp
@@ -62,7 +73,11 @@ fun ActiveWorkoutDock(
             .clip(RoundedCornerShape(16.dp))
             .background(GymColors.SurfaceContainerHigh)
             .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(16.dp))
-            .clickable(onClick = onResume)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onResume
+            )
             .semantics {
                 role = Role.Button
                 contentDescription =

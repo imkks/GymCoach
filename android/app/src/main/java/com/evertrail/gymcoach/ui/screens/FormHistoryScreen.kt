@@ -35,6 +35,8 @@ import com.evertrail.gymcoach.data.FormAnalysisEntity
 import com.evertrail.gymcoach.feature.form.FormHistoryUiState
 import com.evertrail.gymcoach.reference.StandardGate
 import com.evertrail.gymcoach.ui.components.EmptyState
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
@@ -51,8 +53,9 @@ import kotlin.math.roundToInt
 
 /**
  * Form history for one exercise (final design): fixed header, scrolling
- * content — recurring fault first, neutral score trend, then flat
- * divider rows with limited-check qualifiers from the real gate.
+ * content — recurring fault first in a grouped hero card, neutral
+ * score trend in a card, then grouped divider rows with
+ * limited-check qualifiers from the real gate.
  * Stateless: the caller owns the `feature.form.FormHistoryViewModel`.
  */
 @Composable
@@ -140,8 +143,15 @@ fun FormHistoryScreen(
                     FormHistoryEmptyState(onStartFormCheck = onStartFormCheck)
                 }
                 else -> {
-                    // Recurring fault first: the one thing to cue.
+                    // Recurring fault first: the one thing to cue,
+                    // in the grouped hero card with the gate line.
                     val recurringFault = summary.recurringFault?.takeIf { it.isNotBlank() }
+                    GymGroupedCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                    GymIconChip(icon = GymIcons.Videocam)
                     if (recurringFault != null && summary.recurringFaultCount >= 2) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -180,24 +190,33 @@ fun FormHistoryScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant
                     )
+                    }
+                    }
 
-                    FormScoreTrend(analyses = state.analyses, trendDelta = summary.trendDelta)
-
-                    // Past checks, newest first, flat divider rows.
-                    Column {
-                        state.analyses.forEach { analysis ->
-                            HorizontalDivider(
-                                thickness = 1.dp, color = GymColors.OutlineVariant
+                    GymGroupedCard {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            FormScoreTrend(
+                                analyses = state.analyses,
+                                trendDelta = summary.trendDelta
                             )
+                        }
+                    }
+
+                    // Past checks, newest first, grouped divider rows.
+                    GymGroupedCard {
+                        state.analyses.forEachIndexed { index, analysis ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = GymColors.OutlineVariant
+                                )
+                            }
                             FormAnalysisRow(
                                 analysis = analysis,
                                 exerciseName = exerciseName,
                                 gate = gate
                             )
                         }
-                        HorizontalDivider(
-                            thickness = 1.dp, color = GymColors.OutlineVariant
-                        )
                     }
                 }
             }
@@ -305,10 +324,19 @@ private fun FormAnalysisRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Status glyph mirrors the score band; tint stays muted so
+        // the tabular score carries the status colour.
+        GymIconChip(
+            icon = when {
+                analysis.score == null -> GymIcons.Videocam
+                analysis.score >= 70 -> GymIcons.CheckCircle
+                else -> GymIcons.Warning
+            }
+        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)

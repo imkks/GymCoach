@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.domain.Calculators
 import com.evertrail.gymcoach.ui.components.GymCard
+import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.SectionHeader
@@ -87,7 +88,8 @@ fun CalculatorsScreen(
     allowedTools: Set<CalculatorTool> =
         setOf(CalculatorTool.PLATES, CalculatorTool.WARMUP),
     initialWeightKg: Double? = null,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    onBack: (() -> Unit)? = null
 ) {
     // Enum order is the display order; an empty allowed set or an
     // initialTool outside it falls back to the first allowed tool.
@@ -98,15 +100,16 @@ fun CalculatorsScreen(
         mutableStateOf(startTool)
     }
 
+    Box(modifier = modifier.fillMaxSize().background(GymColors.Background)) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(GymColors.Background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(
-                top = GymTokens.Spacing.Xl,
+                // Clear the fixed back button when present.
+                top = if (onBack != null) 64.dp else GymTokens.Spacing.Xl,
                 bottom = GymTokens.Spacing.Xxxl
             ),
         verticalArrangement = Arrangement.spacedBy(GymTokens.Spacing.Lg)
@@ -160,6 +163,17 @@ fun CalculatorsScreen(
             CalculatorTool.WARMUP -> WarmupSection(initialWeightKg)
             CalculatorTool.ONE_RM -> OneRepMaxSection(initialWeightKg)
         }
+    }
+    if (onBack != null) {
+        GymIconCircleButton(
+            icon = GymIcons.ArrowBack,
+            contentDescription = "Back",
+            onClick = onBack,
+            size = 48.dp,
+            containerColor = GymColors.Background,
+            modifier = Modifier.statusBarsPadding().padding(start = 12.dp, top = 8.dp)
+        )
+    }
     }
 }
 

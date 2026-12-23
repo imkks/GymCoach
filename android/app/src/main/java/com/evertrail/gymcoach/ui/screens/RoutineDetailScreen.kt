@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,6 +41,8 @@ import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.RoutineExerciseEntity
 import com.evertrail.gymcoach.ui.components.EmptyState
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
@@ -53,7 +55,8 @@ import com.evertrail.gymcoach.ui.theme.tabular
 /**
  * Routine detail, final design: fixed centered header (back, name,
  * overflow — rename / duplicate / delete live only there), honest
- * meta line, scrolling flat hairline exercise rows (name, muted
+ * meta line, scrolling exercise rows grouped into hairline cards
+ * (name, muted
  * "Form check" marker only for full checks, sets · reps; tap a row
  * to edit target sets/reps/rest with big steppers or remove it),
  * "+ Add exercise" in-flow, and the one volt primary — Start
@@ -162,12 +165,16 @@ fun RoutineDetailScreen(
             )
         }
 
+        // Grouped cards per chunk, as in the library/picker, so
+        // the LazyColumn still recycles on long routines.
+        val itemChunks = remember(items) { items.chunked(EXERCISE_CHUNK_SIZE) }
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(top = 8.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+                .padding(top = 12.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (items.isEmpty()) {
                 item(key = "routine-empty") {
@@ -180,47 +187,50 @@ fun RoutineDetailScreen(
                     )
                 }
             }
-            items(items, key = { it.id }) { item ->
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
-                )
-                RoutineExerciseRow(
-                    item = item,
-                    exercise = exerciseById[item.exerciseId],
-                    onUpdateItem = onUpdateItem,
-                    onRemove = {
-                        pendingRemoveItem =
-                            item.id to (exerciseById[item.exerciseId]?.name ?: "Exercise")
+            itemsIndexed(
+                itemChunks,
+                key = { _, chunk -> chunk.first().id }
+            ) { _, chunk ->
+                GymGroupedCard {
+                    chunk.forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = GymColors.OutlineVariant
+                            )
+                        }
+                        RoutineExerciseRow(
+                            item = item,
+                            exercise = exerciseById[item.exerciseId],
+                            onUpdateItem = onUpdateItem,
+                            onRemove = {
+                                pendingRemoveItem =
+                                    item.id to (exerciseById[item.exerciseId]?.name
+                                        ?: "Exercise")
+                            }
+                        )
                     }
-                )
+                }
             }
             item(key = "add-exercise") {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable { showPicker = true }
-                        .semantics { contentDescription = "Add exercise" }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = GymIcons.Add,
-                        contentDescription = null,
-                        tint = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Add exercise",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = GymColors.OnSurfaceVariant
-                    )
+                GymGroupedCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable { showPicker = true }
+                            .semantics { contentDescription = "Add exercise" }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GymIconChip(icon = GymIcons.Add)
+                        Text(
+                            text = "Add exercise",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -237,6 +247,7 @@ fun RoutineDetailScreen(
         GymPrimaryButton(
             text = if (hasActiveWorkout) "Start workout (one in progress)"
             else "Start workout",
+            icon = GymIcons.Play,
             onClick = onStart,
             enabled = items.isNotEmpty(),
             modifier = Modifier
@@ -247,6 +258,7 @@ fun RoutineDetailScreen(
 
     if (showPicker) {
         ExercisePickerSheet(
+            addDestinationLabel = "routine",
             exercises = exercises,
             onPick = { exerciseId ->
                 onAddExercise(exerciseId)
@@ -301,9 +313,9 @@ fun RoutineDetailScreen(
 }
 
 /**
- * Flat routine row: name + muted Form check marker, sets · reps meta,
- * chevron. Tap expands the target steppers and remove action in
- * place — editing stays one tap away without card chrome.
+ * Routine row inside a grouped card: Dumbbell chip, name + muted
+ * Form check marker, sets · reps meta, chevron. Tap expands the
+ * target steppers and remove action in place inside the card.
  */
 @Composable
 private fun RoutineExerciseRow(
@@ -339,10 +351,11 @@ private fun RoutineExerciseRow(
                         if (expanded) "Collapse $exerciseName targets"
                         else "Edit $exerciseName targets"
                 }
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            GymIconChip(icon = GymIcons.Dumbbell)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -385,7 +398,9 @@ private fun RoutineExerciseRow(
 
         if (expanded) {
             Column(
-                modifier = Modifier.padding(bottom = 16.dp),
+                modifier = Modifier.padding(
+                    start = 16.dp, end = 16.dp, bottom = 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
         TargetStepper(

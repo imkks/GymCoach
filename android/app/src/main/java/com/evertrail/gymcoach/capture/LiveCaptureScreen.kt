@@ -14,7 +14,10 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -22,6 +25,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,10 +42,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -253,6 +259,7 @@ fun LiveCaptureScreen(
     var readyHoldProgress by remember { mutableFloatStateOf(0f) }
     var liveReps by remember { mutableIntStateOf(0) }
     var repPulse by remember { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
     var recElapsedSec by remember { mutableIntStateOf(0) }
 
     val tracker = remember { LiveRepTracker() }
@@ -271,17 +278,18 @@ fun LiveCaptureScreen(
         readyHoldProgress = 0f
     }
 
-    // Brief mechanical pop on rep increment (DESIGN.md motion feel)
-    LaunchedEffect(liveReps) {
-        if (liveReps > 0) {
+    // Brief mechanical pop on rep increment: 160ms up, 160ms back,
+    // no bounce; suppressed entirely under reduced motion.
+    LaunchedEffect(liveReps, reducedMotion) {
+        if (liveReps > 0 && !reducedMotion) {
             repPulse = true
-            delay(130)
+            delay(160)
             repPulse = false
         }
     }
     val repScale by animateFloatAsState(
-        targetValue = if (repPulse) 1.14f else 1f,
-        animationSpec = tween(durationMillis = GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange),
+        targetValue = if (repPulse && !reducedMotion) 1.14f else 1f,
+        animationSpec = tween(durationMillis = 160, easing = GymMotion.EaseStateChange),
         label = "repPop"
     )
 
@@ -704,8 +712,16 @@ fun LiveCaptureScreen(
             // Animated inline exercise selector strip
             AnimatedVisibility(
                 visible = !recording && showExercisePicker,
-                enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
-                exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                enter = if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically()
+                },
+                exit = if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                }
             ) {
                 Row(
                     modifier = Modifier
@@ -736,7 +752,38 @@ fun LiveCaptureScreen(
                     modifier = Modifier.weight(1f).padding(end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (recording) {
+                    AnimatedContent(
+                        targetState = recording,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith
+                                    ExitTransition.None
+                            } else {
+                                val enterSpec = tween<IntOffset>(
+                                    GymMotion.SURFACE_ENTER_MS,
+                                    easing = GymMotion.EaseSurfaceEnter
+                                )
+                                val exitSpec = tween<IntOffset>(
+                                    GymMotion.SURFACE_EXIT_MS,
+                                    easing = GymMotion.EaseSurfaceExit
+                                )
+                                (fadeIn(
+                                    tween(
+                                        GymMotion.SURFACE_ENTER_MS,
+                                        easing = GymMotion.EaseSurfaceEnter
+                                    )
+                                ) + slideInVertically(enterSpec) { it / 4 }
+                                ) togetherWith (fadeOut(
+                                    tween(
+                                        GymMotion.SURFACE_EXIT_MS,
+                                        easing = GymMotion.EaseSurfaceExit
+                                    )
+                                ) + slideOutVertically(exitSpec) { it / 4 })
+                            }
+                        },
+                        label = "hudBanner"
+                    ) { isRecording ->
+                    if (isRecording) {
                         val mm = recElapsedSec / 60
                         val ss = recElapsedSec % 60
                         Row(
@@ -804,10 +851,44 @@ fun LiveCaptureScreen(
                             )
                         }
                     }
+                    }
                 }
 
                 // Rep counter only once the set has started.
-                if (recording) Column(
+                AnimatedVisibility(
+                    visible = recording,
+                    enter = if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(
+                            tween(
+                                GymMotion.SURFACE_ENTER_MS,
+                                easing = GymMotion.EaseSurfaceEnter
+                            )
+                        ) + slideInVertically(
+                            tween(
+                                GymMotion.SURFACE_ENTER_MS,
+                                easing = GymMotion.EaseSurfaceEnter
+                            )
+                        ) { full -> full / 4 }
+                    },
+                    exit = if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(
+                            tween(
+                                GymMotion.SURFACE_EXIT_MS,
+                                easing = GymMotion.EaseSurfaceExit
+                            )
+                        ) + slideOutVertically(
+                            tween(
+                                GymMotion.SURFACE_EXIT_MS,
+                                easing = GymMotion.EaseSurfaceExit
+                            )
+                        ) { full -> full / 4 }
+                    }
+                ) {
+                Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
                         .background(GymColors.Scrim.copy(alpha = 0.78f))
@@ -824,12 +905,39 @@ fun LiveCaptureScreen(
                         text = String.format(Locale.US, "%d", liveReps),
                         style = GymTokens.Type.StatNumber.copy(fontSize = 64.sp, lineHeight = 64.sp),
                         color = GymColors.Primary,
-                        modifier = Modifier.scale(repScale)
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = repScale
+                            scaleY = repScale
+                        }
                     )
+                }
                 }
             }
 
-            if (!recording && autoStartEnabled && readyHoldProgress > 0f) {
+            AnimatedVisibility(
+                visible = !recording && autoStartEnabled &&
+                    readyHoldProgress > 0f,
+                enter = if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(
+                        tween(
+                            GymMotion.SURFACE_ENTER_MS,
+                            easing = GymMotion.EaseSurfaceEnter
+                        )
+                    )
+                },
+                exit = if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(
+                        tween(
+                            GymMotion.SURFACE_EXIT_MS,
+                            easing = GymMotion.EaseSurfaceExit
+                        )
+                    )
+                }
+            ) {
                 LinearProgressIndicator(
                     progress = { readyHoldProgress },
                     color = GymColors.Primary,
