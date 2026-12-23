@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,57 +33,34 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.domain.AdaptationAction
 import com.evertrail.gymcoach.domain.NextTarget
 import com.evertrail.gymcoach.feature.today.TodayViewModel
 import com.evertrail.gymcoach.ui.components.BannerTone
-import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
-import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.NextTargetsCard
 import com.evertrail.gymcoach.ui.components.StatusBanner
 import com.evertrail.gymcoach.ui.theme.GymColors
-import com.evertrail.gymcoach.ui.theme.GymMono
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
- * Today tab, decluttered to one job: start (or resume) today's session.
- * The session hero is the first surface and the screen's sole volt
- * primary; readiness is a one-line expandable row under it, targets
- * collapse behind a quiet row, and deload state is a single quiet line.
+ * Readiness / deload / targets, folded into the Train tab under the
+ * neutral "Start a workout" options (final design). There is
+ * deliberately NO assumed-routine hero here: Train offers equal-weight
+ * start options and never nudges toward a guessed session. Starting a
+ * workout is Train's own wiring; this section only carries the
+ * check-in and the prescribed targets, collapsed behind quiet rows.
  *
- * Duplicate renderings that used to live here now have one home each:
- * routines in Train, consistency/last workout in Progress/Train history,
- * coach memory in Coach, quick tools in Profile. Export/import had no
- * other home, so it is demoted to the collapsed "More" row at the
- * bottom rather than deleted. The navigation callbacks for the removed
- * sections stay in the signature so callers are unchanged.
- *
- * All actions are caller callbacks — starting a workout, navigation and
- * file transfer are wired by the coordinator, not here.
+ * Export/import lives in Profile now ([TodayMoreSection] is rendered
+ * there); all options/settings sit in one place.
  */
 @Composable
-fun TodayScreen(
+fun TodaySection(
     viewModel: TodayViewModel,
-    onStartEmpty: () -> Unit,
-    onStartRoutine: (RoutineEntity) -> Unit,
-    onResumeActive: () -> Unit,
-    onOpenTrain: () -> Unit,
-    onOpenProgress: () -> Unit,
-    onOpenLiveCoach: () -> Unit,
-    onOpenCalculators: () -> Unit,
-    onOpenBodyMetrics: () -> Unit,
-    onExportJson: () -> Unit,
-    onExportCsv: () -> Unit,
-    onImport: () -> Unit,
-    transferStatus: String?,
     targets: List<NextTarget> = emptyList(),
     deloadActive: Boolean = false,
     onToggleDeload: () -> Unit = {},
@@ -92,44 +68,9 @@ fun TodayScreen(
     readinessContent: @Composable () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val greeting = remember {
-        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-            in 5..11 -> "Good morning"
-            in 12..16 -> "Good afternoon"
-            in 17..21 -> "Good evening"
-            else -> "Still up"
-        }
-    }
-    val todayLabel = remember {
-        SimpleDateFormat("EEEE, d MMMM", Locale.US).format(Date())
-    }
     var targetsExpanded by rememberSaveable { mutableStateOf(false) }
-    var moreExpanded by rememberSaveable { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(GymColors.Background)
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(top = 20.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = greeting,
-                style = MaterialTheme.typography.displayMedium,
-                color = GymColors.OnSurface,
-                modifier = Modifier.semantics { heading() }
-            )
-            Text(
-                text = todayLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = GymColors.OnSurfaceVariant
-            )
-        }
-
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.isLoading) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -138,10 +79,10 @@ fun TodayScreen(
             ) {
                 CircularProgressIndicator(
                     color = GymColors.Primary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Loading your training…",
+                    text = "Loading your training\u2026",
                     style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant
                 )
@@ -149,125 +90,17 @@ fun TodayScreen(
             return@Column
         }
 
-        // Session hero first, sole primary. An active workout replaces
-        // the suggested session entirely — resume is the one action.
-        val active = state.activeWorkout
-        val suggested = state.suggestedRoutine
-        when {
-            active != null -> {
-                GymCard(
-                    containerColor = GymColors.PrimaryContainer,
-                    contentPadding = PaddingValues(20.dp)
-                ) {
-                    Text(
-                        text = "Workout in progress",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnPrimaryContainer
-                    )
-                    Text(
-                        text = workoutDisplayName(active),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = GymColors.OnPrimaryContainer,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Started ${formatTodayDateTime(active.startedAt)}",
-                        style = GymMono.Small,
-                        color = GymColors.OnPrimaryContainer
-                    )
-                    GymPrimaryButton(
-                        text = "Resume workout",
-                        icon = GymIcons.PlayCircle,
-                        onClick = onResumeActive,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                    )
-                }
-            }
-
-            suggested != null -> {
-                GymCard(contentPadding = PaddingValues(20.dp)) {
-                    Text(
-                        text = "Today's session",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    Text(
-                        text = suggested.name,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = GymColors.OnSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = suggested.notes.trim().ifEmpty {
-                            if (suggested.isTemplate) {
-                                "Starter template — next up in your rotation."
-                            } else {
-                                "Next up in your rotation."
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    GymPrimaryButton(
-                        text = "Start workout",
-                        icon = GymIcons.PlayCircle,
-                        onClick = { onStartRoutine(suggested) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                    )
-                    QuietTextRow(
-                        text = "Start empty workout",
-                        onClick = onStartEmpty
-                    )
-                }
-            }
-
-            else -> {
-                GymCard(contentPadding = PaddingValues(20.dp)) {
-                    Text(
-                        text = "Today's session",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    Text(
-                        text = "Start a workout",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = GymColors.OnSurface
-                    )
-                    Text(
-                        text = "No routine to suggest yet. Start empty and " +
-                            "add exercises as you go.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    GymPrimaryButton(
-                        text = "Start empty workout",
-                        icon = GymIcons.PlayCircle,
-                        onClick = onStartEmpty,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                    )
-                }
-            }
-        }
-
-        // Readiness: one-line expandable row (see ReadinessCard), below
-        // the hero so it never gates the primary action.
+        // Readiness: one-line expandable row (see ReadinessCard). It
+        // never gates starting a workout.
         readinessContent()
 
         // Deload state as one quiet line with a text action, whether the
         // week is running or the engine is calling for one. VARIATION
-        // targets are not offered a deload — their rationale already
+        // targets are not offered a deload \u2014 their rationale already
         // says to swap exercise.
         when {
             deloadActive -> QuietActionLine(
-                text = "Deload week — loads and sets are cut back; " +
+                text = "Deload week \u2014 loads and sets are cut back; " +
                     "it ends on its own after 7 days.",
                 actionLabel = "End",
                 actionDescription = "End deload week",
@@ -276,15 +109,16 @@ fun TodayScreen(
 
             targets.any { it.action == AdaptationAction.DELOAD } ->
                 QuietActionLine(
-                    text = "Progress has stalled — a deload week may help.",
+                    text = "Progress has stalled \u2014 a deload week may help.",
                     actionLabel = "Start deload",
                     actionDescription = "Start deload week",
                     onAction = onToggleDeload
                 )
         }
 
-        // Prescribed targets for the suggested routine, collapsed behind
-        // a quiet row; rationale stays one tap away.
+        // Prescribed targets, collapsed behind a quiet row; rationale
+        // stays one tap away. No routine is assumed \u2014 these are the
+        // per-exercise targets for whenever you train.
         if (showNextTargets) {
             ExpandableRow(
                 title = "Targets for today",
@@ -294,17 +128,30 @@ fun TodayScreen(
             if (targetsExpanded) {
                 NextTargetsCard(
                     targets = targets,
-                    routineName = state.suggestedRoutine?.name
+                    routineName = null
                 )
             }
         }
+    }
+}
 
+/**
+ * Export/import as a collapsed "Export data" row. Rendered in Profile
+ * (all options/settings live there); transfer feedback stays visible
+ * even while collapsed.
+ */
+@Composable
+fun TodayMoreSection(
+    onExportJson: () -> Unit,
+    onExportCsv: () -> Unit,
+    onImport: () -> Unit,
+    transferStatus: String?
+) {
+    var moreExpanded by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-
-        // More: export/import lives only here, so it demotes to this
-        // collapsed row instead of being deleted.
         ExpandableRow(
-            title = "More",
+            title = "Export data",
             expanded = moreExpanded,
             onToggle = { moreExpanded = !moreExpanded }
         )
@@ -315,14 +162,66 @@ fun TodayScreen(
                 QuietTextRow(text = "Import backup", onClick = onImport)
             }
         }
-        // Transfer feedback stays visible even with More collapsed.
         if (transferStatus != null) {
             StatusBanner(
                 text = transferStatus,
                 tone = BannerTone.NEUTRAL
             )
         }
+    }
+}
 
+/**
+ * Standalone wrapper kept compiling for any caller that still wants
+ * the full-screen form; the app itself routes Train (which embeds
+ * [TodaySection]) instead of a Today tab; export lives in Profile.
+ */
+@Composable
+fun TodayScreen(
+    viewModel: TodayViewModel,
+    onExportJson: () -> Unit = {},
+    onExportCsv: () -> Unit = {},
+    onImport: () -> Unit = {},
+    transferStatus: String? = null,
+    targets: List<NextTarget> = emptyList(),
+    deloadActive: Boolean = false,
+    onToggleDeload: () -> Unit = {},
+    showNextTargets: Boolean = targets.isNotEmpty(),
+    readinessContent: @Composable () -> Unit = {}
+) {
+    val todayLabel = remember {
+        SimpleDateFormat("EEEE, d MMMM", Locale.US).format(Date())
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(GymColors.Background)
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(top = 20.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(
+            text = todayLabel,
+            style = MaterialTheme.typography.headlineLarge,
+            color = GymColors.OnSurface,
+            modifier = Modifier.semantics { heading() }
+        )
+        TodaySection(
+            viewModel = viewModel,
+            targets = targets,
+            deloadActive = deloadActive,
+            onToggleDeload = onToggleDeload,
+            showNextTargets = showNextTargets,
+            readinessContent = readinessContent
+        )
+        TodayMoreSection(
+            onExportJson = onExportJson,
+            onExportCsv = onExportCsv,
+            onImport = onImport,
+            transferStatus = transferStatus
+        )
         Spacer(Modifier.height(4.dp))
     }
 }
@@ -335,13 +234,13 @@ private fun QuietTextRow(text: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = GymColors.Primary
+            color = GymColors.OnSurface
         )
     }
 }
@@ -361,7 +260,7 @@ private fun QuietActionLine(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = GymColors.OnSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
@@ -370,13 +269,13 @@ private fun QuietActionLine(
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onAction)
                 .semantics { contentDescription = actionDescription }
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = GymColors.Primary,
+                color = GymColors.OnSurface,
                 maxLines = 1
             )
         }
@@ -399,7 +298,7 @@ private fun ExpandableRow(
                 contentDescription = title
                 stateDescription = if (expanded) "Expanded" else "Collapsed"
             }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -417,6 +316,3 @@ private fun ExpandableRow(
         )
     }
 }
-
-private fun formatTodayDateTime(epochMillis: Long): String =
-    SimpleDateFormat("EEE, d MMM • HH:mm", Locale.US).format(Date(epochMillis))

@@ -14,9 +14,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Raw palette from Stitch DESIGN.md ("GymCoach — Athletic Precision").
+ * Raw palette: Athletic Precision, quieted (clutter-free UX pass).
  * Screens/components should prefer the semantic names in [GymTokens]
  * (Tokens.kt) so a reskin edits tokens, not call sites.
+ *
+ * Three surfaces only — background #111316, surface #1A1C1F, raised
+ * #23262B — plus a hairline (on-surface at 8%). The legacy
+ * surface-container names are remapped onto those three values so
+ * existing call sites compile unchanged; do not reintroduce steps.
+ * Volt is rationed: primary action, selected state, one key figure
+ * per screen. There is no second lime and no lavender: [Secondary]
+ * and [Tertiary] are neutral greys kept only so old references
+ * compile — prefer [Muted] / [OnSurfaceVariant] in new code.
+ * Emerald/amber/crimson are biomechanical status only.
  */
 object GymColors {
     val Primary = Color(0xFFB1F722)
@@ -24,27 +34,44 @@ object GymColors {
     val PrimaryContainer = Color(0xFF2A3E00)
     val OnPrimaryContainer = Color(0xFFD5FF8D)
 
-    val Secondary = Color(0xFFACD467)
-    val OnSecondary = Color(0xFF131F00)
-    val SecondaryContainer = Color(0xFF263314)
-    val OnSecondaryContainer = Color(0xFFD5FF8D)
+    /** Deprecated: was a second lime. Neutral now; use [Muted]. */
+    val Secondary = Color(0xFFA8AAB0)
+    val OnSecondary = Color(0xFF111316)
+    val SecondaryContainer = Color(0xFF23262B)
+    val OnSecondaryContainer = Color(0xFFF0F0F4)
 
-    val Tertiary = Color(0xFF938EA4)
+    /** Deprecated: was lavender. Neutral now; use [Muted]. */
+    val Tertiary = Color(0xFF8A8D93)
     val OnTertiary = Color(0xFF111316)
 
     val Background = Color(0xFF111316)
-    val OnBackground = Color(0xFFE2E2E6)
+    val OnBackground = Color(0xFFF0F0F4)
     val Surface = Color(0xFF111316)
-    val SurfaceContainerLowest = Color(0xFF0C0E11)
+    // Legacy container names remapped onto the 3 surface steps:
+    // background / surface / raised. Keep names, never add steps.
+    val SurfaceContainerLowest = Color(0xFF111316)
     val SurfaceContainerLow = Color(0xFF1A1C1F)
-    val SurfaceContainer = Color(0xFF1E2023)
-    val SurfaceContainerHigh = Color(0xFF282A2D)
-    val SurfaceContainerHighest = Color(0xFF333538)
+    val SurfaceContainer = Color(0xFF1A1C1F)
+    val SurfaceContainerHigh = Color(0xFF23262B)
+    val SurfaceContainerHighest = Color(0xFF23262B)
+
+    /** Raised surface step (chips, tracks, selected rows on a card). */
+    val Raised = Color(0xFF23262B)
+
+    /** Primary text. */
     val OnSurface = Color(0xFFF0F0F4)
+
+    /** Secondary text. */
     val OnSurfaceVariant = Color(0xFFA8AAB0)
 
-    val Outline = Color(0xFF6E6F73) // 3.71:1 on obsidian
-    val OutlineVariant = Color(0xFF2F3034)
+    /** Muted text / default icon tint. Caption and metadata only. */
+    val Muted = Color(0xFF8A8D93)
+
+    /** Hairline divider/border: on-surface at 8%. */
+    val Hairline = Color(0x14F0F0F4)
+
+    val Outline = Color(0xFF6E6F73) // 3.71:1 on obsidian, essential borders
+    val OutlineVariant = Hairline
 
     val Success = Color(0xFF22C55E)
     val OnSuccess = Color(0xFF052E16)
@@ -79,7 +106,8 @@ private val GymCoachColorScheme = darkColorScheme(
     onBackground = GymColors.OnBackground,
     surface = GymColors.Surface,
     onSurface = GymColors.OnSurface,
-    surfaceVariant = GymColors.SurfaceContainerHigh,
+    surfaceVariant = GymColors.SurfaceContainer,
+    surfaceTint = GymColors.Surface,
     onSurfaceVariant = GymColors.OnSurfaceVariant,
     surfaceContainerLowest = GymColors.SurfaceContainerLowest,
     surfaceContainerLow = GymColors.SurfaceContainerLow,
@@ -103,6 +131,11 @@ val GymCoachShapes = Shapes(
     extraLarge = GymTokens.Shape.ExtraLarge
 )
 
+/**
+ * The one mono system: 13sp for values, 11sp for labels. [Small] and
+ * [XSmall] are the same 11sp style ([XSmall] kept for call-site
+ * compatibility). Mono is for live/numeric readouts, not eyebrows.
+ */
 object GymMono {
     val Medium = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -114,37 +147,33 @@ object GymMono {
     )
     val Small = TextStyle(
         fontFamily = FontFamily.Monospace,
-        fontSize = 11.5.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
         lineHeight = 14.sp,
         letterSpacing = 0.2.sp,
         fontFeatureSettings = "tnum"
     )
-    val XSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 13.sp,
-        letterSpacing = 0.2.sp,
-        fontFeatureSettings = "tnum"
-    )
+    val XSmall = Small
 }
 
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 val GymCoachTypography = Typography(
+    // Weights are 400/500/600 only. Title 24 Medium, section 16
+    // SemiBold (titleMedium), body 15/22, caption 13/18 (bodySmall),
+    // stat/display 32 Medium tabular. System sans throughout.
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 36.sp,
-        fontWeight = FontWeight.Bold,
-        lineHeight = 40.sp,
-        letterSpacing = (-0.75).sp,
+        fontSize = 32.sp,
+        fontWeight = FontWeight.Medium,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
     ),
     displayMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 28.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Medium,
         lineHeight = 32.sp,
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
@@ -152,7 +181,7 @@ val GymCoachTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 24.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Medium,
         lineHeight = 28.sp,
         letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
@@ -160,7 +189,7 @@ val GymCoachTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 24.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Medium,
         lineHeight = 30.sp,
         letterSpacing = (-0.25).sp
     ),
@@ -180,9 +209,9 @@ val GymCoachTypography = Typography(
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 18.sp,
+        fontSize = 20.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 24.sp,
+        lineHeight = 26.sp,
         letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
@@ -208,9 +237,9 @@ val GymCoachTypography = Typography(
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 20.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.sp
     ),
     bodySmall = TextStyle(

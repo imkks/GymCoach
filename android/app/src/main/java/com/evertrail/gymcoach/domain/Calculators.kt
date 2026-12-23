@@ -1,15 +1,18 @@
 package com.evertrail.gymcoach.domain
 
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Pure fitness / nutrition calculators for Batch 3.
+ * Pure training calculators: one-rep max, plate loading, warm-up ramps.
+ *
+ * Body & nutrition (BMI/BMR/TDEE/calorie/protein) and volume landmarks
+ * were cut from V1 with their UI — neither tracking nor coaching, and
+ * the highest claim liability. Do not re-add without a product decision.
  *
  * Conventions:
- * - Weights are kg and heights are cm everywhere unless a function name
- *   says otherwise; display units and formatting are a UI concern.
+ * - Weights are kg everywhere unless a function name says otherwise;
+ *   display units and formatting are a UI concern.
  * - Results are raw [Double]s (the UI formats them), except warmup weights,
  *   which are rounded to loadable 2.5 kg steps.
  * - Invalid inputs (non-positive / non-finite measurements) yield null,
@@ -19,21 +22,6 @@ import kotlin.math.roundToInt
  *   measurement or a prescription.
  */
 object Calculators {
-
-    enum class Sex { MALE, FEMALE }
-
-    /** Standard TDEE activity multipliers applied to BMR. */
-    enum class ActivityLevel(val multiplier: Double) {
-        SEDENTARY(1.2),
-        LIGHT(1.375),
-        MODERATE(1.55),
-        ACTIVE(1.725),
-        ATHLETE(1.9)
-    }
-
-    enum class Goal { LOSE, MAINTAIN, GAIN }
-
-    enum class Experience { BEGINNER, INTERMEDIATE, ADVANCED }
 
     /** How much to trust an estimate; higher reps mean a shakier 1RM guess. */
     enum class Confidence { HIGH, MEDIUM, LOW }
@@ -209,127 +197,6 @@ object Calculators {
             add(percent, rounded, reps)
         }
         return sets
-    }
-
-    // ---- Body metrics & energy ----
-
-    data class BmiResult(
-        val value: Double,
-        /** WHO category label, e.g. "Normal weight". */
-        val category: String,
-        /** Why BMI misleads for lifters; show alongside the value. */
-        val caveat: String
-    )
-
-    /**
-     * Body-mass index (`kg / m^2`) with its WHO category: Underweight
-     * (< 18.5), Normal weight (18.5–<25), Overweight (25–<30), Obese
-     * (>= 30). Null for non-positive / non-finite inputs.
-     */
-    fun bmi(weightKg: Double, heightCm: Double): BmiResult? {
-        if (!weightKg.isFinite() || weightKg <= 0.0) return null
-        if (!heightCm.isFinite() || heightCm <= 0.0) return null
-        val heightM = heightCm / 100.0
-        val value = weightKg / (heightM * heightM)
-        val category = when {
-            value < 18.5 -> "Underweight"
-            value < 25.0 -> "Normal weight"
-            value < 30.0 -> "Overweight"
-            else -> "Obese"
-        }
-        return BmiResult(
-            value = value,
-            category = category,
-            caveat = "BMI does not distinguish muscle mass from body fat, " +
-                "so muscular people can read as overweight or obese despite " +
-                "low body fat. Treat it as a rough screen, not a verdict."
-        )
-    }
-
-    /**
-     * Basal metabolic rate (kcal/day) via Mifflin-St Jeor:
-     * `10*kg + 6.25*cm - 5*age + 5` for males, `- 161` instead of `+ 5`
-     * for females. Null for non-positive / non-finite weight or height,
-     * or an age outside 1..120.
-     */
-    fun bmr(sex: Sex, weightKg: Double, heightCm: Double, ageYears: Int): Double? {
-        if (!weightKg.isFinite() || weightKg <= 0.0) return null
-        if (!heightCm.isFinite() || heightCm <= 0.0) return null
-        if (ageYears !in 1..120) return null
-        val base = 10.0 * weightKg + 6.25 * heightCm - 5.0 * ageYears
-        return when (sex) {
-            Sex.MALE -> base + 5.0
-            Sex.FEMALE -> base - 161.0
-        }
-    }
-
-    /** Total daily energy expenditure: [bmr] scaled by [activity]. */
-    fun tdee(bmr: Double, activity: ActivityLevel): Double =
-        bmr * activity.multiplier
-
-    /**
-     * Daily calorie target for [goal] from [tdee]: LOSE subtracts 500
-     * kcal (floored at 1200 kcal), GAIN adds 300 kcal, MAINTAIN is [tdee]
-     * unchanged.
-     */
-    fun calorieTarget(tdee: Double, goal: Goal): Double = when (goal) {
-        Goal.LOSE -> max(1200.0, tdee - 500.0)
-        Goal.MAINTAIN -> tdee
-        Goal.GAIN -> tdee + 300.0
-    }
-
-    data class ProteinRange(val minGrams: Double, val maxGrams: Double)
-
-    /**
-     * Daily protein target range for [weightKg] by [goal], in g/kg:
-     * LOSE 2.0–2.4 (protect muscle in a deficit), MAINTAIN 1.6–2.0,
-     * GAIN 1.8–2.2. A zero range for non-positive / non-finite weight.
-     */
-    fun proteinTarget(weightKg: Double, goal: Goal): ProteinRange {
-        if (!weightKg.isFinite() || weightKg <= 0.0) return ProteinRange(0.0, 0.0)
-        val (minPerKg, maxPerKg) = when (goal) {
-            Goal.LOSE -> 2.0 to 2.4
-            Goal.MAINTAIN -> 1.6 to 2.0
-            Goal.GAIN -> 1.8 to 2.2
-        }
-        return ProteinRange(weightKg * minPerKg, weightKg * maxPerKg)
-    }
-
-    // ---- Training volume ----
-
-    data class VolumeLandmark(
-        val minSetsPerWeek: Int,
-        val maxSetsPerWeek: Int,
-        val note: String
-    )
-
-    /**
-     * Weekly hard-set landmark range per muscle group by [experience]:
-     * BEGINNER 8–12, INTERMEDIATE 12–18, ADVANCED 16–22. These are
-     * starting-point guidance, not a prescription — recovery, exercise
-     * selection, and proximity to failure all move the right number.
-     */
-    fun volumeLandmark(experience: Experience): VolumeLandmark = when (experience) {
-        Experience.BEGINNER -> VolumeLandmark(
-            minSetsPerWeek = 8,
-            maxSetsPerWeek = 12,
-            note = "Start at the low end and add sets only while you keep " +
-                "progressing and recovering. Guidance, not a prescription."
-        )
-        Experience.INTERMEDIATE -> VolumeLandmark(
-            minSetsPerWeek = 12,
-            maxSetsPerWeek = 18,
-            note = "Most lifters grow well in this range; let performance " +
-                "and soreness steer you within it. Guidance, not a " +
-                "prescription."
-        )
-        Experience.ADVANCED -> VolumeLandmark(
-            minSetsPerWeek = 16,
-            maxSetsPerWeek = 22,
-            note = "Higher volumes only help if recovery keeps up — more " +
-                "is not automatically better. Guidance, not a " +
-                "prescription."
-        )
     }
 
     // ---- Unit conversion ----

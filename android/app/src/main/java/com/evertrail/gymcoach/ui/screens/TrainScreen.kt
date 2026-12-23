@@ -3,7 +3,6 @@ package com.evertrail.gymcoach.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,11 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,15 +29,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,25 +50,41 @@ import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.feature.train.RoutineSummary
 import com.evertrail.gymcoach.feature.train.TrainViewModel
 import com.evertrail.gymcoach.feature.train.WorkoutSummary
-import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
-import com.evertrail.gymcoach.ui.components.GymPillChip
+import com.evertrail.gymcoach.ui.components.GymMenuAction
+import com.evertrail.gymcoach.ui.components.GymOverflowButton
+import com.evertrail.gymcoach.ui.components.GymProfileHeaderButton
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
 import com.evertrail.gymcoach.ui.theme.GymColors
+import com.evertrail.gymcoach.ui.theme.tabular
+import android.content.Context
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Train tab: routines (starter templates + mine) and workout history
- * grouped by date, as flat divider-separated rows — no card per routine,
- * one create entry (the header +), and edit/duplicate/delete behind each
- * row's overflow. Routine/workout detail navigation is internal state
- * via [TrainViewModel] selection; starting a routine creates the active
- * workout in the ViewModel, then [onStartRoutine] lets the caller switch
- * to the active-workout tab.
+ * Train tab (final design): fixed header — date eyebrow, "Train",
+ * profile icon top-right (no +; Profile is not a tab) — over one
+ * scrolling column. The start section is neutral and equal-weight
+ * (Choose a routine / Empty workout / Repeat last workout, plus a
+ * quiet rest-day option): no assumed-routine hero, no nudge toward a
+ * guessed session. Readiness/targets ([todayContent]) sit under it,
+ * then a quiet Exercises library row, routines as flat rows with a
+ * quiet Start and "+ New routine" inside the section, and Recent
+ * workouts below (full history expands under it). Export/import moved
+ * to Profile with the rest of the settings.
+ *
+ * There is no resume card here: the active-workout dock above the
+ * bottom bar is the one resume surface, so while a workout is in
+ * progress the start options collapse to one quiet line. Routine /
+ * workout detail navigation is internal state via [TrainViewModel]
+ * selection; [onStartRoutine] lets the caller create the active
+ * workout (with adaptation targets applied) and switch to it.
+ * Repeat-last duplicates the last finished workout into a new active
+ * one (same path as Workout detail's duplicate).
  */
 @Composable
 fun TrainScreen(
@@ -75,20 +92,68 @@ fun TrainScreen(
     onStartRoutine: (RoutineEntity) -> Unit,
     onResumeActive: () -> Unit,
     hasActiveWorkout: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLibrary: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
+    onStartEmpty: () -> Unit = {},
+    todayContent: @Composable () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableStateOf("routines") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var showAllHistory by rememberSaveable { mutableStateOf(false) }
     var pendingStart by remember { mutableStateOf<RoutineEntity?>(null) }
     var pendingDeleteRoutine by remember { mutableStateOf<RoutineEntity?>(null) }
+
+    // Rest day persists for the calendar day only (simple prefs flag,
+    // keyed by date so it clears itself tomorrow). No streak language
+    // anywhere near it.
+    val todayKey = remember {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+    val uiPrefs = remember(context) {
+        context.getSharedPreferences("gymcoach_ui", Context.MODE_PRIVATE)
+    }
+    var restDay by rememberSaveable {
+        mutableStateOf(uiPrefs.getString("rest_day_date", null) == todayKey)
+    }
+    fun setRestDay(value: Boolean) {
+        restDay = value
+        uiPrefs.edit()
+            .putString("rest_day_date", if (value) todayKey else null)
+            .apply()
+    }
 
     fun requestStart(routine: RoutineEntity) {
         if (hasActiveWorkout) {
             pendingStart = routine
         } else {
-            viewModel.startRoutine(routine) { onStartRoutine(routine) }
+            // The caller starts it (MainActivity applies adaptation
+            // targets via ActiveWorkoutViewModel.startFromRoutine).
+            onStartRoutine(routine)
         }
+    }
+
+    val lastWorkout = state.history.firstOrNull()?.workouts?.firstOrNull()
+    val recentWorkouts = remember(state.history) {
+        state.history.flatMap { it.workouts }.take(5)
+    }
+    val totalWorkouts = remember(state.history) {
+        state.history.sumOf { it.workouts.size }
+    }
+    // "Last done" per routine, from the already-loaded history.
+    val lastDoneByRoutine = remember(state.history) {
+        val map = mutableMapOf<String, Long>()
+        state.history.forEach { day ->
+            day.workouts.forEach { summary ->
+                val routineId = summary.workout.routineId ?: return@forEach
+                val startedAt = summary.workout.startedAt
+                if (startedAt > (map[routineId] ?: 0L)) map[routineId] = startedAt
+            }
+        }
+        map
     }
 
     when {
@@ -160,151 +225,305 @@ fun TrainScreen(
                     .fillMaxSize()
                     .background(GymColors.Background)
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Fixed header: date, title, profile icon. The content
+                // below scrolls; header and bottom nav never move.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 20.dp, bottom = 8.dp)
                 ) {
                     Text(
-                        text = "Train",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = GymColors.OnSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { heading() }
+                        text = remember {
+                            SimpleDateFormat("EEEE, d MMM", Locale.US)
+                                .format(Date())
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurfaceVariant
                     )
-                    GymIconCircleButton(
-                        icon = GymIcons.Add,
-                        contentDescription = "Create routine",
-                        onClick = { showCreateDialog = true },
-                        size = 48.dp
-                    )
-                }
-
-                if (hasActiveWorkout) {
-                    GymCard(
-                        containerColor = GymColors.PrimaryContainer,
-                        contentPadding = PaddingValues(20.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Workout in progress",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnPrimaryContainer
+                            text = "Train",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = GymColors.OnSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() }
                         )
-                        Text(
-                            text = state.activeWorkout?.name?.takeIf { it.isNotBlank() }
-                                ?: "Your current session is still open.",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = GymColors.OnPrimaryContainer
-                        )
-                        GymPrimaryButton(
-                            text = "Resume workout",
-                            icon = GymIcons.PlayCircle,
-                            onClick = onResumeActive,
+                        GymProfileHeaderButton(onClick = onOpenProfile)
+                    }
+                }
+
+                // Item order is fixed at the top (start, today,
+                // library, routines header = index 3) so "Choose a
+                // routine" can scroll straight to the routines.
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+                ) {
+                    item(key = "start") {
+                        when {
+                            hasActiveWorkout -> Text(
+                                text = "Workout in progress — resume it " +
+                                    "from the bar below.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = GymColors.OnSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+
+                            restDay -> Column(
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Rest day — not training today.",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = GymColors.OnSurface,
+                                    modifier = Modifier
+                                        .padding(top = 8.dp)
+                                        .semantics { heading() }
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clickable(role = Role.Button) {
+                                            setRestDay(false)
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Start a workout anyway",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = GymColors.OnSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            else -> Column {
+                                Text(
+                                    text = "Start a workout",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = GymColors.OnSurface,
+                                    modifier = Modifier
+                                        .padding(top = 8.dp, bottom = 4.dp)
+                                        .semantics { heading() }
+                                )
+                                StartOptionRow(
+                                    title = "Choose a routine",
+                                    onClick = {
+                                        scope.launch {
+                                            listState.animateScrollToItem(3)
+                                        }
+                                    }
+                                )
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = GymColors.OutlineVariant
+                                )
+                                StartOptionRow(
+                                    title = "Empty workout",
+                                    onClick = onStartEmpty
+                                )
+                                if (lastWorkout != null) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = GymColors.OutlineVariant
+                                    )
+                                    StartOptionRow(
+                                        title = "Repeat last workout",
+                                        subtitle = workoutDisplayName(
+                                            lastWorkout.workout
+                                        ) + " · " + formatDayShort(
+                                            lastWorkout.workout.startedAt
+                                        ),
+                                        onClick = {
+                                            viewModel.duplicateWorkout(
+                                                lastWorkout.workout.id
+                                            ) { becameActive ->
+                                                if (becameActive) {
+                                                    onResumeActive()
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable(role = Role.Button) {
+                                            setRestDay(true)
+                                        }
+                                        .semantics {
+                                            contentDescription =
+                                                "Rest day, not training today"
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Rest day — not training today",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = GymColors.OnSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Readiness / deload / targets, under the start
+                    // options so they never gate starting.
+                    item(key = "today") {
+                        Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                            todayContent()
+                        }
+                    }
+
+                    // Exercises demoted out of the tab bar: the library
+                    // is one quiet row here (and in the picker
+                    // mid-workout).
+                    item(key = "library-entry") {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 60.dp)
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GymPillChip(
-                        label = "Routines",
-                        selected = tab == "routines",
-                        onClick = { tab = "routines" },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    GymPillChip(
-                        label = "History",
-                        selected = tab == "history",
-                        onClick = { tab = "history" },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-
-                if (state.isLoading && state.routines.isEmpty() && state.history.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(color = GymColors.Primary)
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "Loading routines…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
-                } else if (tab == "routines") {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        item(key = "my-routines-header") {
-                            TrainSectionHeader(title = "My routines")
+                                .heightIn(min = 48.dp)
+                                .clickable(role = Role.Button, onClick = onOpenLibrary)
+                                .semantics {
+                                    contentDescription = "Open exercise library"
+                                }
+                                .padding(top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = GymIcons.Dumbbell,
+                                contentDescription = null,
+                                tint = GymColors.OnSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Exercises",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = GymColors.OnSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = GymIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = GymColors.OnSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                        if (state.myRoutines.isEmpty()) {
-                            item(key = "my-routines-empty") {
+                    }
+
+                    item(key = "routines-header") {
+                        Text(
+                            text = "Routines",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = GymColors.OnSurface,
+                            modifier = Modifier
+                                .padding(top = 24.dp, bottom = 4.dp)
+                                .semantics { heading() }
+                        )
+                    }
+
+                    if (state.isLoading && state.routines.isEmpty() &&
+                        state.history.isEmpty()
+                    ) {
+                        item(key = "loading") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                CircularProgressIndicator(color = GymColors.Primary)
+                                Spacer(Modifier.height(12.dp))
                                 Text(
-                                    text = "No routines of your own yet — tap + " +
-                                        "to create one, or duplicate a starter " +
-                                        "routine below and make it yours.",
+                                    text = "Loading routines…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GymColors.OnSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        if (state.myRoutines.isNotEmpty() &&
+                            state.templates.isNotEmpty()
+                        ) {
+                            item(key = "my-routines-header") {
+                                TrainSectionHeader(title = "My routines")
+                            }
+                        }
+                        if (state.myRoutines.isEmpty() &&
+                            state.templates.isEmpty()
+                        ) {
+                            item(key = "routines-empty") {
+                                Text(
+                                    text = "No routines yet — create one " +
+                                        "below, or start an empty workout " +
+                                        "and add exercises as you go.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = GymColors.OnSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 12.dp)
                                 )
                             }
-                        } else {
-                            itemsIndexed(
-                                state.myRoutines,
-                                key = { _, it -> it.routine.id }
-                            ) { index, summary ->
-                                RoutineRow(
-                                    summary = summary,
-                                    startEmphasised = !hasActiveWorkout,
-                                    onOpen = { viewModel.selectRoutine(summary.routine.id) },
-                                    onStart = { requestStart(summary.routine) },
-                                    onDuplicate = {
-                                        viewModel.duplicateRoutine(summary.routine.id)
-                                    },
-                                    onDelete = { pendingDeleteRoutine = summary.routine }
+                        }
+                        itemsIndexed(
+                            state.myRoutines,
+                            key = { _, it -> "my-" + it.routine.id }
+                        ) { index, summary ->
+                            RoutineRow(
+                                summary = summary,
+                                lastDoneAt = lastDoneByRoutine[summary.routine.id],
+                                onOpen = { viewModel.selectRoutine(summary.routine.id) },
+                                onStart = { requestStart(summary.routine) },
+                                onDuplicate = {
+                                    viewModel.duplicateRoutine(summary.routine.id)
+                                },
+                                onDelete = { pendingDeleteRoutine = summary.routine }
+                            )
+                            if (index < state.myRoutines.lastIndex ||
+                                state.templates.isNotEmpty()
+                            ) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = GymColors.OutlineVariant
                                 )
-                                if (index < state.myRoutines.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = GymColors.OutlineVariant
-                                    )
-                                }
                             }
                         }
-
                         if (state.templates.isNotEmpty()) {
-                            item(key = "templates-header") {
-                                TrainSectionHeader(title = "Starter routines")
+                            if (state.myRoutines.isNotEmpty()) {
+                                item(key = "templates-header") {
+                                    TrainSectionHeader(title = "Starter routines")
+                                }
                             }
                             itemsIndexed(
                                 state.templates,
-                                key = { _, it -> it.routine.id }
+                                key = { _, it -> "tpl-" + it.routine.id }
                             ) { index, summary ->
                                 RoutineRow(
                                     summary = summary,
-                                    startEmphasised = !hasActiveWorkout,
-                                    onOpen = { viewModel.selectRoutine(summary.routine.id) },
+                                    lastDoneAt = lastDoneByRoutine[summary.routine.id],
+                                    onOpen = {
+                                        viewModel.selectRoutine(summary.routine.id)
+                                    },
                                     onStart = { requestStart(summary.routine) },
                                     onDuplicate = {
                                         viewModel.duplicateRoutine(summary.routine.id)
                                     },
-                                    onDelete = { pendingDeleteRoutine = summary.routine }
+                                    onDelete = {
+                                        pendingDeleteRoutine = summary.routine
+                                    }
                                 )
                                 if (index < state.templates.lastIndex) {
                                     HorizontalDivider(
@@ -314,87 +533,160 @@ fun TrainScreen(
                                 }
                             }
                         }
-                    }
-                } else {
-                    if (state.history.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .padding(top = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "No finished workouts yet. Start a " +
-                                    "routine and finish the session — it will " +
-                                    "show up here with its duration and volume.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = GymColors.OnSurfaceVariant
-                            )
+
+                        // Create lives inside the Routines section, not
+                        // in the header.
+                        item(key = "new-routine") {
                             Row(
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button) { tab = "routines" }
-                                    .padding(vertical = 6.dp),
+                                    .clickable(role = Role.Button) {
+                                        showCreateDialog = true
+                                    }
+                                    .semantics {
+                                        contentDescription = "Create a new routine"
+                                    }
+                                    .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Browse routines",
+                                    text = "+ New routine",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = GymColors.Primary
+                                    color = GymColors.OnSurfaceVariant
                                 )
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentPadding = PaddingValues(bottom = 24.dp)
-                        ) {
-                            item(key = "history-summary") {
-                                // One quiet line, from the already-loaded
-                                // history (no new data).
-                                val workoutCount =
-                                    state.history.sumOf { it.workouts.size }
-                                val totalVolume = state.history.sumOf { day ->
-                                    day.workouts.sumOf { it.volumeKg }
-                                }
+
+                        item(key = "recent-header") {
+                            Text(
+                                text = "Recent",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = GymColors.OnSurface,
+                                modifier = Modifier
+                                    .padding(top = 24.dp, bottom = 4.dp)
+                                    .semantics { heading() }
+                            )
+                        }
+                        if (recentWorkouts.isEmpty()) {
+                            item(key = "recent-empty") {
                                 Text(
-                                    text = (if (workoutCount == 1) {
-                                        "1 workout"
-                                    } else {
-                                        "$workoutCount workouts"
-                                    }) + " · ${formatVolumeKg(totalVolume)} total volume",
+                                    text = "No finished workouts yet. Start " +
+                                        "a routine and finish the session — " +
+                                        "it will show up here with its " +
+                                        "duration and volume.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = GymColors.OnSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 8.dp)
+                                    modifier = Modifier.padding(vertical = 12.dp)
                                 )
                             }
-                            state.history.forEach { day ->
-                                item(key = "day-${day.dateLabel}") {
-                                    Text(
-                                        text = day.dateLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = GymColors.OnSurfaceVariant,
-                                        modifier = Modifier
-                                            .padding(top = 16.dp, bottom = 4.dp)
-                                            .semantics { heading() }
+                        } else {
+                            itemsIndexed(
+                                recentWorkouts,
+                                key = { _, it -> "recent-" + it.workout.id }
+                            ) { index, summary ->
+                                HistoryRow(
+                                    summary = summary,
+                                    showDayPrefix = true,
+                                    onOpen = {
+                                        viewModel.selectWorkout(summary.workout.id)
+                                    }
+                                )
+                                if (index < recentWorkouts.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = GymColors.OutlineVariant
                                     )
                                 }
-                                itemsIndexed(
-                                    day.workouts,
-                                    key = { _, it -> it.workout.id }
-                                ) { index, summary ->
-                                    HistoryRow(
-                                        summary = summary,
-                                        onOpen = { viewModel.selectWorkout(summary.workout.id) }
-                                    )
-                                    if (index < day.workouts.lastIndex) {
-                                        HorizontalDivider(
-                                            thickness = 1.dp,
-                                            color = GymColors.OutlineVariant
+                            }
+                            if (totalWorkouts > recentWorkouts.size) {
+                                item(key = "all-history-toggle") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable(role = Role.Button) {
+                                                showAllHistory = !showAllHistory
+                                            }
+                                            .semantics {
+                                                contentDescription = "All history"
+                                                stateDescription = if (showAllHistory) {
+                                                    "Expanded"
+                                                } else {
+                                                    "Collapsed"
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "All history",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = GymColors.OnSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        Icon(
+                                            imageVector = if (showAllHistory) {
+                                                GymIcons.ChevronUp
+                                            } else {
+                                                GymIcons.ChevronDown
+                                            },
+                                            contentDescription = null,
+                                            tint = GymColors.OnSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (showAllHistory) {
+                                item(key = "history-summary") {
+                                    val totalVolume = state.history.sumOf { day ->
+                                        day.workouts.sumOf { it.volumeKg }
+                                    }
+                                    Text(
+                                        text = (if (totalWorkouts == 1) {
+                                            "1 workout"
+                                        } else {
+                                            "$totalWorkouts workouts"
+                                        }) + " · ${formatVolumeKg(totalVolume)}" +
+                                            " total volume",
+                                        style = MaterialTheme.typography.bodyMedium
+                                            .tabular(),
+                                        color = GymColors.OnSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                                state.history.forEach { day ->
+                                    item(key = "day-${day.dateLabel}") {
+                                        Text(
+                                            text = day.dateLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = GymColors.OnSurfaceVariant,
+                                            modifier = Modifier
+                                                .padding(top = 16.dp, bottom = 4.dp)
+                                                .semantics { heading() }
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        day.workouts,
+                                        key = { _, it -> "hist-" + it.workout.id }
+                                    ) { index, summary ->
+                                        HistoryRow(
+                                            summary = summary,
+                                            showDayPrefix = false,
+                                            onOpen = {
+                                                viewModel.selectWorkout(
+                                                    summary.workout.id
+                                                )
+                                            }
+                                        )
+                                        if (index < day.workouts.lastIndex) {
+                                            HorizontalDivider(
+                                                thickness = 1.dp,
+                                                color = GymColors.OutlineVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -415,7 +707,6 @@ fun TrainScreen(
             onConfirm = { name ->
                 viewModel.createRoutine(name)
                 showCreateDialog = false
-                tab = "routines"
             }
         )
     }
@@ -479,21 +770,70 @@ fun TrainScreen(
 }
 
 /**
- * Flat routine row: name + one meta line, a quiet Start text action, and
+ * One neutral start option: flat row, same weight as its siblings, no
+ * card, no volt — the choice is the user's, not the app's guess.
+ */
+@Composable
+private fun StartOptionRow(
+    title: String,
+    subtitle: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = title }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = GymIcons.ChevronRight,
+            contentDescription = null,
+            tint = GymColors.OnSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+/**
+ * Flat routine row: name + one meta line, a quiet Start text action
+ * (muted text, no volt on every row), and
  * edit/duplicate/delete behind the overflow. Tapping the row opens the
- * routine detail (the edit surface). [startEmphasised] is false while a
- * workout is in progress, when Resume owns the volt emphasis.
+ * routine detail (the edit surface).
  */
 @Composable
 private fun RoutineRow(
     summary: RoutineSummary,
-    startEmphasised: Boolean,
+    lastDoneAt: Long?,
     onOpen: () -> Unit,
     onStart: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -526,7 +866,10 @@ private fun RoutineRow(
                         if (summary.exerciseCount == 1) "1 exercise"
                         else "${summary.exerciseCount} exercises"
                     )
-                    if (summary.exerciseNames.isNotEmpty()) {
+                    if (lastDoneAt != null) {
+                        append(" · Last done ")
+                        append(formatLastDone(lastDoneAt))
+                    } else if (summary.exerciseNames.isNotEmpty()) {
                         append(" · ")
                         append(
                             summary.exerciseNames.take(3).joinToString(", ") +
@@ -534,7 +877,7 @@ private fun RoutineRow(
                         )
                     }
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.tabular(),
                 color = GymColors.OnSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -548,82 +891,47 @@ private fun RoutineRow(
                     contentDescription = "Start ${summary.routine.name}"
                 }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = GymIcons.PlayCircle,
-                contentDescription = null,
-                tint = if (startEmphasised) GymColors.Primary
-                else GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
             Text(
                 text = "Start",
                 style = MaterialTheme.typography.labelLarge,
-                color = if (startEmphasised) GymColors.Primary
-                else GymColors.OnSurfaceVariant,
-                fontWeight = FontWeight.SemiBold
+                color = GymColors.OnSurfaceVariant
             )
         }
-        Box {
-            Row(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable(role = Role.Button) { menuExpanded = true }
-                    .semantics {
-                        contentDescription = "More actions for ${summary.routine.name}"
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "⋯",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = GymColors.OnSurfaceVariant
+        GymOverflowButton(
+            contentDescription = "More actions for ${summary.routine.name}",
+            containerColor = Color.Transparent,
+            actions = listOf(
+                GymMenuAction(label = "Edit routine", onClick = onOpen),
+                GymMenuAction(label = "Duplicate routine", onClick = onDuplicate),
+                GymMenuAction(
+                    label = "Delete routine",
+                    onClick = onDelete,
+                    destructive = true
                 )
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Edit routine") },
-                    onClick = {
-                        menuExpanded = false
-                        onOpen()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Duplicate routine") },
-                    onClick = {
-                        menuExpanded = false
-                        onDuplicate()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Delete routine") },
-                    onClick = {
-                        menuExpanded = false
-                        onDelete()
-                    }
-                )
-            }
-        }
+            )
+        )
     }
 }
 
-/** Flat history row: name + one meta line; tap opens the workout. */
+/**
+ * Flat history row. In Recent it reads "Mon · Push Day A" with the
+ * duration/volume trailing (tabular); under a day header in All
+ * history the day prefix drops and the meta line carries time, sets.
+ * Tap opens the workout.
+ */
 @Composable
 private fun HistoryRow(
     summary: WorkoutSummary,
+    showDayPrefix: Boolean,
     onOpen: () -> Unit
 ) {
     val workout = summary.workout
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {
                 contentDescription = "Open ${workoutDisplayName(workout)} workout"
@@ -637,41 +945,37 @@ private fun HistoryRow(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = workoutDisplayName(workout),
+                text = if (showDayPrefix) {
+                    formatDayShort(workout.startedAt) + " · " +
+                        workoutDisplayName(workout)
+                } else {
+                    workoutDisplayName(workout)
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = GymColors.OnSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = listOf(
-                    formatTimeOfDay(workout.startedAt),
-                    LoggingMath.formatDuration(summary.durationSec),
-                    formatVolumeKg(summary.volumeKg),
-                    if (summary.completedSetCount == 1) "1 set"
-                    else "${summary.completedSetCount} sets"
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (summary.exerciseNames.isNotEmpty()) {
+            if (!showDayPrefix) {
                 Text(
-                    text = summary.exerciseNames.take(3).joinToString(", ") +
-                        if (summary.exerciseNames.size > 3) "…" else "",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = listOf(
+                        formatTimeOfDay(workout.startedAt),
+                        if (summary.completedSetCount == 1) "1 set"
+                        else "${summary.completedSetCount} sets"
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        Icon(
-            imageVector = GymIcons.ChevronRight,
-            contentDescription = null,
-            tint = GymColors.OnSurfaceVariant,
-            modifier = Modifier.size(20.dp)
+        Text(
+            text = LoggingMath.formatDuration(summary.durationSec) +
+                " · " + formatVolumeKg(summary.volumeKg),
+            style = MaterialTheme.typography.bodyMedium.tabular(),
+            color = GymColors.OnSurfaceVariant,
+            maxLines = 1
         )
     }
 }
@@ -710,7 +1014,7 @@ internal fun TrainSectionHeader(
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = GymColors.Primary
+                    color = GymColors.OnSurface
                 )
             }
         }
@@ -753,13 +1057,13 @@ private fun TrainNotFound(
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onBack)
-                .padding(vertical = 6.dp),
+                .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "Back to Train",
                 style = MaterialTheme.typography.labelLarge,
-                color = GymColors.Primary
+                color = GymColors.OnSurface
             )
         }
     }
@@ -882,4 +1186,35 @@ internal fun formatWeightInput(weightKg: Double?): String = when {
     weightKg == null -> ""
     weightKg == weightKg.toLong().toDouble() -> weightKg.toLong().toString()
     else -> String.format(Locale.US, "%.2f", weightKg).trimEnd('0').trimEnd('.')
+}
+
+/** "Mon" for a workout start, for Recent rows and Repeat-last meta. */
+internal fun formatDayShort(epochMillis: Long): String =
+    SimpleDateFormat("EEE", Locale.US).format(Date(epochMillis))
+
+/**
+ * "Last done" label: Today / Yesterday / weekday within the last week,
+ * "3w ago" within two months, else a short date. Derived from the
+ * real workout timestamp only.
+ */
+internal fun formatLastDone(epochMillis: Long): String {
+    val dayMs = 24L * 60L * 60L * 1000L
+    val startOfDay = { millis: Long ->
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = millis
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        cal.timeInMillis
+    }
+    val daysAgo = ((startOfDay(System.currentTimeMillis()) -
+        startOfDay(epochMillis)) / dayMs).toInt()
+    return when {
+        daysAgo <= 0 -> "today"
+        daysAgo == 1 -> "yesterday"
+        daysAgo < 7 -> formatDayShort(epochMillis)
+        daysAgo < 60 -> "${daysAgo / 7}w ago"
+        else -> SimpleDateFormat("d MMM", Locale.US).format(Date(epochMillis))
+    }
 }

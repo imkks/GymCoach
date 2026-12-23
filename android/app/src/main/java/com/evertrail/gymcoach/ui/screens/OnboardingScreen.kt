@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -37,8 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -59,17 +61,15 @@ import com.evertrail.gymcoach.feature.onboarding.OnboardingViewModel
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
-import com.evertrail.gymcoach.ui.components.TelemetryLabel
-import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.GymColors
-import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.tabular
-import java.util.Locale
 
 /**
- * First-launch onboarding (Batch 6): welcome → goal → experience →
- * equipment → units → optional bodyweight/height → first routine →
- * camera-permission priming. Self-contained: step state lives in
+ * First-launch onboarding, 6 steps: goal (welcome header folded in) →
+ * experience → equipment → body (units toggle + optional
+ * bodyweight/height) → first routine → camera-permission priming.
+ * One question per screen: quiet progress segments, large flat
+ * selectable rows, sticky Continue. Self-contained: step state lives in
  * [OnboardingViewModel], which persists through SettingsRepository
  * (including `onboardingCompleted`) before either callback fires.
  *
@@ -128,11 +128,9 @@ fun OnboardingScreen(
                 .padding(horizontal = 20.dp)
         ) {
             when (state.step) {
-                OnboardingStep.WELCOME -> WelcomeStep()
                 OnboardingStep.GOAL -> GoalStep(state, viewModel)
                 OnboardingStep.EXPERIENCE -> ExperienceStep(state, viewModel)
                 OnboardingStep.EQUIPMENT -> EquipmentStep(state, viewModel)
-                OnboardingStep.UNITS -> UnitsStep(state, viewModel)
                 OnboardingStep.BODY -> BodyStep(state, viewModel)
                 OnboardingStep.ROUTINE -> RoutineStep(state, viewModel)
                 OnboardingStep.CAMERA -> CameraStep(onRequestCamera)
@@ -142,16 +140,19 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            TelemetryLabel(
-                text = "Step ${state.step.number} / ${OnboardingStep.total}",
-                modifier = Modifier.padding(bottom = 8.dp)
+            Text(
+                text = "Form checks measure what the camera can see, " +
+                    "and say what they cannot.",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
             )
             GymPrimaryButton(
                 text = when {
                     state.isSaving -> "Saving…"
-                    state.step == OnboardingStep.WELCOME -> "Get started"
                     state.isLastStep -> "Start training"
                     else -> "Continue"
                 },
@@ -171,68 +172,46 @@ private fun OnboardingHeader(
     onBack: () -> Unit,
     onSkip: () -> Unit
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (state.step != OnboardingStep.first) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onBack)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Back"
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = GymIcons.ArrowBack,
+                    contentDescription = null,
+                    tint = GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        } else {
+            Spacer(Modifier.size(48.dp))
+        }
+        // Quiet progress segments: volt up to the current step,
+        // raised track after it. Short and centered, not a full-width bar.
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (state.step != OnboardingStep.first) {
+            OnboardingStep.entries.forEachIndexed { index, step ->
+                if (index > 0) Spacer(Modifier.size(6.dp))
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = GymIcons.ArrowBack,
-                        contentDescription = "Back",
-                        tint = GymColors.OnSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            } else {
-                Spacer(Modifier.size(48.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                TelemetryLabel(text = "GymCoach", color = GymTokens.Palette.Volt)
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "Step %d of %d",
-                        state.step.number,
-                        OnboardingStep.total
-                    ),
-                    style = GymMono.Small,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
-            TextButton(
-                onClick = onSkip,
-                enabled = !state.isSaving,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(
-                    text = "Skip",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            OnboardingStep.entries.forEach { step ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
+                        .size(width = 24.dp, height = 4.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(
                             if (step.ordinal <= state.step.ordinal) {
@@ -244,17 +223,26 @@ private fun OnboardingHeader(
                 )
             }
         }
+        TextButton(
+            onClick = onSkip,
+            enabled = !state.isSaving,
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Text(
+                text = "Skip",
+                style = MaterialTheme.typography.labelLarge,
+                color = GymColors.OnSurfaceVariant
+            )
+        }
     }
 }
 
 @Composable
-private fun StepTitle(eyebrow: String, title: String, subtitle: String? = null) {
-    Spacer(Modifier.height(16.dp))
-    TelemetryLabel(text = eyebrow, color = GymTokens.Palette.Volt)
-    Spacer(Modifier.height(8.dp))
+private fun StepTitle(title: String, subtitle: String? = null) {
+    Spacer(Modifier.height(40.dp))
     Text(
         text = title,
-        style = MaterialTheme.typography.displayMedium,
+        style = MaterialTheme.typography.displayLarge,
         color = GymColors.OnSurface
     )
     if (subtitle != null) {
@@ -268,90 +256,35 @@ private fun StepTitle(eyebrow: String, title: String, subtitle: String? = null) 
     Spacer(Modifier.height(24.dp))
 }
 
+/**
+ * Welcome, folded into the goal step as its header (no longer a step
+ * of its own): headline + honest one-liner, then the first question
+ * follows on the same screen.
+ */
 @Composable
-private fun WelcomeStep() {
-    Spacer(Modifier.height(24.dp))
-    TelemetryLabel(text = "Welcome", color = GymTokens.Palette.Volt)
-    Spacer(Modifier.height(12.dp))
+private fun WelcomeHeader() {
+    Spacer(Modifier.height(40.dp))
     Text(
-        text = "Train heavier.\nMove better.",
-        style = MaterialTheme.typography.displayLarge.copy(
-            fontSize = MaterialTheme.typography.displayLarge.fontSize * 1.35f,
-            lineHeight = MaterialTheme.typography.displayLarge.lineHeight * 1.35f
-        ),
+        text = "Log your sets.\nCheck your form.",
+        style = MaterialTheme.typography.displayLarge,
         color = GymColors.OnSurface
     )
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(12.dp))
     Text(
-        text = "Log every set, check your form on-device, and let the " +
-            "numbers — not guesswork — drive your next session. One question at a time.",
+        text = "Track every set, and check the form the camera can " +
+            "actually measure. A few quick questions — skip anything, " +
+            "you can change it all later.",
         style = MaterialTheme.typography.bodyMedium,
         color = GymColors.OnSurfaceVariant
     )
     Spacer(Modifier.height(32.dp))
-    ValueProp(
-        icon = GymIcons.Videocam,
-        label = "FORM CHECK",
-        body = "Camera pose tracking scores every rep. Video never leaves your phone."
-    )
-    ValueProp(
-        icon = GymIcons.Bolt,
-        label = "FAST LOGGING",
-        body = "Sets, reps, RPE and rest timers built for one thumb between sets."
-    )
-    ValueProp(
-        icon = GymIcons.Chart,
-        label = "REAL PROGRESS",
-        body = "PRs, volume and bodyweight trends from your own training history."
-    )
-    Spacer(Modifier.height(8.dp))
-    Text(
-        text = "Eight quick steps. Skip anything — you can change it all later.",
-        style = GymMono.XSmall,
-        color = GymColors.OnSurfaceVariant
-    )
 }
 
-@Composable
-private fun ValueProp(icon: ImageVector, label: String, body: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(GymColors.SurfaceContainer)
-            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(GymColors.SurfaceContainerHigh)
-                .border(1.dp, GymColors.OutlineVariant, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = GymColors.Primary,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Spacer(Modifier.size(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            TelemetryLabel(text = label)
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
-        }
-    }
-}
-
+/**
+ * Large flat selectable row: hairline-separated, no card fill.
+ * Selected gets a quiet raised fill, an outline, and a volt check —
+ * the one volt element on a question screen besides Continue.
+ */
 @Composable
 private fun ChoiceCard(
     title: String,
@@ -364,50 +297,58 @@ private fun ChoiceCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 80.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .heightIn(min = 72.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(
-                if (selected) GymColors.PrimaryContainer
-                else GymColors.SurfaceContainer
+                if (selected) GymColors.Raised else GymColors.Background
             )
             .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) GymColors.Primary
-                else GymColors.OutlineVariant,
-                shape = RoundedCornerShape(16.dp)
+                width = 1.dp,
+                color = if (selected) {
+                    GymColors.Outline
+                } else {
+                    GymColors.Background
+                },
+                shape = RoundedCornerShape(12.dp)
             )
             .semantics {
                 role = Role.RadioButton
                 this.selected = selected
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = if (selected) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Normal
+                        }
+                    ),
                     color = GymColors.OnSurface
                 )
                 if (badge != null) {
                     Spacer(Modifier.size(8.dp))
                     Text(
                         text = badge,
-                        style = GymMono.XSmall,
-                        color = GymColors.OnPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GymColors.OnSurfaceVariant,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(GymColors.Primary)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(GymColors.SurfaceContainer)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = body,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
         }
@@ -417,7 +358,7 @@ private fun ChoiceCard(
                 imageVector = GymIcons.CheckCircle,
                 contentDescription = "Selected",
                 tint = GymColors.Primary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -425,19 +366,31 @@ private fun ChoiceCard(
 
 @Composable
 private fun ChoiceList(content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+    Column {
+        HorizontalDivider(color = GymColors.Hairline)
+        content()
+        HorizontalDivider(color = GymColors.Hairline)
+    }
 }
 
 @Composable
 private fun GoalStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
-    StepTitle(
-        eyebrow = "YOUR GOAL",
-        title = "What are you training for?",
-        subtitle = "This tunes progression suggestions and what we surface first."
+    WelcomeHeader()
+    Text(
+        text = "What are you training for?",
+        style = MaterialTheme.typography.titleLarge,
+        color = GymColors.OnSurface
     )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "This tunes progression suggestions and what we surface first.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = GymColors.OnSurfaceVariant
+    )
+    Spacer(Modifier.height(24.dp))
     ChoiceList {
         ChoiceCard(
-            title = "Strength",
+            title = "Build strength",
             body = "Heavier squats, bench and deadlifts. Low reps, long rests.",
             selected = state.draft.goal == TrainingGoal.STRENGTH,
             onClick = { viewModel.selectGoal(TrainingGoal.STRENGTH) }
@@ -466,7 +419,6 @@ private fun GoalStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
 @Composable
 private fun ExperienceStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     StepTitle(
-        eyebrow = "EXPERIENCE",
         title = "How long have you been lifting?",
         subtitle = "Honest answers get better starting weights and routines."
     )
@@ -495,7 +447,6 @@ private fun ExperienceStep(state: OnboardingUiState, viewModel: OnboardingViewMo
 @Composable
 private fun EquipmentStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     StepTitle(
-        eyebrow = "EQUIPMENT",
         title = "What can you train with?",
         subtitle = "We will bias exercise picks toward what you actually have."
     )
@@ -521,70 +472,61 @@ private fun EquipmentStep(state: OnboardingUiState, viewModel: OnboardingViewMod
     }
 }
 
+/**
+ * Units, folded into the body step as a quiet segmented toggle above
+ * the fields it labels. Switching converts entered values (see
+ * OnboardingLogic.withUnits), so typed numbers are never silently
+ * reinterpreted. Display only — data is stored the same either way.
+ */
 @Composable
-private fun UnitsStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
-    StepTitle(
-        eyebrow = "UNITS",
-        title = "Kilograms or pounds?",
-        subtitle = "Display only — your data is stored the same either way."
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        UnitCard(
-            big = "kg",
-            label = "KILOGRAMS",
-            selected = state.draft.units == UnitSystem.KG,
-            onClick = { viewModel.selectUnits(UnitSystem.KG) },
-            modifier = Modifier.weight(1f)
-        )
-        UnitCard(
-            big = "lb",
-            label = "POUNDS",
-            selected = state.draft.units == UnitSystem.LB,
-            onClick = { viewModel.selectUnits(UnitSystem.LB) },
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun UnitCard(
-    big: String,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .heightIn(min = 132.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (selected) GymColors.PrimaryContainer
-                else GymColors.SurfaceContainer
-            )
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) GymColors.Primary
-                else GymColors.OutlineVariant,
-                shape = RoundedCornerShape(16.dp)
-            )
-            .semantics {
-                role = Role.RadioButton
-                this.selected = selected
-            }
-            .clickable(onClick = onClick)
-            .padding(18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+private fun UnitsToggle(state: OnboardingUiState, viewModel: OnboardingViewModel) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(GymColors.SurfaceContainer)
+            .padding(4.dp)
+            .semantics { contentDescription = "Units" },
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(
-            text = big,
-            style = MaterialTheme.typography.displayLarge.tabular(),
-            fontWeight = FontWeight.Bold,
-            color = if (selected) GymColors.Primary else GymColors.OnSurface
+        val options = listOf(
+            UnitSystem.KG to "Kilograms",
+            UnitSystem.LB to "Pounds"
         )
-        Spacer(Modifier.height(6.dp))
-        Text(text = label, style = GymMono.Small, color = GymColors.OnSurfaceVariant)
+        options.forEach { (units, label) ->
+            val isSelected = state.draft.units == units
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (isSelected) {
+                            GymColors.Raised
+                        } else {
+                            GymColors.SurfaceContainer
+                        }
+                    )
+                    .clickable { viewModel.selectUnits(units) }
+                    .semantics {
+                        role = Role.RadioButton
+                        selected = isSelected
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSelected) {
+                        GymColors.OnSurface
+                    } else {
+                        GymColors.OnSurfaceVariant
+                    },
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -594,13 +536,14 @@ private fun BodyStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     val weightUnit = if (draft.units == UnitSystem.LB) "lb" else "kg"
     val heightUnit = if (draft.units == UnitSystem.LB) "in" else "cm"
     StepTitle(
-        eyebrow = "BODY — OPTIONAL",
         title = "Where are you starting from?",
         subtitle = "Bodyweight powers relative-strength stats and progress " +
-            "charts. Leave either blank to skip it."
+            "charts. Leave either blank to skip it. Units are display only."
     )
+    UnitsToggle(state, viewModel)
+    Spacer(Modifier.height(20.dp))
     BodyNumberField(
-        label = "BODYWEIGHT ($weightUnit)",
+        label = "Bodyweight ($weightUnit)",
         value = draft.bodyweightText,
         onValueChange = viewModel::setBodyweightText,
         error = OnboardingLogic.bodyweightError(draft),
@@ -608,7 +551,7 @@ private fun BodyStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     )
     Spacer(Modifier.height(16.dp))
     BodyNumberField(
-        label = "HEIGHT ($heightUnit)",
+        label = "Height ($heightUnit)",
         value = draft.heightText,
         onValueChange = viewModel::setHeightText,
         error = OnboardingLogic.heightError(draft),
@@ -618,7 +561,7 @@ private fun BodyStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     Text(
         text = "Stored on this device. Bodyweight also becomes your first " +
             "entry in Body metrics.",
-        style = GymMono.XSmall,
+        style = MaterialTheme.typography.bodySmall,
         color = GymColors.OnSurfaceVariant
     )
 }
@@ -632,7 +575,7 @@ private fun BodyNumberField(
     placeholder: String
 ) {
     Column {
-        Text(text = label, style = GymMono.Small, color = GymColors.OnSurfaceVariant)
+        Text(text = label, style = MaterialTheme.typography.bodySmall, color = GymColors.OnSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = value,
@@ -655,22 +598,22 @@ private fun BodyNumberField(
             singleLine = true,
             isError = error != null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = GymColors.Primary,
-                unfocusedBorderColor = GymColors.OutlineVariant,
+                focusedBorderColor = GymColors.Outline,
+                unfocusedBorderColor = GymColors.Hairline,
                 errorBorderColor = GymColors.Error,
-                focusedContainerColor = GymColors.SurfaceContainer,
-                unfocusedContainerColor = GymColors.SurfaceContainer,
-                errorContainerColor = GymColors.SurfaceContainer,
-                cursorColor = GymColors.Primary
+                focusedContainerColor = GymColors.Background,
+                unfocusedContainerColor = GymColors.Background,
+                errorContainerColor = GymColors.Background,
+                cursorColor = GymColors.OnSurface
             )
         )
         if (error != null) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = error,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.Error
             )
         }
@@ -681,7 +624,6 @@ private fun BodyNumberField(
 private fun RoutineStep(state: OnboardingUiState, viewModel: OnboardingViewModel) {
     val recommendedId = OnboardingLogic.recommendedRoutineId(state.draft)
     StepTitle(
-        eyebrow = "FIRST ROUTINE",
         title = "Pick your first workout",
         subtitle = "Starter templates you can edit anytime. " +
             "Not sure? Take the recommendation — or decide later."
@@ -693,7 +635,7 @@ private fun RoutineStep(state: OnboardingUiState, viewModel: OnboardingViewModel
                 body = "${template.notes} · ${template.items.size} exercises",
                 selected = state.draft.routineId == template.id,
                 onClick = { viewModel.selectRoutine(template.id) },
-                badge = if (template.id == recommendedId) "RECOMMENDED" else null
+                badge = if (template.id == recommendedId) "Recommended" else null
             )
         }
         ChoiceCard(
@@ -708,44 +650,43 @@ private fun RoutineStep(state: OnboardingUiState, viewModel: OnboardingViewModel
 @Composable
 private fun CameraStep(onRequestCamera: (() -> Unit)?) {
     StepTitle(
-        eyebrow = "FORM CHECK",
-        title = "Your camera is your coach",
+        title = "Form checks use your camera",
         subtitle = "Point it at your set and GymCoach tracks your joints " +
-            "to score depth, tempo and bar path on every rep."
+            "to check the reps it can measure. Supported lifts get a " +
+            "full, limited, or basic check depending on the reference."
     )
+    HorizontalDivider(color = GymColors.Hairline)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(GymColors.SurfaceContainer)
-            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(16.dp))
-            .padding(18.dp),
+            .padding(vertical = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
         Icon(
             imageVector = GymIcons.Lock,
             contentDescription = null,
-            tint = GymColors.Primary,
-            modifier = Modifier.size(24.dp)
+            tint = GymColors.OnSurfaceVariant,
+            modifier = Modifier.size(22.dp)
         )
-        Spacer(Modifier.size(14.dp))
+        Spacer(Modifier.size(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "ON-DEVICE ONLY",
-                style = GymMono.Small,
+                text = "On your phone",
+                style = MaterialTheme.typography.titleMedium,
                 color = GymColors.OnSurface
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Pose estimation runs entirely on your phone. " +
-                    "Video is never uploaded, and you can revoke camera " +
-                    "access anytime in system settings. Logging works " +
-                    "fully without it.",
-                style = MaterialTheme.typography.bodySmall,
+                text = "Pose estimation runs on your phone and video is " +
+                    "not uploaded. Only set measurements are sent if you " +
+                    "use the AI coach. You can revoke camera access " +
+                    "anytime in system settings; logging works without it.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
         }
     }
+    HorizontalDivider(color = GymColors.Hairline)
     if (onRequestCamera != null) {
         Spacer(Modifier.height(20.dp))
         GymSecondaryButton(
@@ -756,10 +697,10 @@ private fun CameraStep(onRequestCamera: (() -> Unit)?) {
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
-            text = "Or tap Start training and enable it later from the Live tab.",
-            style = GymMono.XSmall,
+            text = "Or tap Start training and enable it later from the Coach tab.",
+            style = MaterialTheme.typography.bodySmall,
             color = GymColors.OnSurfaceVariant
         )
     }

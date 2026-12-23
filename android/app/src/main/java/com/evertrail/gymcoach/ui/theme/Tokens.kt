@@ -16,7 +16,9 @@ import androidx.compose.ui.unit.sp
  * read only these semantic names, never raw hex.
  *
  * Identity: obsidian background, volt primary (dark text on volt),
- * stepped surface elevations. Emerald / amber / crimson are reserved
+ * three surface steps (background / surface / raised) + hairline.
+ * Volt is rationed to the primary action, selected state, and one
+ * key figure per screen. Emerald / amber / crimson are reserved
  * EXCLUSIVELY for biomechanical status (good / warn / fault) — never for
  * decoration, set types, tiers, or generic emphasis. Anything that is not
  * a form/biomechanics judgement uses volt or neutrals.
@@ -47,24 +49,42 @@ object GymTokens {
         val VoltContainer: Color = GymColors.PrimaryContainer
         val OnVoltContainer: Color = GymColors.OnPrimaryContainer
 
-        /** Secondary emphasis (still not a status color). */
+        /**
+         * Deprecated: was a second lime, now neutral grey. Kept so
+         * old references compile; use [Muted]/[OnSurfaceVariant].
+         */
         val Secondary: Color = GymColors.Secondary
         val OnSecondary: Color = GymColors.OnSecondary
         val SecondaryContainer: Color = GymColors.SecondaryContainer
         val OnSecondaryContainer: Color = GymColors.OnSecondaryContainer
 
-        /** Muted neutral accent (tier B, drop sets, inactive telemetry). */
+        /** Deprecated: was lavender, now [Muted]. Prefer [Muted]. */
         val NeutralAccent: Color = GymColors.Tertiary
         val OnNeutralAccent: Color = GymColors.OnTertiary
 
-        // Surface elevations, lowest to highest.
+        // Three surface steps only. Legacy names remap onto them:
+        // Lowest = background, Low/Surface = surface,
+        // High/Highest = raised. Do not reintroduce steps.
         val SurfaceLowest: Color = GymColors.SurfaceContainerLowest
         val SurfaceLow: Color = GymColors.SurfaceContainerLow
         val Surface: Color = GymColors.SurfaceContainer
         val SurfaceHigh: Color = GymColors.SurfaceContainerHigh
         val SurfaceHighest: Color = GymColors.SurfaceContainerHighest
+
+        /** Raised step: chips/tracks/selected rows on a surface. */
+        val Raised: Color = GymColors.Raised
+
+        /** Hairline divider/border (on-surface 8%). */
+        val Hairline: Color = GymColors.Hairline
+
+        /** Primary text #F0F0F4. */
         val OnSurface: Color = GymColors.OnSurface
+
+        /** Secondary text #A8AAB0. */
         val OnSurfaceVariant: Color = GymColors.OnSurfaceVariant
+
+        /** Muted text #8A8D93; also the default icon tint. */
+        val Muted: Color = GymColors.Muted
 
         /** Essential UI boundaries (>=3:1 on obsidian). */
         val Outline: Color = GymColors.Outline
@@ -115,17 +135,31 @@ object GymTokens {
         val CardPadding = 16.dp
     }
 
+    /**
+     * Radius by size: tag/chip 8, button/input 12, card 16, sheet 20.
+     * Pills only for filter chips and nav selection.
+     */
     object Shape {
-        val ExtraSmall = RoundedCornerShape(6.dp)
+        val ExtraSmall = RoundedCornerShape(8.dp)
         val Small = RoundedCornerShape(8.dp)
         val Medium = RoundedCornerShape(12.dp)
         val Large = RoundedCornerShape(16.dp)
-        val ExtraLarge = RoundedCornerShape(24.dp)
+        val ExtraLarge = RoundedCornerShape(20.dp)
 
-        /** Primary/secondary buttons. */
-        val Button = RoundedCornerShape(14.dp)
+        /** Tags, badges, non-filter chips. */
+        val Tag = RoundedCornerShape(8.dp)
 
-        /** Chips and badges are fully rounded. */
+        /** Primary/secondary buttons and inputs. */
+        val Button = RoundedCornerShape(12.dp)
+        val Input = RoundedCornerShape(12.dp)
+
+        /** Cards. */
+        val Card = RoundedCornerShape(16.dp)
+
+        /** Bottom sheets / dialogs. */
+        val Sheet = RoundedCornerShape(20.dp)
+
+        /** Filter chips and nav selection only. */
         val Pill = RoundedCornerShape(999.dp)
     }
 
@@ -146,17 +180,21 @@ object GymTokens {
 
     /**
      * Telemetry type: monospace, tabular figures so numbers never jitter
-     * while counting. Huge stat numbers stay sans-serif bold + tnum for
-     * legibility at a glance across the gym floor.
+     * while counting. One mono system (11/13, see GymMono). Stat
+     * numbers stay sans-serif Medium + tnum. Weights 400/500/600 only.
      */
     object Type {
-        /** Uppercase section / telemetry label, e.g. "VOLUME · 7D". */
+        /**
+         * Live readout label only (rest timer, elapsed, recording):
+         * uppercase mono with tracking. Static labels are sentence
+         * case body text — see TelemetryLabel(live = false).
+         */
         val TelemetryLabel = TextStyle(
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
             lineHeight = 14.sp,
-            letterSpacing = 1.2.sp,
+            letterSpacing = 0.8.sp,
             fontFeatureSettings = "tnum"
         )
 
@@ -169,13 +207,13 @@ object GymTokens {
             fontFeatureSettings = "tnum"
         )
 
-        /** Huge tabular stat number (StatBlock default). */
+        /** Tabular stat number, 32 Medium (StatBlock default). */
         val StatNumber = TextStyle(
             fontFamily = FontFamily.SansSerif,
-            fontSize = 36.sp,
-            fontWeight = FontWeight.Bold,
-            lineHeight = 40.sp,
-            letterSpacing = (-0.75).sp,
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 36.sp,
+            letterSpacing = (-0.5).sp,
             fontFeatureSettings = "tnum"
         )
 
@@ -183,7 +221,7 @@ object GymTokens {
         val StatNumberCompact = TextStyle(
             fontFamily = FontFamily.SansSerif,
             fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
             lineHeight = 28.sp,
             letterSpacing = (-0.5).sp,
             fontFeatureSettings = "tnum"

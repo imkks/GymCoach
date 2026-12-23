@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -66,7 +65,6 @@ import com.evertrail.gymcoach.ui.components.ScoreRing
 import com.evertrail.gymcoach.ui.components.SectionHeader
 import com.evertrail.gymcoach.ui.components.StandardGateBadge
 import com.evertrail.gymcoach.ui.components.StatusBanner
-import com.evertrail.gymcoach.ui.components.TelemetryLabel
 import com.evertrail.gymcoach.ui.components.ZScoreTraitBars
 import com.evertrail.gymcoach.ui.components.plainDescription
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -230,7 +228,7 @@ fun StandardsLibraryScreen(
             .statusBarsPadding()
             .padding(horizontal = GymTokens.Spacing.ScreenPadding)
             .padding(top = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -262,7 +260,7 @@ fun StandardsLibraryScreen(
                 )
                 Text(
                     text = "Compare your set against good-form reference data",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant
                 )
             }
@@ -327,17 +325,17 @@ fun StandardsLibraryScreen(
                         "Try a different search or gate filter."
                     },
                     icon = GymIcons.Dumbbell,
-                    telemetryLabel = "STANDARDS"
                 )
             }
             else -> {
-                TelemetryLabel(
+                Text(
                     text = "${filtered.size} exercises",
-                    color = GymTokens.Palette.Volt
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant
                 )
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(filtered, key = { it.id }) { standard ->
@@ -363,12 +361,12 @@ private fun StandardRow(
 ) {
     GymCard(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -383,8 +381,7 @@ private fun StandardRow(
                 )
                 Text(
                     text = cameraViewLabel(standard.cameraView) + " view · " +
-                        "${standard.refClipCount} ref clips · " +
-                        "${standard.refRepCount} ref reps",
+                        coachGateQualifier(standard.gate),
                     style = GymMono.Small,
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1,
@@ -455,7 +452,7 @@ private fun StandardDetail(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             StandardGateBadge(gate = standard.gate)
             Text(
@@ -486,7 +483,7 @@ private fun StandardDetail(
                     "The camera view must match the reference — a " +
                     "${cameraViewLabel(standard.cameraView).lowercase(Locale.US)}-view " +
                     "reference cannot judge a clip filmed from another angle.",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
         }
@@ -505,14 +502,14 @@ private fun StandardDetail(
                 trackColor = GymColors.SurfaceContainerHighest,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(4.dp)
                     .clip(CircleShape)
             )
         }
         if (status.isNotBlank()) {
             Text(
                 text = status,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurfaceVariant
             )
         }
@@ -539,9 +536,8 @@ private fun StandardResult(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                TelemetryLabel(text = "Comparison", color = GymTokens.Palette.Volt)
                 Text(
                     text = standard.name,
                     style = MaterialTheme.typography.headlineLarge,

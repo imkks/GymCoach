@@ -59,7 +59,9 @@ class OnboardingViewModel(
     fun selectEquipment(equipment: EquipmentAccess) =
         updateDraft { it.copy(equipment = equipment) }
 
-    fun selectUnits(units: UnitSystem) = updateDraft { it.copy(units = units) }
+    /** Units toggle on the body step; converts entered values, see Logic. */
+    fun selectUnits(units: UnitSystem) =
+        updateDraft { OnboardingLogic.withUnits(it, units) }
 
     fun setBodyweightText(text: String) =
         updateDraft { it.copy(bodyweightText = text) }
