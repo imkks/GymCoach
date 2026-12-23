@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,7 +61,7 @@ fun ActiveWorkoutDock(
             )
             .clip(RoundedCornerShape(16.dp))
             .background(GymColors.SurfaceContainerHigh)
-            .border(1.dp, GymTokens.Palette.Volt, RoundedCornerShape(16.dp))
+            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(16.dp))
             .clickable(onClick = onResume)
             .semantics {
                 role = Role.Button
@@ -72,34 +71,27 @@ fun ActiveWorkoutDock(
                         ". Tap to resume."
             }
             .heightIn(min = GymTokens.Size.MinTouchTarget)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = GymIcons.Bolt,
                 contentDescription = null,
-                tint = GymTokens.Palette.Volt,
+                tint = GymColors.OnSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = workoutName.ifBlank { "Workout in progress" },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = GymColors.OnSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Tap to resume",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant,
-                    maxLines = 1
-                )
-            }
+            Text(
+                text = workoutName.ifBlank { "Workout in progress" },
+                style = MaterialTheme.typography.titleMedium,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             if (restLabel != null) {
                 Text(
                     text = restLabel,

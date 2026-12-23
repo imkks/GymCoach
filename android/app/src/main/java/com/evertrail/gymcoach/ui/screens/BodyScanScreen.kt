@@ -2,7 +2,6 @@ package com.evertrail.gymcoach.ui.screens
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,42 +9,85 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodySegment
-import com.evertrail.gymcoach.ui.components.*
+import com.evertrail.gymcoach.ui.components.BannerTone
+import com.evertrail.gymcoach.ui.components.GymIcons
+import com.evertrail.gymcoach.ui.components.GymMenuAction
+import com.evertrail.gymcoach.ui.components.GymOverflowButton
+import com.evertrail.gymcoach.ui.components.GymPrimaryButton
+import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.SectionHeader
+import com.evertrail.gymcoach.ui.components.StatusBanner
 import com.evertrail.gymcoach.ui.theme.GymColors
-import com.evertrail.gymcoach.ui.theme.GymTokens
-import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
 import java.util.Locale
 
+/**
+ * Body scan setup (clutter-free final): fixed header, silhouette
+ * framing guide, height first and prominent, quiet mode segmented
+ * control, privacy line, and a sticky thumb-zone footer — volt
+ * "Start scan" plus a quiet "Upload a video instead". The setup fits
+ * without scrolling on a typical phone; saved measurements, clip
+ * import and explanations sit below in the same scroll region so
+ * nothing is clipped on short screens or at large font scales.
+ *
+ * Honesty rules preserved: ratios are measured from the scan, cm
+ * values are scaled by the entered height, assumed segments and
+ * warnings are named, and the quality score is shown as recorded.
+ */
 @Composable
 fun BodyScanScreen(
     bodyProfile: BodyProfile?,
@@ -67,12 +109,18 @@ fun BodyScanScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val canRunFromClips = if (!splitScanMode) scanFullUri != null else (scanUpperUri != null && scanLowerUri != null)
+    val canRunFromClips = if (!splitScanMode) {
+        scanFullUri != null
+    } else {
+        scanUpperUri != null && scanLowerUri != null
+    }
     var showClipPicker by remember { mutableStateOf(false) }
     var showWhy by remember { mutableStateOf(false) }
 
     LaunchedEffect(scanFullUri, scanUpperUri, scanLowerUri, scanRunning) {
-        if (scanFullUri != null || scanUpperUri != null || scanLowerUri != null || scanRunning) {
+        if (scanFullUri != null || scanUpperUri != null ||
+            scanLowerUri != null || scanRunning
+        ) {
             showClipPicker = true
         }
     }
@@ -82,365 +130,398 @@ fun BodyScanScreen(
             .fillMaxSize()
             .background(GymColors.Background)
     ) {
-        // Contextual Header
-        Column(
+        // Fixed header: back, centered title, overflow for demoted actions.
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(GymColors.Surface)
                 .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .size(GymTokens.Size.MinTouchTarget)
+                    .clip(CircleShape)
+                    .clickable(onClick = onBack)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Back"
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    GymIconCircleButton(
-                        icon = GymIcons.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = onBack,
-                        size = 48.dp
-                    )
-                    Text(
-                        text = "One-Time Body Scan",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = GymColors.OnSurface
-                    )
-                }
-                TelemetryLabel(text = "Optional", color = GymTokens.Palette.Volt)
+                Icon(
+                    imageVector = GymIcons.ArrowBack,
+                    contentDescription = null,
+                    tint = GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
+                )
             }
-            HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+            Text(
+                text = "Body scan",
+                style = MaterialTheme.typography.titleLarge,
+                color = GymColors.OnSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            GymOverflowButton(
+                contentDescription = "Body scan options",
+                containerColor = GymColors.Background,
+                actions = buildList {
+                    add(
+                        GymMenuAction(
+                            label = "Why we ask",
+                            subtitle = if (showWhy) "Shown below" else null,
+                            onClick = { showWhy = !showWhy }
+                        )
+                    )
+                    add(
+                        GymMenuAction(
+                            label = "Skip for now",
+                            enabled = !scanRunning,
+                            onClick = onBack
+                        )
+                    )
+                    if (bodyProfile != null) {
+                        add(
+                            GymMenuAction(
+                                label = "Clear body profile",
+                                destructive = true,
+                                enabled = !scanRunning,
+                                onClick = onClearProfile
+                            )
+                        )
+                    }
+                }
+            )
         }
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = GymTokens.Spacing.ScreenPadding, vertical = 16.dp)
-                .navigationBarsPadding(),
+                .padding(horizontal = GymTokens.Spacing.ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Calm headline + privacy-first card (Stitch)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TelemetryLabel(text = "Optional calibration", color = GymTokens.Palette.Volt)
-                Text(
-                    text = "60 seconds, once. Better form checks forever.",
-                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                    color = GymColors.OnSurface
+            // Silhouette framing guide.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BodyScanSilhouetteCanvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(252.dp)
+                        .semantics {
+                            contentDescription = "Framing guide: stand inside the " +
+                                "corner marks, whole body in frame, arms relaxed."
+                        }
                 )
-            }
-            GymCard(containerColor = GymColors.SurfaceContainerLow) {
+                Text(
+                    text = if (splitScanMode) {
+                        "Upper clip: head to hips. Lower clip: hips to ankles. " +
+                            "Arms relaxed."
+                    } else {
+                        "Face front, then turn side-on. Whole body in frame, " +
+                            "arms relaxed."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Icon(
-                        imageVector = GymIcons.Lock,
-                        contentDescription = null,
-                        tint = GymTokens.Palette.Volt,
-                        modifier = Modifier.size(22.dp)
+                    StanceStep(
+                        step = "Step 1",
+                        title = if (splitScanMode) "Upper body" else "Face front",
+                        subtitle = if (splitScanMode) {
+                            "Head to hips, about 2 seconds"
+                        } else {
+                            "Arms relaxed at sides, about 2 seconds"
+                        },
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "Scan runs on-device. Stores bone-length ratios only — no photos or videos saved, never uploaded. Delete anytime.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GymColors.OnSurface
+                    StanceStep(
+                        step = "Step 2",
+                        title = if (splitScanMode) "Lower body" else "Turn side-on",
+                        subtitle = if (splitScanMode) {
+                            "Hips to ankles, about 2 seconds"
+                        } else {
+                            "Neutral standing profile, about 2 seconds"
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            // Mode Selector (Full Body 5s vs Small-Room Split)
+            // Height first and prominent: the scan needs it before
+            // anything else, and it scales every cm value.
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Height",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = heightText,
+                    onValueChange = onHeightChange,
+                    suffix = {
+                        Text(
+                            text = "cm",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    },
+                    supportingText = {
+                        Text(
+                            text = "Height calibrates your proportions for form " +
+                                "checks. Ratios are measured from your scan; cm " +
+                                "values are scaled by the height you enter."
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.displayMedium.tabular()
+                        .copy(color = GymColors.OnSurface),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = GymColors.Outline,
+                        unfocusedBorderColor = GymColors.Hairline,
+                        focusedContainerColor = GymColors.Background,
+                        unfocusedContainerColor = GymColors.Background,
+                        cursorColor = GymColors.OnSurface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                )
+            }
+
+            // Mode: quiet neutral segmented control, no volt.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(GymColors.SurfaceContainerLow)
-                    .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                    .background(GymColors.SurfaceContainer)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val modes = listOf(false to "Full Body (5s)", true to "Small-Room Split")
+                val modes = listOf(false to "Full body", true to "Small-room split")
                 modes.forEach { (isSplit, label) ->
                     val selected = splitScanMode == isSplit
-                    val bg by animateColorAsState(
-                        targetValue = if (selected) GymColors.Primary else Color.Transparent,
-                        animationSpec = tween(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange),
-                        label = "scanModeBg"
-                    )
-                    val fg by animateColorAsState(
-                        targetValue = if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
-                        animationSpec = tween(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange),
-                        label = "scanModeFg"
-                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = GymTokens.Size.MinTouchTarget)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(bg)
+                            .background(
+                                if (selected) {
+                                    GymColors.Raised
+                                } else {
+                                    GymColors.SurfaceContainer
+                                }
+                            )
                             .clickable(enabled = !scanRunning) { onModeChange(isSplit) }
-                            .semantics { role = Role.Tab; this.selected = selected }
+                            .semantics {
+                                role = Role.Tab
+                                this.selected = selected
+                            }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = fg
-                        )
-                    }
-                }
-            }
-
-            // 2-Step Stance Guide + Minimalist Vector Silhouette Canvas
-            GymCard(contentPadding = PaddingValues(0.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TelemetryLabel(text = "Pose sequence")
-                    Text(
-                        text = "2 steps",
-                        style = GymMono.Small,
-                        color = GymTokens.Palette.Volt
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(196.dp)
-                        .background(GymColors.SurfaceContainerLowest),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BodyScanSilhouetteCanvas(modifier = Modifier.fillMaxSize())
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StanceStepCard(
-                        step = "STEP 1",
-                        title = "Face front ~2s",
-                        subtitle = if (splitScanMode) "Upper clip: head to hips" else "Arms relaxed at sides",
-                        modifier = Modifier.weight(1f)
-                    )
-                    StanceStepCard(
-                        step = "STEP 2",
-                        title = "Turn sideways ~2s",
-                        subtitle = if (splitScanMode) "Lower clip: hips to ankles" else "Neutral standing profile",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Compact Height Field
-            OutlinedTextField(
-                value = heightText,
-                onValueChange = onHeightChange,
-                label = { Text("Your Height (cm)") },
-                supportingText = {
-                    Text("Ratios are measured from your scan; cm values are scaled by the height you enter.")
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                textStyle = GymMono.Medium.copy(color = GymColors.OnSurface),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Calibrated Proportions Preview Card
-            GymCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SectionHeader(title = "Measurements detected", modifier = Modifier.weight(1f))
-                    if (bodyProfile != null) {
-                        Text(
-                            text = "● Calibrated",
-                            style = GymMono.Small,
-                            color = GymTokens.Palette.Volt
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ProportionMetricTile(
-                        label = "Height",
-                        value = bodyProfile?.let { String.format(Locale.US, "%.0f cm", it.heightCm) }
-                            ?: heightText.toDoubleOrNull()?.let { String.format(Locale.US, "%.0f cm", it) }
-                            ?: "--",
-                        valueColor = GymColors.OnSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ProportionMetricTile(
-                        label = "Femur/Torso",
-                        value = bodyProfile?.let { String.format(Locale.US, "%.2f", it.thighToTorso) } ?: "--",
-                        valueColor = if (bodyProfile != null) GymColors.Primary else GymColors.OnSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(GymColors.SurfaceContainerLow)
-                        .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Camera Yaw Guard",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    Text(
-                        text = "±25°",
-                        style = GymMono.Medium,
-                        color = GymColors.OnSurface
-                    )
-                }
-                if (bodyProfile != null) {
-                    val prof = bodyProfile
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = if (prof.qualityScore.isFinite()) {
-                                "Scan quality: ${prof.qualityLabel} (${prof.qualityScore.toInt()}/100) · " +
-                                    "${prof.measuredCount}/${BodySegment.ALL.size} segments measured from scan"
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) {
+                                GymColors.OnSurface
                             } else {
-                                "Saved before scan-quality tracking; rescan to see measured vs estimated segments."
+                                GymColors.OnSurfaceVariant
                             },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Privacy, flat.
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = GymIcons.Lock,
+                    contentDescription = null,
+                    tint = GymColors.OnSurfaceVariant,
+                    modifier = Modifier.size(18.dp).padding(top = 2.dp)
+                )
+                Text(
+                    text = "Scan runs on-device. Ratios are measured from your " +
+                        "scan and stored only — no photos or videos saved, " +
+                        "never uploaded. Delete anytime.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
+
+            // Measurements only once a profile exists. Flat rows,
+            // quality score and assumed segments named as recorded.
+            if (bodyProfile != null) {
+                HorizontalDivider(color = GymColors.Hairline)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeader(
+                            title = "Measurements detected",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Calibrated",
                             style = MaterialTheme.typography.bodySmall,
                             color = GymColors.OnSurfaceVariant
                         )
-                        if (prof.assumedSegments.isNotEmpty()) {
-                            Text(
-                                text = "Estimated from average (not measured): " +
-                                    prof.assumedSegments.joinToString(", ") { BodySegment.label(it) },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GymColors.OnSurfaceVariant
+                    }
+                    FlatMeasureRow(
+                        label = "Height",
+                        value = String.format(
+                            Locale.US,
+                            "%.0f cm",
+                            bodyProfile.heightCm
+                        )
+                    )
+                    FlatMeasureRow(
+                        label = "Femur / torso ratio",
+                        value = String.format(Locale.US, "%.2f", bodyProfile.thighToTorso)
+                    )
+                    Text(
+                        text = if (bodyProfile.qualityScore.isFinite()) {
+                            "Scan quality: ${bodyProfile.qualityLabel} " +
+                                "(${bodyProfile.qualityScore.toInt()}/100) · " +
+                                "${bodyProfile.measuredCount}/${BodySegment.ALL.size} " +
+                                "segments measured from scan"
+                        } else {
+                            "Saved before scan-quality tracking; rescan to see " +
+                                "measured vs estimated segments."
+                        },
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = GymColors.OnSurfaceVariant
+                    )
+                    if (bodyProfile.assumedSegments.isNotEmpty()) {
+                        Text(
+                            text = "Estimated from average (not measured): " +
+                                bodyProfile.assumedSegments.joinToString(", ") {
+                                    BodySegment.label(it)
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                    bodyProfile.warnings
+                        .filterNot { it.startsWith("Estimated from average") }
+                        .forEach { warning ->
+                            StatusBanner(
+                                text = warning,
+                                tone = BannerTone.WARNING,
+                                icon = GymIcons.CustomTune
                             )
                         }
-                        prof.warnings
-                            .filterNot { it.startsWith("Estimated from average") }
-                            .forEach { warning ->
-                                StatusBanner(
-                                    text = warning,
-                                    tone = BannerTone.WARNING,
-                                    icon = GymIcons.CustomTune
-                                )
-                            }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = bodyProfile != null,
-                    enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
-                    exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
-                ) {
                     StatusBanner(
-                        text = "Segment lengths calibrate squat depth and hinge angles to your proportions. Squat & Lunge thresholds calibrated.",
+                        text = "Segment lengths calibrate squat depth and hinge " +
+                            "angles to your proportions. Squat & Lunge thresholds " +
+                            "calibrated.",
                         tone = BannerTone.NEUTRAL,
                         icon = GymIcons.CustomTune
                     )
                 }
             }
 
-            // Dual Stitch CTAs: Primary Start Body Scan (live camera) + Secondary Pick Scan Clip (gallery)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GymPrimaryButton(
-                    text = "Start Body Scan",
-                    icon = GymIcons.BodyScan,
-                    onClick = onStartLiveScan,
-                    enabled = !scanRunning,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                GymSecondaryButton(
-                    text = "Pick Scan Clip",
-                    icon = GymIcons.VideoLibrary,
-                    onClick = {
-                        if (!splitScanMode) {
-                            showClipPicker = true
-                            onPickFullClip()
-                        } else {
-                            showClipPicker = !showClipPicker
-                        }
-                    },
-                    enabled = !scanRunning,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Why we ask (expandable) + quiet skip
-            GymCard(
-                onClick = { showWhy = !showWhy },
-                containerColor = GymColors.SurfaceContainerLow
-            ) {
+            // Why we ask (expandable), flat.
+            Column {
+                HorizontalDivider(color = GymColors.Hairline)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showWhy = !showWhy }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (showWhy) {
+                                "Hide why we ask"
+                            } else {
+                                "Show why we ask"
+                            }
+                        }
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Why we ask",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = GymColors.OnSurface
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = GymColors.OnSurface,
+                        modifier = Modifier.weight(1f)
                     )
                     Icon(
-                        imageVector = if (showWhy) GymIcons.ChevronUp else GymIcons.ChevronDown,
-                        contentDescription = if (showWhy) "Collapse" else "Expand",
+                        imageVector = if (showWhy) {
+                            GymIcons.ChevronUp
+                        } else {
+                            GymIcons.ChevronDown
+                        },
+                        contentDescription = null,
                         tint = GymColors.OnSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
                 AnimatedVisibility(
                     visible = showWhy,
-                    enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
-                    exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                    enter = fadeIn(
+                        tween(GymMotion.SURFACE_ENTER_MS)
+                    ) + expandVertically(),
+                    exit = fadeOut(
+                        tween(GymMotion.SURFACE_EXIT_MS)
+                    ) + shrinkVertically()
                 ) {
                     Text(
-                        text = "Femur and torso proportions change what good depth and hinge angles look like for your body. Calibrating once keeps form thresholds honest for your build — no weight or body-fat judgement.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                }
-            }
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = onBack, enabled = !scanRunning) {
-                    Text(
-                        text = "Skip for now",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = GymColors.OnSurfaceVariant
+                        text = "Femur and torso proportions change what good depth " +
+                            "and hinge angles look like for your body. Calibrating " +
+                            "once keeps form thresholds honest for your build — " +
+                            "no weight or body-fat judgement.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 12.dp)
                     )
                 }
             }
 
-            // Animated gallery clip import section
+            // Gallery clip import, flat.
             AnimatedVisibility(
                 visible = showClipPicker,
-                enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
-                exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                enter = fadeIn(
+                    tween(GymMotion.SURFACE_ENTER_MS)
+                ) + expandVertically(),
+                exit = fadeOut(
+                    tween(GymMotion.SURFACE_EXIT_MS)
+                ) + shrinkVertically()
             ) {
-                GymCard(containerColor = GymColors.SurfaceContainerLow) {
-                    Text(
-                        text = "Import From Gallery",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = GymColors.OnSurface
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HorizontalDivider(color = GymColors.Hairline)
+                    SectionHeader(title = "Import from gallery")
                     if (!splitScanMode) {
                         GymSecondaryButton(
-                            text = if (scanFullUri == null) "Choose Full-Body Clip" else "Full-Body Clip ✓",
-                            icon = if (scanFullUri == null) GymIcons.VideoLibrary else GymIcons.CheckCircle,
+                            text = if (scanFullUri == null) {
+                                "Choose full-body clip"
+                            } else {
+                                "Full-body clip selected"
+                            },
+                            icon = if (scanFullUri == null) {
+                                GymIcons.VideoLibrary
+                            } else {
+                                GymIcons.CheckCircle
+                            },
                             onClick = onPickFullClip,
                             enabled = !scanRunning,
                             modifier = Modifier.fillMaxWidth()
@@ -448,16 +529,24 @@ fun BodyScanScreen(
                     } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             GymSecondaryButton(
-                                text = if (scanUpperUri == null) "Upper Clip" else "Upper ✓",
+                                text = if (scanUpperUri == null) {
+                                    "Upper clip"
+                                } else {
+                                    "Upper selected"
+                                },
                                 onClick = onPickUpperClip,
                                 enabled = !scanRunning,
                                 modifier = Modifier.weight(1f)
                             )
                             GymSecondaryButton(
-                                text = if (scanLowerUri == null) "Lower Clip" else "Lower ✓",
+                                text = if (scanLowerUri == null) {
+                                    "Lower clip"
+                                } else {
+                                    "Lower selected"
+                                },
                                 onClick = onPickLowerClip,
                                 enabled = !scanRunning,
                                 modifier = Modifier.weight(1f)
@@ -466,42 +555,39 @@ fun BodyScanScreen(
                     }
                     if (canRunFromClips) {
                         GymPrimaryButton(
-                            text = if (scanRunning) "Scanning..." else "Run Scan from Clip",
-                            icon = GymIcons.CheckCircle,
+                            text = if (scanRunning) "Scanning…" else "Run scan from clip",
                             onClick = onRunScanFromClips,
                             enabled = !scanRunning,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if (scanRunning) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape),
-                            color = GymColors.Primary,
-                            trackColor = GymColors.SurfaceContainerHighest
-                        )
-                    }
-                    if (scanStatus.isNotBlank()) {
-                        Text(
-                            text = scanStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                    }
                 }
             }
 
-            if (bodyProfile != null) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TextButton(
+                    onClick = onBack,
+                    enabled = !scanRunning,
+                    modifier = Modifier.heightIn(min = GymTokens.Size.MinTouchTarget)
+                ) {
+                    Text(
+                        text = "Skip for now",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = GymColors.OnSurfaceVariant
+                    )
+                }
+                if (bodyProfile != null) {
                     TextButton(
                         onClick = onClearProfile,
-                        enabled = !scanRunning
+                        enabled = !scanRunning,
+                        modifier = Modifier.heightIn(min = GymTokens.Size.MinTouchTarget)
                     ) {
                         Text(
-                            text = "Clear Body Profile",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Clear body profile",
+                            style = MaterialTheme.typography.labelLarge,
                             color = GymColors.OnErrorContainer
                         )
                     }
@@ -509,25 +595,88 @@ fun BodyScanScreen(
             }
             Spacer(Modifier.height(8.dp))
         }
+
+        // Sticky thumb-zone footer: one volt primary, one quiet alternative.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(GymColors.Background)
+                .navigationBarsPadding()
+                .padding(
+                    horizontal = GymTokens.Spacing.ScreenPadding,
+                    vertical = 12.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (scanRunning) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = GymColors.Primary,
+                    trackColor = GymColors.Raised
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (scanStatus.isNotBlank()) {
+                Text(
+                    text = scanStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+            GymPrimaryButton(
+                text = "Start scan",
+                onClick = onStartLiveScan,
+                enabled = !scanRunning,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+            )
+            TextButton(
+                onClick = {
+                    if (!splitScanMode) {
+                        showClipPicker = true
+                        onPickFullClip()
+                    } else {
+                        showClipPicker = !showClipPicker
+                    }
+                },
+                enabled = !scanRunning,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = GymTokens.Size.MinTouchTarget)
+            ) {
+                Text(
+                    text = "Upload a video instead",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun StanceStepCard(
+private fun StanceStep(
     step: String,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(GymColors.SurfaceContainerLow)
-            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        TelemetryLabel(text = step, color = GymTokens.Palette.Volt)
+        Text(
+            text = step,
+            style = MaterialTheme.typography.bodySmall,
+            color = GymColors.OnSurfaceVariant
+        )
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
@@ -535,88 +684,126 @@ private fun StanceStepCard(
         )
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             color = GymColors.OnSurfaceVariant
         )
     }
 }
 
 @Composable
-private fun ProportionMetricTile(
-    label: String,
-    value: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(GymColors.SurfaceContainerLow)
-            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+private fun FlatMeasureRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        TelemetryLabel(text = label)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = GymColors.OnSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
         Text(
             text = value,
-            style = GymTokens.Type.StatNumberCompact,
-            color = valueColor
+            style = MaterialTheme.typography.bodyLarge.tabular()
+                .copy(fontWeight = FontWeight.Medium),
+            color = GymColors.OnSurface,
+            maxLines = 1
         )
     }
 }
 
+/**
+ * Side-on silhouette inside muted corner brackets with a dashed
+ * ground line — the framing guide from the final design. Neutral
+ * strokes only; volt is reserved for the Start scan action.
+ */
 @Composable
 private fun BodyScanSilhouetteCanvas(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
+        val bracket = GymColors.Muted.copy(alpha = 0.7f)
+        val insetX = size.width * 0.16f
+        val insetY = size.height * 0.04f
+        val len = 22.dp.toPx()
+        val stroke = 2.dp.toPx()
+        // Corner brackets.
+        drawLine(bracket, Offset(insetX, insetY), Offset(insetX + len, insetY), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(insetX, insetY), Offset(insetX, insetY + len), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(size.width - insetX, insetY), Offset(size.width - insetX - len, insetY), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(size.width - insetX, insetY), Offset(size.width - insetX, insetY + len), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(insetX, size.height - insetY), Offset(insetX + len, size.height - insetY), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(insetX, size.height - insetY), Offset(insetX, size.height - insetY - len), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(size.width - insetX, size.height - insetY), Offset(size.width - insetX - len, size.height - insetY), stroke, StrokeCap.Round)
+        drawLine(bracket, Offset(size.width - insetX, size.height - insetY), Offset(size.width - insetX, size.height - insetY - len), stroke, StrokeCap.Round)
+
         val cx = size.width / 2f
-        val topY = size.height * 0.12f
-        val headR = size.height * 0.085f
-        val neckY = topY + headR * 2f + 4f
-        val shoY = neckY + size.height * 0.045f
-        val hipY = shoY + size.height * 0.25f
-        val kneeY = hipY + size.height * 0.18f
-        val ankY = kneeY + size.height * 0.18f
-        val shoHalf = size.width * 0.11f
-        val hipHalf = size.width * 0.068f
+        val groundY = size.height * 0.94f
+        val headR = size.height * 0.075f
+        val headCy = size.height * 0.16f
+        val neckY = headCy + headR
+        val shoulderY = neckY + size.height * 0.03f
+        val hipY = size.height * 0.52f
+        val kneeY = size.height * 0.73f
+        val ankleY = groundY - size.height * 0.015f
+        val halfTorso = size.width * 0.045f
 
-        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+        // Dashed ground line.
+        drawLine(
+            color = GymColors.Muted.copy(alpha = 0.6f),
+            start = Offset(cx - size.width * 0.18f, groundY),
+            end = Offset(cx + size.width * 0.18f, groundY),
+            strokeWidth = 1.5.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f)
+        )
 
-        listOf(topY, shoY, hipY, kneeY, ankY).forEach { y ->
-            drawLine(
-                color = GymColors.Primary.copy(alpha = 0.28f),
-                start = Offset(cx - size.width * 0.24f, y),
-                end = Offset(cx + size.width * 0.24f, y),
-                strokeWidth = 2f,
-                pathEffect = dash
+        val outline = GymColors.OnSurfaceVariant
+        val outlineStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+
+        // Head.
+        drawCircle(
+            color = outline,
+            radius = headR,
+            center = Offset(cx, headCy),
+            style = outlineStroke
+        )
+
+        // Side profile: back line down to the heel, front line down
+        // to the toes, joined at the foot.
+        val body = Path().apply {
+            moveTo(cx - halfTorso * 0.5f, neckY)
+            cubicTo(
+                cx - halfTorso, shoulderY,
+                cx - halfTorso, hipY - size.height * 0.10f,
+                cx - halfTorso * 0.8f, hipY
+            )
+            cubicTo(
+                cx - halfTorso * 0.7f, kneeY,
+                cx - halfTorso * 0.6f, ankleY - size.height * 0.06f,
+                cx - halfTorso * 0.5f, ankleY
+            )
+            lineTo(cx + halfTorso * 1.5f, ankleY)
+            cubicTo(
+                cx + halfTorso * 0.7f, ankleY - size.height * 0.04f,
+                cx + halfTorso * 0.6f, kneeY,
+                cx + halfTorso * 0.7f, hipY
+            )
+            cubicTo(
+                cx + halfTorso, hipY - size.height * 0.12f,
+                cx + halfTorso, shoulderY + size.height * 0.04f,
+                cx + halfTorso * 0.5f, neckY
             )
         }
+        drawPath(path = body, color = outline, style = outlineStroke)
 
-        drawCircle(color = GymColors.SurfaceContainerHighest, radius = headR, center = Offset(cx, topY + headR))
-        drawCircle(color = GymColors.OutlineVariant, radius = headR, center = Offset(cx, topY + headR), style = Stroke(width = 3f))
-        drawLine(GymColors.Outline, Offset(cx - shoHalf, shoY), Offset(cx + shoHalf, shoY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx - shoHalf, shoY), Offset(cx - hipHalf, hipY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx + shoHalf, shoY), Offset(cx + hipHalf, hipY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx - hipHalf, hipY), Offset(cx + hipHalf, hipY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx - hipHalf * 0.85f, hipY), Offset(cx - hipHalf * 0.72f, kneeY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx - hipHalf * 0.72f, kneeY), Offset(cx - hipHalf * 0.78f, ankY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx + hipHalf * 0.85f, hipY), Offset(cx + hipHalf * 0.72f, kneeY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx + hipHalf * 0.72f, kneeY), Offset(cx + hipHalf * 0.78f, ankY), 5f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx - shoHalf, shoY), Offset(cx - shoHalf - 16f, hipY + 10f), 4f, StrokeCap.Round)
-        drawLine(GymColors.Outline, Offset(cx + shoHalf, shoY), Offset(cx + shoHalf + 16f, hipY + 10f), 4f, StrokeCap.Round)
-
-        drawLine(GymColors.Primary, Offset(cx, topY), Offset(cx, ankY), 3.5f, StrokeCap.Round)
-        listOf(topY, shoY, hipY, kneeY, ankY).forEachIndexed { i, y ->
-            drawCircle(
-                color = GymColors.Primary,
-                radius = 7f,
-                center = Offset(cx, y)
-            )
-            drawCircle(
-                color = GymColors.SurfaceContainerLowest,
-                radius = 7f,
-                center = Offset(cx, y),
-                style = Stroke(width = 2f)
+        // Relaxed arm along the torso.
+        val arm = Path().apply {
+            moveTo(cx, shoulderY + size.height * 0.02f)
+            cubicTo(
+                cx - halfTorso * 0.2f, hipY - size.height * 0.14f,
+                cx - halfTorso * 0.1f, hipY - size.height * 0.05f,
+                cx, hipY + size.height * 0.02f
             )
         }
+        drawPath(path = arm, color = outline, style = outlineStroke)
     }
 }

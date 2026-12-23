@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.evertrail.gymcoach.BuildConfig
 import com.evertrail.gymcoach.llm.LlmCoachResponse
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
@@ -60,12 +62,14 @@ fun SetAnalysisScreen(
     onAskCoach: () -> Unit,
     onOpenProfileLab: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCheckAnotherSet: () -> Unit = onBack
 ) {
     val context = LocalContext.current
     val out = record.output
     val r = out.result
     val llmResp: LlmCoachResponse? = record.llmResp
+    val gate = rememberCoachGate(r.exercise)
     var snapIndex by remember(record.id) { mutableIntStateOf(0) }
     var expandedRepIdx by remember(record.id) { mutableIntStateOf(-1) }
     var notMeasuredExpanded by rememberSaveable(record.id) { mutableStateOf(false) }
@@ -77,63 +81,59 @@ fun SetAnalysisScreen(
         mutableStateOf(llmResp != null)
     }
 
-    val durationSec = remember(r.track.size, r.fps) {
-        if (r.fps > 0.1) (r.track.size / r.fps).toInt().coerceAtLeast(0) else 0
-    }
-    val durationFormatted = String.format(Locale.US, "%02d:%02d", durationSec / 60, durationSec % 60)
-
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(GymColors.Background)
     ) {
-        // Sticky header
-        Column(
+        // Fixed header: back, title, overflow (dev/AI actions demoted).
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(GymColors.Surface)
                 .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    GymIconCircleButton(
-                        icon = GymIcons.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = onBack,
-                        size = 48.dp
-                    )
-                    Column {
-                        Text(
-                            text = "Set Analysis",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = GymColors.OnSurface
-                        )
-                        Text(
-                            text = "${r.label} · ${record.sourceLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GymColors.OnSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            GymIconCircleButton(
+                icon = GymIcons.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack,
+                size = 48.dp,
+                containerColor = GymColors.Background
+            )
+            Text(
+                text = "${ExerciseDisplayNames.labelFor(r.exercise)} analysis",
+                style = MaterialTheme.typography.titleLarge,
+                color = GymColors.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            GymOverflowButton(
+                contentDescription = "More analysis options",
+                containerColor = GymColors.Background,
+                actions = buildList {
+                    add(GymMenuAction("Ask AI coach", onClick = { aiExpanded = true }))
+                    if (BuildConfig.DEBUG) {
+                        add(
+                            GymMenuAction("Copy JSON", onClick = {
+                                val cm = context.getSystemService(
+                                    Context.CLIPBOARD_SERVICE
+                                ) as ClipboardManager
+                                cm.setPrimaryClip(
+                                    ClipData.newPlainText("workout_json", out.jsonString)
+                                )
+                                Toast.makeText(
+                                    context,
+                                    "Copied JSON (${out.jsonString.length} chars)",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            })
                         )
                     }
                 }
-                Text(
-                    text = durationFormatted,
-                    style = GymMono.Small,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
-            HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+            )
         }
 
         // Scrollable report
@@ -141,127 +141,209 @@ fun SetAnalysisScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = GymTokens.Spacing.ScreenPadding, vertical = 16.dp)
-                .navigationBarsPadding(),
+                .padding(horizontal = GymTokens.Spacing.ScreenPadding, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Hero: score + one fix + not-measured, one surface.
-            GymCard(contentPadding = PaddingValues(GymTokens.Spacing.CardPadding)) {
+            // Skeleton evidence first: what the camera actually saw.
+            if (out.snapshots.isNotEmpty()) {
+                SkeletonAlignmentCard(
+                    snapshots = out.snapshots,
+                    track = r.track,
+                    fps = r.fps,
+                    snapIndex = snapIndex,
+                    onSnapIndexChange = { snapIndex = it }
+                )
+            }
+
+            // Verdict: one score, real gate qualifier, one fix.
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Form score",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = GymColors.OnSurfaceVariant
-                        )
-                        Text(
-                            text = "${r.label} — ${r.reps.size} reps",
-                            style = MaterialTheme.typography.headlineLarge.tabular(),
-                            color = GymColors.OnSurface
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    ScoreRing(
-                        score = r.summary.score,
-                        size = 104.dp,
-                        strokeWidth = 8.dp,
-                        showDenominator = true
+                    Text(
+                        text = r.summary.score?.toString() ?: "--",
+                        style = GymTokens.Type.StatNumber.copy(
+                            fontSize = 44.sp, lineHeight = 44.sp
+                        ).tabular(),
+                        color = GymColors.OnSurface
+                    )
+                    Text(
+                        text = "${coachGateQualifier(gate)} · ${r.reps.size} reps measured",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-
-                HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-
                 val fix = r.summary.fixFirst
                 if (fix != null) {
-                    StatusChip(status = GymStatus.WARN, label = "One fix first")
                     Text(
                         text = fix,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.Bold, lineHeight = 34.sp
+                        ),
                         color = GymColors.OnSurface
                     )
                     r.summary.repeated?.let { rep ->
                         Text(
                             text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
-                            style = GymMono.Small,
-                            color = GymColors.OnSurfaceVariant
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnWarningContainer
                         )
                     }
                 } else if (r.summary.score != null) {
-                    StatusChip(status = GymStatus.GOOD, label = "Clean set")
                     Text(
-                        text = "Clean form — all checks passed.",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = cleanSetText(gate, r.notMeasured.size),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.Bold, lineHeight = 34.sp
+                        ),
                         color = GymColors.OnSurface
                     )
                 }
+            }
 
-                // Not-measured honesty: one quiet line, expandable.
-                if (r.notMeasured.isEmpty()) {
+            // What was measured: at most three plain-language rows,
+            // worst first, averaged over the reps that measured them.
+            Column {
+                Text(
+                    text = "What was measured",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                val measuredRows = remember(r) {
+                    r.reps.flatMap { it.items }
+                        .filter { it.score != null }
+                        .groupBy { it.id }
+                        .map { (_, items) ->
+                            items.first().label to
+                                items.mapNotNull { it.score }.average()
+                        }
+                        .sortedBy { it.second }
+                        .take(3)
+                }
+                if (measuredRows.isEmpty()) {
                     Text(
-                        text = "All preset checks measured from this angle.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "No checks could be measured from this angle.",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant
                     )
-                } else {
-                    Column {
-                        Row(
+                }
+                measuredRows.forEach { (label, avgScore) ->
+                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = GymColors.OnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val barColor = when {
+                            avgScore >= 0.85 -> GymColors.Success
+                            avgScore >= 0.6 -> GymColors.Warning
+                            else -> GymColors.Error
+                        }
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable { notMeasuredExpanded = !notMeasuredExpanded }
-                                .semantics {
-                                    role = Role.Button
-                                    stateDescription =
-                                        if (notMeasuredExpanded) "Expanded" else "Collapsed"
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .width(96.dp)
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(GymColors.SurfaceContainerHighest)
                         ) {
-                            Text(
-                                text = "${r.notMeasured.size} check(s) not measured from this angle — we show what we cannot see",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GymColors.OnSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = if (notMeasuredExpanded) {
-                                    GymIcons.ChevronUp
-                                } else {
-                                    GymIcons.ChevronDown
-                                },
-                                contentDescription = if (notMeasuredExpanded) {
-                                    "Hide not-measured checks"
-                                } else {
-                                    "Show not-measured checks"
-                                },
-                                tint = GymColors.OnSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(avgScore.toFloat().coerceIn(0.04f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(barColor)
                             )
                         }
-                        AnimatedVisibility(
-                            visible = notMeasuredExpanded,
-                            enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
-                            exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                        Text(
+                            text = when {
+                                avgScore >= 0.85 -> "Good"
+                                avgScore >= 0.6 -> "Watch"
+                                else -> "Check"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = barColor,
+                            modifier = Modifier.width(52.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+            }
+
+            // Not-measured honesty: one quiet line, expandable.
+            if (r.notMeasured.isEmpty()) {
+                Text(
+                    text = "All preset checks measured from this angle.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant
+                )
+            } else {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { notMeasuredExpanded = !notMeasuredExpanded }
+                            .semantics {
+                                role = Role.Button
+                                stateDescription =
+                                    if (notMeasuredExpanded) "Expanded" else "Collapsed"
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${r.notMeasured.size} check(s) not measured from this " +
+                                "angle — we show what we cannot see",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (notMeasuredExpanded) {
+                                GymIcons.ChevronUp
+                            } else {
+                                GymIcons.ChevronDown
+                            },
+                            contentDescription = if (notMeasuredExpanded) {
+                                "Hide not-measured checks"
+                            } else {
+                                "Show not-measured checks"
+                            },
+                            tint = GymColors.OnSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = notMeasuredExpanded,
+                        enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
+                        exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(bottom = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                r.notMeasured.forEach { nm ->
-                                    Text(
-                                        text = "${nm.label}: ${nm.reason}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GymColors.OnSurfaceVariant
-                                    )
-                                }
+                            r.notMeasured.forEach { nm ->
+                                Text(
+                                    text = "${nm.label}: ${nm.reason}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GymColors.OnSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -279,17 +361,6 @@ fun SetAnalysisScreen(
                         )
                     }
                 }
-            }
-
-            // Skeleton replay (on-device evidence)
-            if (out.snapshots.isNotEmpty()) {
-                SkeletonAlignmentCard(
-                    snapshots = out.snapshots,
-                    track = r.track,
-                    fps = r.fps,
-                    snapIndex = snapIndex,
-                    onSnapIndexChange = { snapIndex = it }
-                )
             }
 
             // Folded sections: details, reps, AI.
@@ -332,7 +403,7 @@ fun SetAnalysisScreen(
                             color = if ((velLoss ?: 0.0) >= 20.0 || (trend ?: 0) <= -10) {
                                 GymColors.Warning
                             } else {
-                                GymColors.Primary
+                                GymColors.OnSurfaceVariant
                             }
                         )
                     }
@@ -354,12 +425,12 @@ fun SetAnalysisScreen(
                         Icon(
                             imageVector = GymIcons.Ruler,
                             contentDescription = null,
-                            tint = GymColors.Primary,
+                            tint = GymColors.OnSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = calibrationText,
-                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            style = MaterialTheme.typography.bodyMedium.tabular(),
                             color = GymColors.OnSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
@@ -398,8 +469,8 @@ fun SetAnalysisScreen(
                                     stateDescription =
                                         if (isExpanded) "Expanded" else "Collapsed"
                                 }
-                                .padding(vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -423,7 +494,7 @@ fun SetAnalysisScreen(
                                     style = GymTokens.Type.StatNumberCompact.tabular(),
                                     color = accent
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Icon(
                                     imageVector = if (isExpanded) {
                                         GymIcons.ChevronUp
@@ -440,8 +511,15 @@ fun SetAnalysisScreen(
                                 )
                             }
                             Text(
-                                text = rep.topFix ?: "Good rep — all checks passed",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = rep.topFix ?: if (
+                                    gate == com.evertrail.gymcoach.reference.StandardGate.A_CUE_READY &&
+                                    rep.items.none { it.passed == null }
+                                ) {
+                                    "Good rep — all checks passed"
+                                } else {
+                                    "Good rep — no faults flagged in the checks we could measure"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = if (rep.topFix != null) {
                                     GymColors.OnWarningContainer
                                 } else {
@@ -476,12 +554,12 @@ fun SetAnalysisScreen(
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                     modifier = Modifier.weight(1f)
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(7.dp)
+                                                            .size(8.dp)
                                                             .clip(CircleShape)
                                                             .background(itemColor)
                                                     )
@@ -539,7 +617,7 @@ fun SetAnalysisScreen(
                 ) {
                     if (deepseekKey.isBlank() && !hasEnvKey) {
                         Text(
-                            text = "Configure API key in Profile & Engine Lab",
+                            text = "Add your AI coach key in Profile",
                             style = MaterialTheme.typography.labelMedium,
                             color = GymColors.Primary,
                             modifier = Modifier
@@ -548,24 +626,26 @@ fun SetAnalysisScreen(
                                 .semantics { role = Role.Button }
                                 .padding(vertical = 12.dp)
                         )
-                        OutlinedTextField(
-                            value = deepseekKey,
-                            onValueChange = onDeepSeekKeyChange,
-                            label = { Text("DeepSeek API Key") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (BuildConfig.DEBUG) {
+                            OutlinedTextField(
+                                value = deepseekKey,
+                                onValueChange = onDeepSeekKeyChange,
+                                label = { Text("DeepSeek API Key") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         GymPrimaryButton(
-                            text = if (llmLoading) "Analyzing..." else "Ask AI Coach",
-                            icon = GymIcons.AiSparkle,
+                            text = if (llmLoading) "Analyzing..." else "Ask AI coach",
                             onClick = onAskCoach,
                             enabled = deepseekKey.isNotBlank() && !llmLoading,
                             modifier = Modifier.weight(1f)
                         )
+                        if (BuildConfig.DEBUG) {
                         GymSecondaryButton(
                             text = "Copy JSON",
                             icon = GymIcons.Copy,
@@ -583,27 +663,30 @@ fun SetAnalysisScreen(
                                 ).show()
                             }
                         )
+                        }
                     }
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "%.1f KB JSON",
-                            out.jsonString.toByteArray().size / 1024.0
-                        ),
-                        style = GymMono.XSmall,
-                        color = GymColors.OnSurfaceVariant
-                    )
+                    if (BuildConfig.DEBUG) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%.1f KB JSON",
+                                out.jsonString.toByteArray().size / 1024.0
+                            ),
+                            style = GymMono.XSmall,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
 
                     llmResp?.let { resp ->
                         val verified = resp.validationProblems.isEmpty() && !resp.usedFallback
                         val badgeText = when {
                             resp.usedFallback -> "Fallback template report (LLM unavailable)"
-                            verified -> "✓ All numbers verified"
-                            else -> "⚠ Validator flags: " +
+                            verified -> "All numbers verified"
+                            else -> "Validator flags: " +
                                 resp.validationProblems.joinToString("; ")
                         }
                         Text(
-                            text = "$badgeText · ${resp.latencyMs} ms",
+                            text = if (BuildConfig.DEBUG) "$badgeText · ${resp.latencyMs} ms" else badgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (verified) {
                                 GymColors.OnSuccessContainer
@@ -621,7 +704,7 @@ fun SetAnalysisScreen(
                             )
                         }
 
-                        cr.fixes.forEachIndexed { idx, fx ->
+                        cr.fixes.take(1).forEachIndexed { idx, fx ->
                             if (idx > 0) {
                                 HorizontalDivider(
                                     thickness = 1.dp,
@@ -630,30 +713,30 @@ fun SetAnalysisScreen(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "${idx + 1}. ${fx.title}",
+                                    text = fx.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = GymColors.OnSurface
                                 )
                                 if (fx.why.isNotBlank()) {
                                     Text(
                                         text = fx.why,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = GymColors.OnSurfaceVariant
                                     )
                                 }
                                 if (fx.cue.isNotBlank()) {
                                     Text(
                                         text = "Cue: ${fx.cue}",
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodyMedium
                                             .copy(fontWeight = FontWeight.SemiBold),
-                                        color = GymColors.Primary
+                                        color = GymColors.OnSurface
                                     )
                                 }
                                 if (fx.drill.isNotBlank()) {
                                     Text(
                                         text = "Drill: ${fx.drill}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GymColors.Secondary
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = GymColors.OnSurfaceVariant
                                     )
                                 }
                                 if (fx.evidence.isNotEmpty()) {
@@ -668,13 +751,27 @@ fun SetAnalysisScreen(
                             }
                         }
 
-                        if (cr.goodNews.isNotBlank()) {
-                            StatusBanner(
-                                text = cr.goodNews,
-                                title = "Good News",
-                                tone = BannerTone.SUCCESS,
-                                icon = GymIcons.CheckCircle
+                        if (cr.fixes.size > 1) {
+                            Text(
+                                text = "The coach noted ${cr.fixes.size - 1} more " +
+                                    "suggestion(s); start with the one fix above.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = GymColors.OnSurfaceVariant
                             )
+                        }
+                        if (cr.goodNews.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "What went well",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = GymColors.OnSurface
+                                )
+                                Text(
+                                    text = cr.goodNews,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GymColors.OnSurfaceVariant
+                                )
+                            }
                         }
 
                         // The AI's not-measured note stays as quiet text;
@@ -682,7 +779,7 @@ fun SetAnalysisScreen(
                         if (cr.notMeasuredNote.isNotBlank()) {
                             Text(
                                 text = "Not measured: ${cr.notMeasuredNote}",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = GymColors.OnSurfaceVariant
                             )
                         }
@@ -699,6 +796,21 @@ fun SetAnalysisScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+
+        // Sticky thumb-zone primary above the nav.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(GymColors.Background)
+                .navigationBarsPadding()
+                .padding(horizontal = GymTokens.Spacing.ScreenPadding, vertical = 12.dp)
+        ) {
+            GymPrimaryButton(
+                text = "Check another set",
+                onClick = onCheckAnotherSet,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            )
         }
     }
 }
@@ -722,13 +834,13 @@ private fun AnalysisExpandSection(
                     role = Role.Button
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
                 }
-                .padding(vertical = 10.dp),
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = title,
@@ -739,7 +851,7 @@ private fun AnalysisExpandSection(
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -759,8 +871,8 @@ private fun AnalysisExpandSection(
             exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
         ) {
             Column(
-                modifier = Modifier.padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content
             )
         }

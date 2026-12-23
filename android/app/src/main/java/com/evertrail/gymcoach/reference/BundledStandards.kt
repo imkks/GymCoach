@@ -74,6 +74,39 @@ object BundledStandards {
     fun byId(context: Context, id: String): BundledStandard? =
         load(context).firstOrNull { it.id == id }
 
+    /**
+     * Record for [baseExerciseId] matching the declared camera view.
+     * Per-view records are not interchangeable (V2 note above): an
+     * exact-view record wins even when another view's gate is better,
+     * and the caller scopes claims to that record's gate. When no
+     * exact-view record exists, the closest honest fallback is the
+     * best-gate primary-view record; [exactViewMatch] is then false so
+     * the caller labels the mismatch instead of faking a match.
+     */
+    data class StandardSelection(
+        val standard: BundledStandard,
+        val exactViewMatch: Boolean
+    )
+
+    fun selectForView(
+        standards: List<BundledStandard>,
+        baseExerciseId: String,
+        selectedView: String?
+    ): StandardSelection? {
+        val records = standards.filter { it.baseExerciseId == baseExerciseId }
+        if (records.isEmpty()) return null
+        val view = selectedView?.trim()?.lowercase()
+        val exact = view?.let { v ->
+            records.firstOrNull { it.cameraView.equals(v, ignoreCase = true) }
+        }
+        if (exact != null) return StandardSelection(exact, exactViewMatch = true)
+        val fallback = records.sortedWith(
+            compareBy<BundledStandard> { it.gate.ordinal }
+                .thenByDescending { it.isPrimaryView }
+        ).first()
+        return StandardSelection(fallback, exactViewMatch = view == null)
+    }
+
     fun parse(json: String): List<BundledStandard> {
         val exercises = JSONObject(json).getJSONArray("exercises")
         return List(exercises.length()) { i ->

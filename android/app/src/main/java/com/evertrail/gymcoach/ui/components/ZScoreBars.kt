@@ -12,8 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +29,6 @@ import com.evertrail.gymcoach.reference.TraitComparison
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymTokens
-import com.evertrail.gymcoach.ui.theme.tabular
 import java.util.Locale
 import kotlin.math.abs
 
@@ -70,28 +68,28 @@ fun StandardGateBadge(
             GymTokens.Palette.Volt
         )
         StandardGate.B_LIMITED -> Triple(
-            GymTokens.Palette.SurfaceHighest,
+            GymTokens.Palette.Raised,
             GymTokens.Palette.OnSurface,
-            GymTokens.Palette.NeutralAccent
+            GymTokens.Palette.Hairline
         )
         StandardGate.C_LIMITED -> Triple(
-            GymTokens.Palette.SurfaceHigh,
-            GymTokens.Palette.OnSurfaceVariant,
-            GymTokens.Palette.OutlineVariant
+            GymTokens.Palette.Surface,
+            GymTokens.Palette.Muted,
+            GymTokens.Palette.Hairline
         )
     }
     Box(
         modifier = modifier
-            .clip(CircleShape)
+            .clip(GymTokens.Shape.Tag)
             .background(background)
-            .border(1.dp, border, CircleShape)
+            .border(1.dp, border, GymTokens.Shape.Tag)
             .semantics { contentDescription = gate.plainDescription() }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = gate.plainLabel(),
-            style = GymMono.XSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = foreground,
             maxLines = 1
         )
@@ -99,82 +97,80 @@ fun StandardGateBadge(
 }
 
 /**
- * Set-median vs reference z-score bars for the top angle traits.
+ * Set-median vs reference comparison for the top angle traits, capped
+ * at three divider rows (not cards): the first row is the biggest
+ * difference, and that is the one fix that matters. Plain language
+ * leads; the z-score itself stays in the accessibility description,
+ * not on screen as a pill, and there is no RMS summary number.
  *
- * Bar length is |z|/3 capped at full; warning colour when the trait is
- * outside tolerance or |z| >= 2, success otherwise. The reference
- * p10–p90 envelope is shown as text when the standard carries it.
- * Tempo traits are excluded here (tempo is reported separately and is
- * suppressed entirely for standards whose tempo is an artefact).
+ * Bar length is |z|/3 capped at full. Bars are neutral; only a
+ * flagged trait (outside tolerance or |z| >= 2) takes the amber
+ * biomechanical warning color, and it is also labelled "flagged" in
+ * text so color is never the only cue. The reference p10–p90 range
+ * is shown as text when the standard carries it. Tempo traits are
+ * excluded here (tempo is reported separately and is suppressed
+ * entirely for standards whose tempo is an artefact).
  *
  * Renders nothing when no trait carries a z-score, so callers can fall
  * back to plain angle-diff bars for self-recorded templates.
+ * [rmsZScore] is accepted for call-site compatibility but no longer
+ * rendered; [maxTraits] is capped at 3.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ZScoreTraitBars(
     traits: List<TraitComparison>,
     modifier: Modifier = Modifier,
     rmsZScore: Double? = null,
-    maxTraits: Int = 5
+    maxTraits: Int = 3
 ) {
     val shown = remember(traits, maxTraits) {
         traits
             .filter { it.zScore != null && !it.joint.contains("tempo", ignoreCase = true) }
             .sortedByDescending { it.weight * abs(it.zScore ?: 0.0) }
-            .take(maxTraits)
+            .take(maxTraits.coerceIn(0, 3))
     }
     if (shown.isEmpty()) return
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "You vs reference (z-score)",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface,
-                modifier = Modifier.weight(1f)
-            )
-            if (rmsZScore != null) {
-                Text(
-                    text = String.format(Locale.US, "RMS z %.1f", rmsZScore),
-                    style = GymMono.Small,
-                    color = if (rmsZScore >= 2.0) GymColors.Warning else GymColors.Success
-                )
-            }
-        }
+    Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = "z near 0 = inside normal good-form variation. " +
-                "|z| of 2+ is unusual enough to flag.",
-            style = MaterialTheme.typography.bodySmall,
-            color = GymColors.OnSurfaceVariant
+            text = "You vs reference",
+            style = MaterialTheme.typography.titleMedium,
+            color = GymColors.OnSurface
         )
-        shown.forEach { trait ->
-            ZScoreTraitRow(trait)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "How far each angle sits from typical good form. " +
+                "Longer bar means a bigger difference.",
+            style = MaterialTheme.typography.bodySmall,
+            color = GymColors.Muted
+        )
+        shown.forEachIndexed { index, trait ->
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = GymColors.Hairline,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            ZScoreTraitRow(trait, biggest = index == 0)
         }
     }
 }
 
 @Composable
-private fun ZScoreTraitRow(trait: TraitComparison) {
+private fun ZScoreTraitRow(trait: TraitComparison, biggest: Boolean) {
     val z = trait.zScore ?: return
-    val warning = trait.outsideTolerance || abs(z) >= 2.0
-    val barColor = if (warning) GymColors.Warning else GymColors.Success
+    val flagged = trait.outsideTolerance || abs(z) >= 2.0
+    val barColor = if (flagged) GymColors.Warning else GymColors.OnSurfaceVariant
     val frac = (abs(z) / 3.0).toFloat().coerceIn(0.04f, 1f)
     val jointLabel = trait.joint
         .removeSuffix("_deg")
         .replace('_', ' ')
         .replaceFirstChar { it.uppercaseChar() }
     val phaseLabel = trait.phase.replace('_', ' ')
-    val envelope = if (trait.refP10Deg != null && trait.refP90Deg != null) {
+    val range = if (trait.refP10Deg != null && trait.refP90Deg != null) {
         String.format(
             Locale.US,
-            " · ref range %.0f–%.0f°",
+            " · typical range %.0f–%.0f°",
             trait.refP10Deg,
             trait.refP90Deg
         )
@@ -186,14 +182,12 @@ private fun ZScoreTraitRow(trait: TraitComparison) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(GymColors.SurfaceContainerLow)
-            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
             .semantics {
                 contentDescription = String.format(
                     Locale.US,
-                    "%s at %s: you %.0f degrees, reference %.0f degrees, " +
+                    "%s%s at %s: you %.0f degrees, reference %.0f degrees, " +
                         "difference %s%.0f degrees, z score %+.1f%s",
+                    if (biggest) "Biggest difference. " else "",
                     jointLabel,
                     phaseLabel,
                     trait.userMedianDeg,
@@ -201,63 +195,68 @@ private fun ZScoreTraitRow(trait: TraitComparison) {
                     sign,
                     trait.diffDeg,
                     z,
-                    if (warning) ", flagged" else ""
+                    if (flagged) ", flagged" else ""
                 )
             }
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        if (biggest) {
+            Text(
+                text = "Biggest difference",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.Muted,
+                maxLines = 1
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = String.format(
-                    Locale.US,
-                    "%s @ %s: %.0f° vs ref %.0f° (%s%.0f°)%s",
-                    jointLabel,
-                    phaseLabel,
-                    trait.userMedianDeg,
-                    trait.refMedianDeg,
-                    sign,
-                    trait.diffDeg,
-                    envelope
-                ),
-                style = MaterialTheme.typography.bodySmall.tabular(),
+                text = "$jointLabel at $phaseLabel",
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurface,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(GymColors.SurfaceContainerHigh)
-                    .border(1.dp, barColor, CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = String.format(Locale.US, "z = %+.1f", z),
-                    style = GymMono.XSmall,
-                    color = barColor,
-                    maxLines = 1
-                )
-            }
+            Text(
+                text = String.format(Locale.US, "%s%.0f° vs reference", sign, trait.diffDeg),
+                style = GymMono.Medium,
+                color = if (flagged) GymColors.Warning else GymColors.OnSurfaceVariant,
+                maxLines = 1
+            )
         }
+        Text(
+            text = String.format(
+                Locale.US,
+                "You %.0f° · reference %.0f°%s%s",
+                trait.userMedianDeg,
+                trait.refMedianDeg,
+                range,
+                if (flagged) " · flagged" else ""
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = GymColors.Muted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(GymColors.SurfaceContainerHighest)
+                .height(8.dp)
+                .clip(GymTokens.Shape.Tag)
+                .background(GymColors.Raised)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(frac)
                     .fillMaxHeight()
-                    .clip(CircleShape)
+                    .clip(GymTokens.Shape.Tag)
                     .background(barColor)
             )
         }

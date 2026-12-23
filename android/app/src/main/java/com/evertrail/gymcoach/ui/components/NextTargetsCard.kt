@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,14 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.domain.AdaptationAction
 import com.evertrail.gymcoach.domain.NextTarget
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -42,33 +40,30 @@ fun NextTargetsCard(
 ) {
     GymCard(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
     ) {
         Text(
             text = if (routineName.isNullOrBlank()) {
-                "NEXT TARGETS"
+                "Next targets"
             } else {
-                "NEXT TARGETS • ${routineName.uppercase()}"
+                "Next targets · $routineName"
             },
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = GymColors.Primary,
+            style = MaterialTheme.typography.titleMedium,
+            color = GymColors.OnSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
 
         if (targets.isEmpty()) {
             Text(
-                text = "Log a workout to unlock targets",
-                style = MaterialTheme.typography.titleMedium,
+                text = "No targets yet",
+                style = MaterialTheme.typography.bodyMedium,
                 color = GymColors.OnSurface
             )
             Text(
-                text = "Finish a session and GymCoach will prescribe your " +
-                    "next loads from your logged sets, effort and form — " +
-                    "no targets are guessed before there is history.",
+                text = "Finish a session and your next loads will be set " +
+                    "from your logged sets, effort and form. Nothing is " +
+                    "prescribed before there is history.",
                 style = MaterialTheme.typography.bodySmall,
                 color = GymColors.OnSurfaceVariant
             )
@@ -98,7 +93,7 @@ private fun NextTargetRow(target: NextTarget) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = target.exerciseName,
@@ -112,7 +107,7 @@ private fun NextTargetRow(target: NextTarget) {
         }
         Text(
             text = prescriptionLabel(target),
-            style = GymMono.Small,
+            style = GymMono.Medium,
             color = GymColors.OnSurface
         )
         if (target.rationale.isNotBlank()) {
@@ -150,16 +145,19 @@ private fun prescriptionLabel(target: NextTarget): String {
 
 @Composable
 private fun ActionChip(action: AdaptationAction) {
+    // Color only where the action changes the plan: Add (volt),
+    // Reduce/Deload (amber caution). Hold, Add a rep and Try
+    // variation are neutral — no emerald, no second lime.
     val (label, container, content, border) = when (action) {
         AdaptationAction.ADD_LOAD ->
-            ChipColors("Add load", GymColors.SuccessContainer,
-                GymColors.OnSuccessContainer, GymColors.Success)
-        AdaptationAction.ADD_REP ->
-            ChipColors("Add a rep", GymColors.PrimaryContainer,
+            ChipColors("Add load", GymColors.PrimaryContainer,
                 GymColors.OnPrimaryContainer, GymColors.Primary)
+        AdaptationAction.ADD_REP ->
+            ChipColors("Add a rep", GymColors.Raised,
+                GymColors.OnSurface, GymColors.Hairline)
         AdaptationAction.HOLD ->
-            ChipColors("Hold", GymColors.SurfaceContainerHigh,
-                GymColors.OnSurfaceVariant, GymColors.OutlineVariant)
+            ChipColors("Hold", GymColors.Raised,
+                GymColors.OnSurfaceVariant, GymColors.Hairline)
         AdaptationAction.REDUCE_LOAD ->
             ChipColors("Reduce load", GymColors.WarningContainer,
                 GymColors.OnWarningContainer, GymColors.Warning)
@@ -167,10 +165,10 @@ private fun ActionChip(action: AdaptationAction) {
             ChipColors("Deload", GymColors.WarningContainer,
                 GymColors.OnWarningContainer, GymColors.Warning)
         AdaptationAction.VARIATION ->
-            ChipColors("Try variation", GymColors.SecondaryContainer,
-                GymColors.OnSecondaryContainer, GymColors.Secondary)
+            ChipColors("Try variation", GymColors.Raised,
+                GymColors.OnSurface, GymColors.Hairline)
     }
-    // Display-only pill (not GymPillChip, which is a button): no click
+    // Display-only tag (not GymPillChip, which is a button): no click
     // target, so it does not announce as actionable.
     Text(
         text = label,
@@ -178,10 +176,10 @@ private fun ActionChip(action: AdaptationAction) {
         color = content,
         maxLines = 1,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(GymTokens.Shape.Tag)
             .background(container)
-            .border(1.dp, border, CircleShape)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .border(1.dp, border, GymTokens.Shape.Tag)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
     )
 }
 

@@ -25,27 +25,76 @@ class OnboardingLogicTest {
 
     @Test
     fun stepOrderAndNavigation() {
-        assertEquals(OnboardingStep.WELCOME, OnboardingStep.first)
-        assertEquals(8, OnboardingStep.total)
-        assertEquals(1, OnboardingStep.WELCOME.number)
-        assertEquals(8, OnboardingStep.CAMERA.number)
-        assertNull(OnboardingStep.WELCOME.previous())
+        // 6 steps: welcome folded into GOAL's header, units into BODY.
+        assertEquals(
+            listOf(
+                OnboardingStep.GOAL,
+                OnboardingStep.EXPERIENCE,
+                OnboardingStep.EQUIPMENT,
+                OnboardingStep.BODY,
+                OnboardingStep.ROUTINE,
+                OnboardingStep.CAMERA
+            ),
+            OnboardingStep.entries.toList()
+        )
+        assertEquals(OnboardingStep.GOAL, OnboardingStep.first)
+        assertEquals(6, OnboardingStep.total)
+        assertEquals(1, OnboardingStep.GOAL.number)
+        assertEquals(6, OnboardingStep.CAMERA.number)
+        assertNull(OnboardingStep.GOAL.previous())
         assertNull(OnboardingStep.CAMERA.next())
         assertTrue(OnboardingStep.CAMERA.isLast)
-        assertEquals(OnboardingStep.GOAL, OnboardingStep.WELCOME.next())
+        assertEquals(OnboardingStep.EXPERIENCE, OnboardingStep.GOAL.next())
+        // No standalone units step between equipment and body any more.
+        assertEquals(OnboardingStep.BODY, OnboardingStep.EQUIPMENT.next())
+        assertEquals(OnboardingStep.EQUIPMENT, OnboardingStep.BODY.previous())
         assertEquals(OnboardingStep.ROUTINE, OnboardingStep.CAMERA.previous())
+    }
+
+    @Test
+    fun backNavigationNeverTraps() {
+        // Every step's next/previous round-trips.
+        for (step in OnboardingStep.entries) {
+            step.next()?.let { assertEquals(step, it.previous()) }
+            step.previous()?.let { assertEquals(step, it.next()) }
+        }
+        // Walking forward with a valid draft visits each step exactly
+        // once and ends at the finish step.
+        val visited = mutableListOf<OnboardingStep>()
+        var step: OnboardingStep? = OnboardingStep.first
+        while (step != null) {
+            visited += step
+            if (OnboardingLogic.isFinishStep(step, fullDraft)) break
+            step = OnboardingLogic.advance(step, fullDraft)
+        }
+        assertEquals(OnboardingStep.entries.toList(), visited)
+        // Walking back from the last step reaches the first, then stops
+        // (previous() == null is what disables Back there, not a trap).
+        val walkedBack = mutableListOf<OnboardingStep>()
+        var back: OnboardingStep? = OnboardingStep.CAMERA
+        while (back != null) {
+            walkedBack += back
+            back = back.previous()
+        }
+        assertEquals(OnboardingStep.entries.reversed(), walkedBack)
+        assertNull(OnboardingStep.first.previous())
     }
 
     @Test
     fun choiceStepsRequireAPick() {
         val empty = OnboardingDraft()
-        assertTrue(OnboardingLogic.canContinue(OnboardingStep.WELCOME, empty))
         assertFalse(OnboardingLogic.canContinue(OnboardingStep.GOAL, empty))
         assertFalse(OnboardingLogic.canContinue(OnboardingStep.EXPERIENCE, empty))
         assertFalse(OnboardingLogic.canContinue(OnboardingStep.EQUIPMENT, empty))
-        // Units always has a value; optional steps never block.
-        assertTrue(OnboardingLogic.canContinue(OnboardingStep.UNITS, empty))
+        // Optional steps never block; the units toggle folded into BODY
+        // always has a value, so it cannot block that step by itself.
         assertTrue(OnboardingLogic.canContinue(OnboardingStep.BODY, empty))
+        assertTrue(
+            OnboardingLogic.canContinue(
+                OnboardingStep.BODY,
+                empty.copy(units = UnitSystem.LB)
+            )
+        )
         assertTrue(OnboardingLogic.canContinue(OnboardingStep.ROUTINE, empty))
         assertTrue(OnboardingLogic.canContinue(OnboardingStep.CAMERA, empty))
 
@@ -65,9 +114,81 @@ class OnboardingLogicTest {
             OnboardingStep.EXPERIENCE,
             OnboardingLogic.advance(OnboardingStep.GOAL, fullDraft)
         )
+        // Merged body step: invalid non-blank input holds the step,
+        // valid or blank input advances to the routine step.
+        assertEquals(
+            OnboardingStep.BODY,
+            OnboardingLogic.advance(
+                OnboardingStep.BODY,
+                fullDraft.copy(bodyweightText = "900")
+            )
+        )
+        assertEquals(
+            OnboardingStep.ROUTINE,
+            OnboardingLogic.advance(OnboardingStep.BODY, fullDraft)
+        )
+        assertEquals(
+            OnboardingStep.ROUTINE,
+            OnboardingLogic.advance(OnboardingStep.BODY, empty)
+        )
         assertNull(OnboardingLogic.advance(OnboardingStep.CAMERA, fullDraft))
         assertTrue(OnboardingLogic.isFinishStep(OnboardingStep.CAMERA, fullDraft))
-        assertFalse(OnboardingLogic.isFinishStep(OnboardingStep.ROUTINE, fullDraft))
+        // Finish is the camera step only, never an earlier Continue.
+        for (step in OnboardingStep.entries.dropLast(1)) {
+            assertFalse(
+                "unexpected finish step: $step",
+                OnboardingLogic.isFinishStep(step, fullDraft)
+            )
+        }
+        // Camera priming is optional: finishing with no picks at all
+        // (the skip-equivalent result) is still allowed from there.
+        assertTrue(OnboardingLogic.isFinishStep(OnboardingStep.CAMERA, empty))
+        assertNull(OnboardingLogic.advance(OnboardingStep.CAMERA, empty))
+    }
+
+    @Test
+    fun switchingUnitsOnBodyStepConvertsEnteredValues() {
+        val imperial = OnboardingLogic.withUnits(fullDraft, UnitSystem.LB)
+        assertEquals(UnitSystem.LB, imperial.units)
+        assertEquals("176.4", imperial.bodyweightText)
+        assertEquals("70.1", imperial.heightText)
+        // Same body, same persisted canonical values (within rounding).
+        assertEquals(80.0, OnboardingLogic.parseBodyweightKg(imperial)!!, 0.1)
+        assertEquals(178, OnboardingLogic.parseHeightCm(imperial))
+        assertTrue(OnboardingLogic.canContinue(OnboardingStep.BODY, imperial))
+        val imperialResult = OnboardingLogic.toResult(imperial)
+        assertEquals(UnitSystem.LB, imperialResult.units)
+        assertEquals(80.0, imperialResult.bodyweightKg!!, 0.1)
+        assertEquals(178, imperialResult.heightCm)
+
+        // Toggling back restores the metric entry.
+        val metricAgain = OnboardingLogic.withUnits(imperial, UnitSystem.KG)
+        assertEquals("80", metricAgain.bodyweightText)
+        assertEquals("178", metricAgain.heightText)
+        assertEquals(80.0, OnboardingLogic.parseBodyweightKg(metricAgain)!!, 0.1)
+        assertEquals(178, OnboardingLogic.parseHeightCm(metricAgain))
+
+        // Blank stays blank (still skippable), same-unit is a no-op.
+        val blank = OnboardingLogic.withUnits(OnboardingDraft(), UnitSystem.LB)
+        assertEquals("", blank.bodyweightText)
+        assertEquals("", blank.heightText)
+        assertTrue(OnboardingLogic.canContinue(OnboardingStep.BODY, blank))
+        assertEquals(fullDraft, OnboardingLogic.withUnits(fullDraft, UnitSystem.KG))
+
+        // Unparseable text is carried over and re-judged in the new
+        // units: it blocks Continue until fixed or cleared.
+        val garbage = OnboardingLogic.withUnits(
+            fullDraft.copy(bodyweightText = "abc"),
+            UnitSystem.LB
+        )
+        assertEquals("abc", garbage.bodyweightText)
+        assertFalse(OnboardingLogic.canContinue(OnboardingStep.BODY, garbage))
+        assertTrue(
+            OnboardingLogic.canContinue(
+                OnboardingStep.BODY,
+                garbage.copy(bodyweightText = "")
+            )
+        )
     }
 
     @Test
@@ -200,7 +321,8 @@ class OnboardingLogicTest {
 
     @Test
     fun toResultDropsInvalidOptionalsAndUnknownRoutine() {
-        // Skip-from-welcome: everything optional stays null, units default.
+        // Skip from the first step: everything optional stays null,
+        // units keep their KG default — persisted fields unchanged.
         val skipped = OnboardingLogic.toResult(OnboardingDraft())
         assertNull(skipped.goal)
         assertNull(skipped.experience)

@@ -47,14 +47,14 @@ fun EmptyState(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(28.dp)
+                tint = GymColors.Muted,
+                modifier = Modifier.size(24.dp)
             )
         }
         Text(
@@ -65,12 +65,12 @@ fun EmptyState(
         )
         Text(
             text = body,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = GymColors.OnSurfaceVariant,
             textAlign = TextAlign.Center
         )
         if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             GymPrimaryButton(
                 text = actionLabel,
                 onClick = onAction

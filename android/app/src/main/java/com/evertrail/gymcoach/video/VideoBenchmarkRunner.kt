@@ -19,14 +19,25 @@ import com.evertrail.gymcoach.pose.ModelDownloader
 import com.evertrail.gymcoach.pose.PoseBackend
 import com.evertrail.gymcoach.pose.RtmPoseOnnxBackend
 import com.evertrail.gymcoach.profile.BodyProfile
+import com.evertrail.gymcoach.reference.BundledStandards
 import com.evertrail.gymcoach.reference.DtwAligner
 import com.evertrail.gymcoach.reference.DtwAnalysisResult
 import com.evertrail.gymcoach.reference.ReferenceTemplate
+import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.reference.StandardRepCounter
+import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.trainer.CameraViews
+import com.evertrail.gymcoach.trainer.NotMeasuredItem
 import com.evertrail.gymcoach.trainer.PoseTrack
+import com.evertrail.gymcoach.trainer.Rep
+import com.evertrail.gymcoach.trainer.ScoredItem
+import com.evertrail.gymcoach.trainer.ScoredRep
+import com.evertrail.gymcoach.trainer.SetSummary
 import com.evertrail.gymcoach.trainer.TrainingStyle
 import com.evertrail.gymcoach.trainer.VideoMeta
 import com.evertrail.gymcoach.trainer.WorkoutAnalyzer
 import com.evertrail.gymcoach.trainer.WorkoutResult
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -465,6 +476,13 @@ object VideoBenchmarkRunner {
         context, videoUri, backendKind, accelMode, maxDimension, keepSnapshots = false, onProgress = onProgress
     ).track
 
+    /**
+     * Preset (trainer) video analysis. [selectedView]/[analysisType]
+     * are the Analyze-a-video setup selections: the view selects the
+     * matching preset variant where one exists and the scope withholds
+     * score/cues beyond what was asked for (see [WorkoutAnalyzer]).
+     * Both null = legacy/auto-detect run, unchanged.
+     */
     suspend fun run(
         context: Context,
         videoUri: Uri,
@@ -477,6 +495,10 @@ object VideoBenchmarkRunner {
         profile: BodyProfile? = null,
         targetMaxFps: Double = 30.0,
         trainingStyle: TrainingStyle = TrainingStyle.BALANCED,
+        selectedView: String? = null,
+        analysisType: String? = null,
+        scopeNote: String? = null,
+        requestedAnalysisType: String? = null,
         onProgress: (String, Float) -> Unit
     ): WorkoutRunOutput {
         val tStart = System.nanoTime()
@@ -493,7 +515,11 @@ object VideoBenchmarkRunner {
                 exerciseOverride = exercise,
                 overridesJson = overridesJson,
                 profile = profile,
-                trainingStyle = trainingStyle
+                trainingStyle = trainingStyle,
+                selectedView = selectedView,
+                analysisType = analysisType,
+                scopeNote = scopeNote,
+                requestedAnalysisType = requestedAnalysisType
             )
             val jsonStr = result.toJson().toString(2)
             val mathNs = System.nanoTime() - tm0
@@ -557,5 +583,449 @@ object VideoBenchmarkRunner {
             postProgress(onProgress, "Done!", 1.0f)
             CustomWorkoutOutput(bench, dtw, jsonStr, ext.snapshots)
         }
+    }
+
+    /**
+     * Standards comparison for a catalog exercise with no trainer
+     * preset, driven by the Analyze-a-video selections: the declared
+     * [selectedView] picks the per-view standard record for
+     * [standardBaseId] (exact view wins; otherwise closest record with
+     * the mismatch labelled), and [analysisType] scopes the claims to
+     * what that record's audit gate supports:
+     * - full: only gate A earns score + fix-first cue; a thinner
+     *   record downgrades the run to range-and-tempo, labelled.
+     * - range_tempo: range differences vs reference (worded as
+     *   differences, not faults) plus tempo unless the record
+     *   suppresses tempo / is gate C; never a form score or cue.
+     * - count_reps: rep count only (StandardRepCounter honesty
+     *   gating), no score, cues, or form metrics.
+     *
+     * Returns the same [WorkoutRunOutput] shape as the preset path so
+     * the result screen, persistence, and form history work unchanged.
+     */
+    suspend fun runStandardComparison(
+        context: Context,
+        videoUri: Uri,
+        heightCm: Double,
+        catalogSlug: String,
+        exerciseLabel: String,
+        standardBaseId: String,
+        selectedView: String?,
+        analysisType: String?,
+        backendKind: BackendKind,
+        accelMode: AccelMode,
+        maxDimension: Int = 720,
+        profile: BodyProfile? = null,
+        targetMaxFps: Double = 30.0,
+        onProgress: (String, Float) -> Unit
+    ): WorkoutRunOutput {
+        val tStart = System.nanoTime()
+        val declaredView = CameraViews.normalize(selectedView)
+        val selection = withContext(Dispatchers.IO) {
+            BundledStandards.selectForView(
+                BundledStandards.load(context.applicationContext),
+                standardBaseId,
+                declaredView
+            )
+        } ?: throw IllegalArgumentException(
+            "No reference standard is linked to $exerciseLabel yet, " +
+                "so camera analysis is not available for it."
+        )
+        val standard = selection.standard
+        val ext = extractInternal(
+            context, videoUri, backendKind, accelMode, maxDimension,
+            keepSnapshots = true, targetMaxFps = targetMaxFps,
+            onProgress = onProgress
+        )
+        postProgress(onProgress, "Comparing against the reference standard...", 0.97f)
+        return withContext(Dispatchers.Default) {
+            val tm0 = System.nanoTime()
+            val dtw = DtwAligner.analyzeAgainstTemplate(
+                raw = ext.track,
+                template = standard.template,
+                heightCm = heightCm,
+                profile = profile
+            )
+            val result = standardResult(
+                dtw = dtw,
+                catalogSlug = catalogSlug,
+                exerciseLabel = exerciseLabel,
+                standard = standard,
+                exactViewMatch = selection.exactViewMatch,
+                declaredView = declaredView,
+                requestedScope = AnalysisTypes.normalize(analysisType)
+                    ?: AnalysisTypes.RANGE_TEMPO,
+                heightCm = heightCm
+            )
+            val jsonStr = scopedStandardJson(dtw, result)
+            val mathNs = System.nanoTime() - tm0
+            val totalNs = System.nanoTime() - tStart
+            val bench = BenchmarkMetrics(
+                backendLabel = backendKind.label,
+                activeAccel = ext.activeAccel,
+                framesProcessed = ext.track.size,
+                videoWidth = ext.track.meta.width,
+                videoHeight = ext.track.meta.height,
+                decodeMs = ext.decodeMs,
+                poseMs = ext.poseMs,
+                mathMs = mathNs / 1_000_000,
+                totalMs = totalNs / 1_000_000
+            )
+            postProgress(onProgress, "Done!", 1.0f)
+            WorkoutRunOutput(bench, result, jsonStr, ext.snapshots)
+        }
+    }
+
+    private fun gateLetter(gate: StandardGate): String = when (gate) {
+        StandardGate.A_CUE_READY -> "A"
+        StandardGate.B_LIMITED -> "B"
+        StandardGate.C_LIMITED -> "C"
+    }
+
+    private fun prettyJoint(joint: String): String =
+        joint.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+
+    /** DTW comparison -> scoped [WorkoutResult]; see [runStandardComparison]. */
+    internal fun standardResult(
+        dtw: DtwAnalysisResult,
+        catalogSlug: String,
+        exerciseLabel: String,
+        standard: com.evertrail.gymcoach.reference.BundledStandard,
+        exactViewMatch: Boolean,
+        declaredView: String?,
+        requestedScope: String,
+        heightCm: Double
+    ): WorkoutResult {
+        val gate = standard.gate
+        val effectiveScope = if (
+            requestedScope == AnalysisTypes.FULL &&
+            gate != StandardGate.A_CUE_READY
+        ) {
+            AnalysisTypes.RANGE_TEMPO
+        } else {
+            requestedScope
+        }
+        val tempoAllowed = !standard.suppressTempo &&
+            gate != StandardGate.C_LIMITED
+        val fps = dtw.track.meta.fps
+
+        val warnings = dtw.warnings.toMutableList()
+        if (declaredView != null && !exactViewMatch) {
+            warnings.add(
+                0,
+                "You selected a $declaredView view, but no $declaredView-view " +
+                    "reference exists for $exerciseLabel. The closest record " +
+                    "(${standard.cameraView} view, gate ${gateLetter(gate)}) was " +
+                    "used — treat the comparison as approximate and re-film " +
+                    "from the ${standard.cameraView} for a matched check."
+            )
+        }
+        if (effectiveScope != requestedScope) {
+            warnings.add(
+                0,
+                "Full form check needs a gate-A reference; the " +
+                    "${standard.cameraView}-view reference for $exerciseLabel is " +
+                    "gate ${gateLetter(gate)}, so this run was scoped to range " +
+                    "and tempo only — no full form score or cue."
+            )
+        }
+        when (effectiveScope) {
+            AnalysisTypes.COUNT_REPS -> warnings.add(
+                0,
+                "Rep count only (${declaredView ?: dtw.view} view): " +
+                    (dtw.repCount?.let { StandardRepCounter.describe(it) }
+                        ?: "${dtw.reps.size} reps detected") +
+                    ". No form score or cues were produced."
+            )
+            AnalysisTypes.RANGE_TEMPO -> {
+                warnings.add(
+                    0,
+                    "Range${if (tempoAllowed) " and tempo" else ""} only " +
+                        "(${declaredView ?: dtw.view} view, gate " +
+                        "${gateLetter(gate)} reference): differences from the " +
+                        "reference are shown as differences, not faults. This " +
+                        "is not a full form check and no form score is shown." +
+                        if (!tempoAllowed) {
+                            " Tempo is not claimed from this reference."
+                        } else {
+                            ""
+                        }
+                )
+                // Largest range differences, plain wording (the scoped
+                // claim itself, visible without expanding anything).
+                val topDiffs = dtw.reps.flatMap { it.keyDiffs }
+                    .groupBy { "${it.joint}_${it.phase}" }
+                    .values
+                    .map { group -> group.maxBy { kotlin.math.abs(it.diffDeg) } }
+                    .sortedByDescending { kotlin.math.abs(it.diffDeg) }
+                    .take(3)
+                if (topDiffs.isNotEmpty()) {
+                    warnings.add(
+                        "Range vs reference: " + topDiffs.joinToString("; ") { kd ->
+                            val sign = if (kd.diffDeg >= 0) "+" else ""
+                            "${prettyJoint(kd.joint)} at ${kd.phase.replace('_', ' ')} " +
+                                String.format(
+                                    Locale.US, "%.0f° vs ref %.0f° (%s%.0f°)",
+                                    kd.userDeg, kd.refDeg, sign, kd.diffDeg
+                                )
+                        } + "."
+                    )
+                }
+                if (tempoAllowed && dtw.reps.isNotEmpty()) {
+                    warnings.add(
+                        String.format(
+                            Locale.US,
+                            "Tempo vs reference: you %.1fs up / %.1fs down · " +
+                                "reference %.1fs up / %.1fs down.",
+                            dtw.reps.map { it.liftS }.average(),
+                            dtw.reps.map { it.lowerS }.average(),
+                            standard.template.avgLiftS,
+                            standard.template.avgLowerS
+                        )
+                    )
+                }
+            }
+            else -> Unit // full, gate A: score + cue below
+        }
+
+        val tol = standard.template.toleranceDeg
+        val reps = dtw.reps.map { r ->
+            val t0 = (r.startS * fps).roundToInt().coerceAtLeast(0)
+            val t1 = (r.endS * fps).roundToInt().coerceAtLeast(t0)
+            val tMid = (t0 + t1) / 2
+            val items = when (effectiveScope) {
+                AnalysisTypes.COUNT_REPS -> emptyList()
+                AnalysisTypes.FULL -> r.keyDiffs.map { kd ->
+                    val excess = max(
+                        0.0,
+                        kotlin.math.abs(kd.diffDeg) - tol
+                    )
+                    ScoredItem(
+                        id = "${kd.joint}_${kd.phase}",
+                        label = "${prettyJoint(kd.joint)} at " +
+                            kd.phase.replace('_', ' '),
+                        at = kd.phase,
+                        value = kd.userDeg,
+                        score = (1.0 - (excess / 30.0).coerceIn(0.0, 1.0)),
+                        passed = !kd.outsideTolerance,
+                        weight = kd.weight,
+                        fix = if (kd.outsideTolerance) {
+                            val sign = if (kd.diffDeg >= 0) "+" else ""
+                            String.format(
+                                Locale.US,
+                                "At %s: %s %.0f° vs ref %.0f° (%s%.0f°)",
+                                kd.phase.replace('_', ' '),
+                                prettyJoint(kd.joint).lowercase(Locale.US),
+                                kd.userDeg, kd.refDeg, sign, kd.diffDeg
+                            )
+                        } else {
+                            null
+                        }
+                    )
+                }
+                else -> r.keyDiffs.map { kd ->
+                    // Range difference only: value vs reference, no
+                    // pass/fail, score, or fault wording (gate B/C).
+                    ScoredItem(
+                        id = "${kd.joint}_${kd.phase}",
+                        label = "${prettyJoint(kd.joint)} at " +
+                            "${kd.phase.replace('_', ' ')} " +
+                            String.format(Locale.US, "(ref %.0f°)", kd.refDeg),
+                        at = kd.phase,
+                        value = kd.userDeg,
+                        score = null,
+                        passed = null,
+                        weight = kd.weight,
+                        fix = null
+                    )
+                }
+            }
+            val metrics = when (effectiveScope) {
+                AnalysisTypes.COUNT_REPS -> emptyMap()
+                else -> buildMap {
+                    if (tempoAllowed || effectiveScope == AnalysisTypes.FULL) {
+                        put("lift_s", r.liftS)
+                        put("lower_s", r.lowerS)
+                        put("tempo_lift_ratio", r.tempoLiftRatio)
+                        put("tempo_lower_ratio", r.tempoLowerRatio)
+                    }
+                    if (effectiveScope == AnalysisTypes.FULL) {
+                        put("dtw_mean_error_deg", r.dtwMeanErrorDeg)
+                    }
+                    r.keyDiffs.forEach { kd ->
+                        put("${kd.joint}_${kd.phase}_deg", kd.userDeg)
+                        put("${kd.joint}_${kd.phase}_diff_deg", kd.diffDeg)
+                    }
+                }
+            }
+            ScoredRep(
+                rep = Rep(
+                    t0 = t0, tMid = tMid, t1 = t1,
+                    start = standard.template.start,
+                    holdLo = tMid, holdHi = tMid, e0 = t0, e1 = t1
+                ),
+                metrics = metrics,
+                items = items,
+                score = if (effectiveScope == AnalysisTypes.FULL) r.score else null,
+                topFix = if (effectiveScope == AnalysisTypes.FULL) r.topFix else null,
+                topItem = null
+            )
+        }
+
+        val summary = if (effectiveScope == AnalysisTypes.FULL) {
+            val scores = reps.mapNotNull { it.score }
+            SetSummary(
+                score = dtw.setScore,
+                repeated = null,
+                nReps = reps.size,
+                bestRep = reps.indices.filter { reps[it].score != null }
+                    .maxByOrNull { reps[it].score!! }?.plus(1),
+                worstRep = reps.indices.filter { reps[it].score != null }
+                    .minByOrNull { reps[it].score!! }?.plus(1),
+                fixFirst = dtw.topRepeatedFix,
+                scoreTrendDelta = if (scores.size >= 2) {
+                    scores.last() - scores.first()
+                } else {
+                    null
+                }
+            )
+        } else {
+            SetSummary(
+                score = null, repeated = null, nReps = reps.size,
+                bestRep = null, worstRep = null, fixFirst = null
+            )
+        }
+
+        val notMeasured = dtw.notMeasured.toMutableList()
+        when (effectiveScope) {
+            AnalysisTypes.COUNT_REPS -> notMeasured.add(
+                NotMeasuredItem(
+                    "form_checks", "Form checks",
+                    "Not checked — this was a rep-count-only analysis"
+                )
+            )
+            AnalysisTypes.RANGE_TEMPO -> {
+                notMeasured.add(
+                    NotMeasuredItem(
+                        "form_score", "Full form score and cue",
+                        "Not claimed — gate ${gateLetter(gate)} reference " +
+                            "supports range${if (tempoAllowed) " and tempo" else ""} only"
+                    )
+                )
+                if (!tempoAllowed) {
+                    notMeasured.add(
+                        NotMeasuredItem(
+                            "tempo", "Tempo",
+                            "Not claimed from this reference"
+                        )
+                    )
+                }
+            }
+            else -> Unit
+        }
+
+        return WorkoutResult(
+            exercise = catalogSlug,
+            label = exerciseLabel.uppercase(Locale.US),
+            view = dtw.view,
+            side = dtw.side,
+            calibration = dtw.calibration
+                ?: com.evertrail.gymcoach.trainer.Calibration(
+                    cmPerPx = 0.0, floorY = 0.0, heightPx = 0.0,
+                    heightCm = heightCm, nFrames = dtw.track.size,
+                    method = "reference_dtw"
+                ),
+            reps = reps,
+            summary = summary,
+            warnings = warnings,
+            fps = fps,
+            track = dtw.track,
+            notMeasured = notMeasured,
+            angleMode = dtw.angleMode,
+            cameraYawErrorDeg = dtw.cameraYawErrorDeg,
+            profileUsed = dtw.profileUsed,
+            analysisType = effectiveScope,
+            requestedAnalysisType = requestedScope
+                .takeIf { it != effectiveScope },
+            selectedView = declaredView,
+            standardId = standard.id,
+            standardGate = gateLetter(gate)
+        )
+    }
+
+    /**
+     * DTW JSON with the scope applied: scoped runs carry no set/rep
+     * score, cue, z-score, or fault flags for any consumer (persistence
+     * or the LLM coach) to present as a full form check.
+     */
+    private fun scopedStandardJson(
+        dtw: DtwAnalysisResult,
+        result: WorkoutResult
+    ): String {
+        val json = dtw.toJson()
+        json.put("exercise", result.exercise)
+        json.put("analysis_type", result.analysisType ?: JSONObject.NULL)
+        json.put(
+            "requested_analysis_type",
+            result.requestedAnalysisType ?: JSONObject.NULL
+        )
+        json.put("selected_view", result.selectedView ?: JSONObject.NULL)
+        json.put("standard_id", result.standardId ?: JSONObject.NULL)
+        json.put("standard_gate", result.standardGate ?: JSONObject.NULL)
+        json.put(
+            "warnings",
+            org.json.JSONArray().apply { result.warnings.forEach { put(it) } }
+        )
+        if (result.analysisType != AnalysisTypes.FULL) {
+            val set = json.optJSONObject("set")
+            set?.put("score", JSONObject.NULL)
+            set?.put("fix_first", JSONObject.NULL)
+            set?.put("rms_z_score", JSONObject.NULL)
+            val repsArr = json.optJSONArray("reps")
+            if (repsArr != null) {
+                for (i in 0 until repsArr.length()) {
+                    val rep = repsArr.optJSONObject(i) ?: continue
+                    rep.put("score", JSONObject.NULL)
+                    rep.put("top_fix", JSONObject.NULL)
+                    if (result.analysisType == AnalysisTypes.COUNT_REPS) {
+                        rep.put("metrics", JSONObject())
+                        rep.put("checklist", org.json.JSONArray())
+                        rep.put("key_diffs", org.json.JSONArray())
+                    } else {
+                        // Range differences stay; fault/z claims go.
+                        val diffs = rep.optJSONArray("key_diffs")
+                        if (diffs != null) {
+                            for (j in 0 until diffs.length()) {
+                                val kd = diffs.optJSONObject(j) ?: continue
+                                kd.put("z_score", JSONObject.NULL)
+                                kd.put("outside_tolerance", JSONObject.NULL)
+                                kd.put("outside_p10_p90", JSONObject.NULL)
+                            }
+                        }
+                        val checklist = rep.optJSONArray("checklist")
+                        if (checklist != null) {
+                            for (j in 0 until checklist.length()) {
+                                checklist.optJSONObject(j)
+                                    ?.put("passed", JSONObject.NULL)
+                            }
+                        }
+                    }
+                }
+            }
+            if (result.analysisType == AnalysisTypes.COUNT_REPS) {
+                json.put("trait_comparisons", org.json.JSONArray())
+            } else {
+                val traits = json.optJSONArray("trait_comparisons")
+                if (traits != null) {
+                    for (i in 0 until traits.length()) {
+                        val tc = traits.optJSONObject(i) ?: continue
+                        tc.put("z_score", JSONObject.NULL)
+                        tc.put("outside_tolerance", JSONObject.NULL)
+                        tc.put("outside_p10_p90", JSONObject.NULL)
+                    }
+                }
+            }
+        }
+        return json.toString(2)
     }
 }

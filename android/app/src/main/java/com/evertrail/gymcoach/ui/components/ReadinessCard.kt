@@ -76,7 +76,7 @@ fun ReadinessCard(
                     }
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
                 }
-                .padding(vertical = 6.dp),
+                .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -93,13 +93,13 @@ fun ReadinessCard(
                 Text(
                     text = if (checkedIn) "Edit" else "Check in",
                     style = MaterialTheme.typography.labelLarge,
-                    color = GymColors.Primary
+                    color = GymColors.OnSurface
                 )
             }
             Icon(
                 imageVector = if (expanded) GymIcons.ChevronUp else GymIcons.ChevronDown,
                 contentDescription = null,
-                tint = GymColors.OnSurfaceVariant,
+                tint = GymColors.Muted,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -109,7 +109,7 @@ fun ReadinessCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 state.suggestion?.let {
                     Text(
@@ -167,15 +167,15 @@ private fun ScaleRow(label: String, value: Int, onSelect: (Int) -> Unit) {
                             .clip(CircleShape)
                             .background(
                                 if (isSelected) GymColors.Primary
-                                else GymColors.SurfaceContainerHigh
+                                else GymColors.Raised
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             "$v",
                             color = if (isSelected) GymColors.OnPrimary
-                            else GymColors.OnSurfaceVariant,
-                            fontWeight = FontWeight.Bold
+                            else GymColors.Muted,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

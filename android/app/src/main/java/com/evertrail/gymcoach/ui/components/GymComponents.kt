@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +32,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -58,22 +64,56 @@ val SKELETON_BONES: List<Pair<Int, Int>> = listOf(
 
 enum class AppTab(val label: String, val icon: ImageVector) {
     TODAY("Today", GymIcons.Calendar),
-    HOME("Coach", GymIcons.Home),
+    HOME("Coach", GymIcons.Videocam),
     LIBRARY("Exercises", GymIcons.Dumbbell),
-    TRAIN("Train", GymIcons.Bolt),
+    TRAIN("Train", GymIcons.Dumbbell),
     PROGRESS("Progress", GymIcons.Chart),
     LIVE("Live", GymIcons.Videocam),
     CUSTOM("Custom", GymIcons.CustomTune),
     PROFILE("Profile", GymIcons.Profile)
 }
 
-/** Tabs shown in the bottom bar. Stitch IA puts Coach center/prominent;
- *  Exercises stays as a sixth tab (catalog is a core surface), so Coach
- *  sits third. LIVE/CUSTOM stay routable via Coach. */
+/** Tabs shown in the bottom bar: exactly Train / Coach / Progress
+ *  (final design). Profile is NOT a tab — it opens from the profile
+ *  icon in the Train/Coach/Progress headers and shows with no tab
+ *  selected. Today merged into Train and Exercises demoted to a
+ *  library entry from Train/Coach, so TODAY, LIBRARY and PROFILE stay
+ *  in the enum only for routability; LIVE/CUSTOM stay routable via
+ *  Coach. */
 val BOTTOM_BAR_TABS: List<AppTab> = listOf(
-    AppTab.TODAY, AppTab.TRAIN, AppTab.HOME,
-    AppTab.LIBRARY, AppTab.PROGRESS, AppTab.PROFILE
+    AppTab.TRAIN, AppTab.HOME, AppTab.PROGRESS
 )
+
+/**
+ * Profile entry for tab-root headers (Train/Coach/Progress): a quiet
+ * 48dp icon button, no filled circle. Other slices: place this at the
+ * top-right of the Coach/Progress headers and wire it to the
+ * `onOpenProfile: () -> Unit` callback MainActivity passes in.
+ */
+@Composable
+fun GymProfileHeaderButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "Open profile and settings"
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = GymIcons.Profile,
+            contentDescription = null,
+            tint = GymColors.OnSurfaceVariant,
+            modifier = Modifier.size(24.dp)
+        )
+    }
+}
 
 object ExerciseDisplayNames {
     fun labelFor(key: String): String = when (key) {
@@ -120,7 +160,7 @@ fun GymCard(
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content
         )
     }
@@ -139,8 +179,8 @@ fun GymPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 52.dp),
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.heightIn(min = 56.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
@@ -148,7 +188,7 @@ fun GymPrimaryButton(
             disabledContentColor = GymColors.OnSurfaceVariant.copy(alpha = 0.5f)
         ),
         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
     ) {
         if (icon != null) {
             Icon(
@@ -179,7 +219,7 @@ fun GymSecondaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = 52.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = GymColors.SurfaceContainerHigh,
             contentColor = GymColors.OnSurface,
@@ -187,13 +227,13 @@ fun GymSecondaryButton(
             disabledContentColor = GymColors.OnSurfaceVariant.copy(alpha = 0.45f)
         ),
         border = BorderStroke(1.dp, Color.Transparent),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.width(8.dp))
         }
@@ -238,16 +278,16 @@ fun GymPillChip(
             .background(bg)
             .border(1.dp, border, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
         Text(
@@ -400,7 +440,7 @@ fun SkeletonAlignmentCard(
             Text(
                 text = "${snap.label} • $timeLabel",
                 style = GymMono.XSmall,
-                color = GymColors.Primary,
+                color = GymColors.OnSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -456,8 +496,8 @@ fun SkeletonAlignmentCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Slider(
                     value = safeIdx.toFloat(),
@@ -485,7 +525,7 @@ fun SkeletonAlignmentCard(
                         val active = i == safeIdx
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(if (active) GymColors.PrimaryContainer else Color.Transparent)
                                 .clickable { onSnapIndexChange(i) }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -500,7 +540,7 @@ fun SkeletonAlignmentCard(
                 }
             }
         } else {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -538,7 +578,7 @@ fun StatusBanner(
             GymColors.SurfaceContainerHigh,
             GymColors.OutlineVariant,
             GymColors.OnSurface,
-            GymColors.Primary
+            GymColors.OnSurface
         )
     }
 
@@ -553,19 +593,19 @@ fun StatusBanner(
                 else Color.Transparent,
                 RoundedCornerShape(12.dp)
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = if (title != null) Alignment.Top else Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = content,
-                modifier = Modifier.size(19.dp).padding(top = if (title != null) 2.dp else 0.dp)
+                modifier = Modifier.size(20.dp).padding(top = if (title != null) 2.dp else 0.dp)
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (title != null) {
                 Text(
                     text = title,
@@ -578,7 +618,7 @@ fun StatusBanner(
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.bodySmall.copy(
+                style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (title != null) FontWeight.SemiBold else FontWeight.Medium
                 ),
                 color = content
@@ -589,9 +629,16 @@ fun StatusBanner(
 
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
+/**
+ * Bottom nav: exactly Train / Coach / Progress. [selectedTab] is
+ * nullable — pass null on Profile (and other header-entered surfaces)
+ * so no tab reads as selected. Selection is quiet per the final
+ * design: a small volt-tinted pill behind the icon plus a volt
+ * icon+label, never the loud solid volt circle from the Stitch mock.
+ */
 @Composable
 fun GymBottomNavBar(
-    selectedTab: AppTab,
+    selectedTab: AppTab?,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -612,10 +659,23 @@ fun GymBottomNavBar(
         ) {
             BOTTOM_BAR_TABS.forEach { tab ->
                 val active = tab == selectedTab
-                // Stitch Athletic Precision: active tab is a solid volt pill
-                // (icon + label, dark on-volt text); inactive tabs are muted
-                // neutrals. Volt is selection/action, never a status color.
-                val tint = if (active) GymColors.OnPrimary else GymColors.OnSurfaceVariant
+                // Quiet selection: volt icon + label with a small
+                // volt-tinted pill behind the icon only. Inactive tabs
+                // are muted neutrals. Volt is selection/action, never
+                // a status color.
+                val tint = if (active) GymColors.Primary else GymColors.OnSurfaceVariant
+                val pillBg by animateColorAsState(
+                    targetValue = if (active) {
+                        GymColors.PrimaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(
+                        GymMotion.STATE_CHANGE_MS,
+                        easing = GymMotion.EaseStateChange
+                    ),
+                    label = "navPillBg"
+                )
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
@@ -633,21 +693,23 @@ fun GymBottomNavBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (active) GymColors.Primary else Color.Transparent
-                            )
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(pillBg)
+                                .padding(horizontal = 14.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = tab.label,
@@ -659,6 +721,179 @@ fun GymBottomNavBar(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Tracker-local icons (overflow / close / star / check) in the same
+ * 24x24 stroke style as [GymIcons], kept here so list rows and headers
+ * never render text glyphs as icons.
+ */
+object TrackerIcons {
+    private fun strokeIcon(
+        name: String,
+        strokeWidth: Float = 2f,
+        block: PathBuilder.() -> Unit
+    ): ImageVector = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = strokeWidth,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathBuilder = block
+        )
+    }.build()
+
+    private fun PathBuilder.starPath() {
+        moveTo(12f, 3f)
+        lineTo(14.7f, 8.6f)
+        lineTo(20.8f, 9.3f)
+        lineTo(16.2f, 13.5f)
+        lineTo(17.6f, 19.5f)
+        lineTo(12f, 16.3f)
+        lineTo(6.4f, 19.5f)
+        lineTo(7.8f, 13.5f)
+        lineTo(3.2f, 9.3f)
+        lineTo(9.3f, 8.6f)
+        close()
+    }
+
+    val MoreVert: ImageVector by lazy {
+        strokeIcon("MoreVert", strokeWidth = 3.5f) {
+            moveTo(12f, 5f); lineTo(12f, 5.01f)
+            moveTo(12f, 12f); lineTo(12f, 12.01f)
+            moveTo(12f, 19f); lineTo(12f, 19.01f)
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        strokeIcon("Close") {
+            moveTo(6f, 6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(6f, 18f)
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        strokeIcon("Check", strokeWidth = 2.5f) {
+            moveTo(4f, 12.5f); lineTo(9.5f, 18f); lineTo(20f, 6f)
+        }
+    }
+
+    val Star: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Star",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.Black), stroke = null) { starPath() }
+        }.build()
+    }
+
+    val StarOutline: ImageVector by lazy {
+        strokeIcon("StarOutline") { starPath() }
+    }
+}
+
+/** One action in a [GymOverflowButton] menu. */
+data class GymMenuAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val icon: ImageVector? = null,
+    val destructive: Boolean = false,
+    val enabled: Boolean = true,
+    val subtitle: String? = null
+)
+
+/**
+ * 48dp overflow button + dropdown: the demoted home for secondary
+ * actions (rename / duplicate / delete / discard) that used to sit at
+ * primary altitude in headers.
+ */
+@Composable
+fun GymOverflowButton(
+    contentDescription: String,
+    actions: List<GymMenuAction>,
+    modifier: Modifier = Modifier,
+    containerColor: Color = GymColors.SurfaceContainerHigh,
+    enabled: Boolean = true
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(enabled = enabled) { expanded = true }
+                .semantics {
+                    role = Role.Button
+                    this.contentDescription = contentDescription
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = TrackerIcons.MoreVert,
+                contentDescription = null,
+                tint = GymColors.OnSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            actions.forEach { action ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = action.label,
+                                color = if (action.destructive) {
+                                    GymColors.Error
+                                } else {
+                                    GymColors.OnSurface
+                                }
+                            )
+                            action.subtitle?.let { subtitle ->
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = GymColors.OnSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    leadingIcon = action.icon?.let { icon ->
+                        {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (action.destructive) {
+                                    GymColors.Error
+                                } else {
+                                    GymColors.OnSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    enabled = action.enabled,
+                    onClick = {
+                        expanded = false
+                        action.onClick()
+                    }
+                )
             }
         }
     }
