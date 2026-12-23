@@ -21,7 +21,31 @@ import kotlinx.coroutines.flow.map
  * Persisted with DataStore so they survive restart. The DeepSeek API key is
  * deliberately NOT stored here (debug BuildConfig or in-memory entry only;
  * production goes through a backend proxy — see product plan §6).
+ *
+ * The coach-chat backend config ([CoachBackendConfig]) is the one
+ * exception, and it does NOT live in this settings store: it has its
+ * own DataStore file that is absent from the Auto Backup / device
+ * transfer whitelist (res/xml/backup_rules.xml,
+ * data_extraction_rules.xml) and from [AppSettings], so the per-app
+ * API key can never ride along in a cloud backup or the ExportImport
+ * settings map. It exists only on this device, entered by the user;
+ * no key is baked into the APK.
  */
+
+/**
+ * User-entered LLM backend connection for the coach chatbot: base URL
+ * + per-app API key. [toString] redacts the key so it cannot leak via
+ * a stray log of the config object.
+ */
+data class CoachBackendConfig(
+    val baseUrl: String = "",
+    val apiKey: String = ""
+) {
+    val isConfigured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
+
+    override fun toString(): String =
+        "CoachBackendConfig(baseUrl=$baseUrl, apiKey=${if (apiKey.isBlank()) "<unset>" else "<redacted>"})"
+}
 /** Primary training goal picked during onboarding (Batch 6). */
 enum class TrainingGoal { STRENGTH, MUSCLE, FAT_LOSS, GENERAL }
 
@@ -205,9 +229,17 @@ internal fun MutablePreferences.applySettings(settings: AppSettings) {
     remove(SettingsKeys.TRAINING_STYLE)
     remove(SettingsKeys.ANALYSIS_QUALITY)
     // Only persist height once explicitly set, so a body-scan profile height
-    // is not frozen over by the "178" default.
-    if (settings.heightPersisted) {
+    // is not frozen over by the "178" default. When it is not set (or not
+    // a plausible number), remove any stored value: toAppSettings treats
+    // key presence as "explicitly set", so leaving a stale key behind
+    // would resurrect an old height as if the user had just entered it.
+    val height = settings.heightText.toDoubleOrNull()
+    if (settings.heightPersisted && height != null && height.isFinite() &&
+        height > 0.0
+    ) {
         this[SettingsKeys.HEIGHT_TEXT] = settings.heightText
+    } else {
+        remove(SettingsKeys.HEIGHT_TEXT)
     }
     remove(SettingsKeys.OVERRIDES_TEXT)
     this[SettingsKeys.ONBOARDING_COMPLETED] = settings.onboardingCompleted
@@ -248,9 +280,74 @@ internal fun MutablePreferences.applySettings(settings: AppSettings) {
 private val Context.settingsDataStore: DataStore<Preferences> by
     preferencesDataStore(name = "gymcoach_settings")
 
-class SettingsRepository(private val dataStore: DataStore<Preferences>) {
+/**
+ * Coach-chat backend credentials. Separate file on purpose: the backup
+ * whitelist includes only gymcoach_settings, so this store (and the
+ * API key in it) stays on-device. Do not add it to backup_rules.xml /
+ * data_extraction_rules.xml.
+ */
+private val Context.coachBackendDataStore: DataStore<Preferences> by
+    preferencesDataStore(name = "gymcoach_coach_backend")
 
-    constructor(context: Context) : this(context.applicationContext.settingsDataStore)
+private object CoachBackendKeys {
+    val BASE_URL = stringPreferencesKey("coach_backend_base_url")
+    val API_KEY = stringPreferencesKey("coach_backend_api_key")
+    /** Anonymous stable id sent as X-User-Id; not tied to any account. */
+    val USER_ID = stringPreferencesKey("coach_backend_user_id")
+}
+
+internal fun Preferences.toCoachBackendConfig(): CoachBackendConfig = CoachBackendConfig(
+    baseUrl = this[CoachBackendKeys.BASE_URL] ?: "",
+    apiKey = this[CoachBackendKeys.API_KEY] ?: ""
+)
+
+internal fun MutablePreferences.applyCoachBackendConfig(config: CoachBackendConfig) {
+    val url = config.baseUrl.trim()
+    val key = config.apiKey.trim()
+    if (url.isEmpty()) remove(CoachBackendKeys.BASE_URL)
+    else this[CoachBackendKeys.BASE_URL] = url
+    if (key.isEmpty()) remove(CoachBackendKeys.API_KEY)
+    else this[CoachBackendKeys.API_KEY] = key
+}
+
+class SettingsRepository(
+    private val dataStore: DataStore<Preferences>,
+    // Required (no fallback to the settings store): the API key must
+    // never land in the backed-up/exported settings file by accident.
+    private val coachBackendStore: DataStore<Preferences>
+) {
+
+    constructor(context: Context) : this(
+        context.applicationContext.settingsDataStore,
+        context.applicationContext.coachBackendDataStore
+    )
+
+    /** Coach-chat backend config; empty until the user sets it up. */
+    val coachBackendConfig: Flow<CoachBackendConfig> =
+        coachBackendStore.data.map { it.toCoachBackendConfig() }
+
+    suspend fun setCoachBackendConfig(baseUrl: String, apiKey: String) {
+        coachBackendStore.edit { prefs ->
+            prefs.applyCoachBackendConfig(CoachBackendConfig(baseUrl, apiKey))
+        }
+    }
+
+    /**
+     * Stable anonymous id for the backend's X-User-Id header (scopes
+     * sessions/rate limits server-side). Generated once, stored beside
+     * the key, contains no personal data.
+     */
+    suspend fun coachUserId(): String {
+        val store = coachBackendStore
+        var id: String? = null
+        store.edit { prefs ->
+            id = prefs[CoachBackendKeys.USER_ID]?.takeIf { it.isNotBlank() }
+                ?: java.util.UUID.randomUUID().toString().also {
+                    prefs[CoachBackendKeys.USER_ID] = it
+                }
+        }
+        return id ?: java.util.UUID.randomUUID().toString()
+    }
 
     val settings: Flow<AppSettings> = dataStore.data.map { it.toAppSettings() }
 

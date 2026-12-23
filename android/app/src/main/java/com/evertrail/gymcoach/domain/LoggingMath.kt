@@ -39,7 +39,15 @@ object LoggingMath {
          */
         val mostRepsAtWeight: Pair<Double, Int>?,
         /** Largest single-set volume (weight x reps) in kg, or null. */
-        val bestVolumeSetKg: Double?
+        val bestVolumeSetKg: Double?,
+        /**
+         * Most reps in one set, counting bodyweight sets (no logged
+         * weight) too — the only record a pull-up / push-up style exercise
+         * can set. Null if no eligible set has reps.
+         */
+        val bestReps: Int? = null,
+        /** Weight of the [bestReps] set; null when it was bodyweight. */
+        val bestRepsWeightKg: Double? = null
     )
 
     data class PrAchievement(
@@ -52,15 +60,25 @@ object LoggingMath {
     )
 
     /**
-     * Epley estimated one-rep max: weight x (1 + reps / 30).
-     * A single rep is the weight itself. Returns null for missing or
-     * non-positive weight/reps.
+     * Reps beyond this add nothing to an Epley estimate. Epley is fitted
+     * on low-rep sets and extrapolates absurdly at high reps (60 kg x 30
+     * would "estimate" a 120 kg max), so the estimate saturates at
+     * [E1RM_MAX_REPS] reps instead of letting an endurance set outrank a
+     * genuine heavy single. The set still counts for volume / reps PRs.
+     */
+    const val E1RM_MAX_REPS: Int = 12
+
+    /**
+     * Epley estimated one-rep max: weight x (1 + reps / 30), with reps
+     * capped at [E1RM_MAX_REPS] (see there). A single rep is the weight
+     * itself. Returns null for missing or non-positive weight/reps.
      */
     fun e1rmEpley(weightKg: Double?, reps: Int?): Double? {
         if (weightKg == null || reps == null) return null
         if (weightKg <= 0.0 || reps <= 0 || !weightKg.isFinite()) return null
         if (reps == 1) return weightKg
-        return weightKg * (1.0 + reps / 30.0)
+        val effectiveReps = minOf(reps, E1RM_MAX_REPS)
+        return weightKg * (1.0 + effectiveReps / 30.0)
     }
 
     /**
@@ -86,8 +104,23 @@ object LoggingMath {
      */
     fun computePrs(sets: List<SetEntryEntity>): PersonalRecords {
         val eligible = sets.filter { isPrEligible(it) }
+        // Best-reps also counts bodyweight sets (weight null / 0), which
+        // can never set the weighted records above.
+        val bestRepsSet = sets
+            .filter { isRepsPrEligible(it) }
+            .maxWithOrNull(
+                compareBy<SetEntryEntity> { it.reps!! }
+                    .thenBy { it.weightKg ?: 0.0 }
+            )
         if (eligible.isEmpty()) {
-            return PersonalRecords(null, null, null, null)
+            return PersonalRecords(
+                heaviestKg = null,
+                bestE1rmKg = null,
+                mostRepsAtWeight = null,
+                bestVolumeSetKg = null,
+                bestReps = bestRepsSet?.reps,
+                bestRepsWeightKg = bestRepsSet?.weightKg?.takeIf { it > 0.0 }
+            )
         }
         val heaviest = eligible.maxOf { it.weightKg!! }
         val bestE1rm = eligible.mapNotNull { e1rmEpley(it.weightKg, it.reps) }.maxOrNull()
@@ -95,7 +128,14 @@ object LoggingMath {
             .maxWithOrNull(compareBy<SetEntryEntity> { it.reps!! }.thenBy { it.weightKg!! })
             ?.let { it.weightKg!! to it.reps!! }
         val bestVolume = eligible.maxOf { it.weightKg!! * it.reps!! }
-        return PersonalRecords(heaviest, bestE1rm, mostReps, bestVolume)
+        return PersonalRecords(
+            heaviestKg = heaviest,
+            bestE1rmKg = bestE1rm,
+            mostRepsAtWeight = mostReps,
+            bestVolumeSetKg = bestVolume,
+            bestReps = bestRepsSet?.reps,
+            bestRepsWeightKg = bestRepsSet?.weightKg?.takeIf { it > 0.0 }
+        )
     }
 
     /**
@@ -179,10 +219,10 @@ object LoggingMath {
     ): Map<String, Int> {
         val counts = mutableMapOf<String, Int>()
         for ((exercise, sets) in entries) {
-            val counted = sets.count { isCounted(it) && it.setType != "warmup" }
-            if (counted > 0) {
-                counts[exercise.primaryMuscle] =
-                    (counts[exercise.primaryMuscle] ?: 0) + counted
+            val counted = sets.count { isCounted(it) && !isWarmup(it) }
+            val muscle = normalizeMuscleName(exercise.primaryMuscle)
+            if (counted > 0 && muscle.isNotEmpty()) {
+                counts[muscle] = (counts[muscle] ?: 0) + counted
             }
         }
         return counts.entries
@@ -236,11 +276,36 @@ object LoggingMath {
     private fun isCounted(set: SetEntryEntity): Boolean =
         set.completedAt != null && set.deletedAt == null
 
+    /** True for warmup sets, tolerating case/whitespace from imports. */
+    fun isWarmup(set: SetEntryEntity): Boolean =
+        set.setType.trim().lowercase() == "warmup"
+
+    /**
+     * Canonical muscle display name: trimmed, inner whitespace collapsed,
+     * each word capitalised — so a custom exercise typed " chest " merges
+     * with the catalog's "Chest" instead of charting as a second muscle.
+     * Blank stays blank (callers skip it rather than charting "").
+     */
+    fun normalizeMuscleName(raw: String): String =
+        raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            .joinToString(" ") { word ->
+                word.lowercase().replaceFirstChar { it.uppercase() }
+            }
+
     private fun isPrEligible(set: SetEntryEntity): Boolean =
         isCounted(set) &&
-            set.setType in PR_SET_TYPES &&
+            set.setType.trim().lowercase() in PR_SET_TYPES &&
             (set.weightKg ?: 0.0) > 0.0 &&
+            set.weightKg?.isFinite() == true &&
             (set.reps ?: 0) > 0
+
+    /** Reps-record eligibility: PR set types with reps, weight optional. */
+    private fun isRepsPrEligible(set: SetEntryEntity): Boolean =
+        isCounted(set) &&
+            set.setType.trim().lowercase() in PR_SET_TYPES &&
+            (set.reps ?: 0) > 0 &&
+            (set.weightKg == null ||
+                (set.weightKg >= 0.0 && set.weightKg.isFinite()))
 
     /** "100" for 100.0, "102.5" for 102.5 — for labels. */
     private fun formatKg(kg: Double): String =

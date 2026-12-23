@@ -66,7 +66,10 @@ import com.evertrail.gymcoach.feature.onboarding.OnboardingViewModel
 import com.evertrail.gymcoach.ui.screens.OnboardingScreen
 import com.evertrail.gymcoach.domain.FormHistory
 import com.evertrail.gymcoach.feature.form.FormHistoryViewModel
+import com.evertrail.gymcoach.llm.CoachChatFacts
 import com.evertrail.gymcoach.llm.LlmCoachClient
+import com.evertrail.gymcoach.llm.buildCoachContextMessage
+import com.evertrail.gymcoach.llm.buildOfflineCoachSummary
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.MediaPipePoseBackend
 import com.evertrail.gymcoach.profile.BodyProfile
@@ -77,6 +80,7 @@ import com.evertrail.gymcoach.trainer.ExerciseNotIdentifiedException
 import com.evertrail.gymcoach.trainer.Exercises
 import com.evertrail.gymcoach.ui.components.ActiveWorkoutDock
 import com.evertrail.gymcoach.ui.components.AppTab
+import com.evertrail.gymcoach.ui.components.ExerciseDisplayNames
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.models.HistoryRow
@@ -86,6 +90,7 @@ import com.evertrail.gymcoach.ui.screens.BodyScanScreen
 import com.evertrail.gymcoach.ui.screens.CalculatorTool
 import com.evertrail.gymcoach.ui.screens.CalculatorsScreen
 import com.evertrail.gymcoach.ui.screens.TrainScreen
+import com.evertrail.gymcoach.ui.screens.CoachChatScreen
 import com.evertrail.gymcoach.ui.screens.CoachHomeScreen
 import com.evertrail.gymcoach.ui.screens.ExerciseDetailScreen
 import com.evertrail.gymcoach.ui.screens.ExerciseLibraryScreen
@@ -121,6 +126,7 @@ private enum class AppRoute {
     CALCULATORS,
     BODY_METRICS,
     FORM_HISTORY,
+    COACH_CHAT,
     BODY_SCAN,
     LIVE_BODY_SCAN,
     VIDEO_ANALYSIS_SETUP
@@ -279,6 +285,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         adaptationViewModel.setReadinessScore(readinessState.score)
     }
     val settingsRepository = remember { SettingsRepository(context) }
+    // Coach chat (LLM backend plug): config lives in its own on-device
+    // store (never backed up/exported); null = still loading.
+    var showCoachChat by remember { mutableStateOf(false) }
+    val coachBackendConfig by remember(settingsRepository) {
+        settingsRepository.coachBackendConfig
+    }.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(Unit) { WorkoutReminders.sync(context, settings) }
     fun updateReminderSettings(transform: (com.evertrail.gymcoach.data.AppSettings) -> com.evertrail.gymcoach.data.AppSettings) {
         val updated = transform(settings)
@@ -659,7 +671,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         val text = context.contentResolver.openInputStream(uri)
                             ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                             ?: error("Could not open the selected file")
-                        transferRepository.importBundle(ExportImport.fromJson(text))
+                        // Sniff format: our CSV export header vs JSON bundle.
+                        if (text.lineSequence().firstOrNull()?.trim() == ExportImport.CSV_HEADER) {
+                            transferRepository.importWorkoutsCsv(text)
+                        } else {
+                            transferRepository.importBundle(ExportImport.fromJson(text))
+                        }
                     }
                     "Import done: ${result.inserted} added, ${result.updated} updated, " +
                         "${result.skipped} unchanged."
@@ -672,10 +689,11 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = showVideoSetup || showProfile || showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || showStandards || showLibrary || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
+    BackHandler(enabled = showVideoSetup || showProfile || showCoachChat || showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || showStandards || showLibrary || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
         when {
             showVideoSetup -> showVideoSetup = false
             showProfile -> showProfile = false
+            showCoachChat -> showCoachChat = false
             showStandards -> showStandards = false
             showLiveBodyScan -> showLiveBodyScan = false
             showCalculators -> showCalculators = false
@@ -713,6 +731,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         showBodyMetrics -> AppRoute.BODY_METRICS
         showActiveWorkout -> AppRoute.ACTIVE_WORKOUT
         showStandards -> AppRoute.STANDARDS
+        showCoachChat -> AppRoute.COACH_CHAT
         activeRecord != null -> AppRoute.SET_ANALYSIS
         showFormHistory && libraryState.selectedExercise != null -> AppRoute.FORM_HISTORY
         showLibrary && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
@@ -769,6 +788,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         showLibrary = false
                         showProfile = false
                         showVideoSetup = false
+                        showCoachChat = false
                         pendingFormLink = null
                         selectedTab = tab
                     }
@@ -1344,6 +1364,50 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         )
                     }
 
+                    AppRoute.COACH_CHAT -> {
+                        // Factual context from real on-device data only:
+                        // logged workouts, persisted form analyses
+                        // (newest first), onboarding picks.
+                        val latestAnalysis = formAnalyses.firstOrNull {
+                            it.deletedAt == null
+                        }
+                        val chatFacts = CoachChatFacts(
+                            loggedWorkoutCount = trainState.history
+                                .sumOf { it.workouts.size },
+                            formCheckCount = formAnalyses.count {
+                                it.deletedAt == null
+                            },
+                            lastFormExerciseLabel = latestAnalysis?.let {
+                                ExerciseDisplayNames.labelFor(it.exerciseKey)
+                            },
+                            lastFormScore = latestAnalysis?.score,
+                            lastFormFixFirst = latestAnalysis?.topFault,
+                            goalLabel = settings.goal?.name?.lowercase()
+                                ?.replace('_', ' '),
+                            experienceLabel = settings.experience?.name
+                                ?.lowercase(),
+                            equipmentLabel = settings.equipment?.name
+                                ?.lowercase()?.replace('_', ' '),
+                            unitsLabel = settings.units.name.lowercase()
+                        )
+                        CoachChatScreen(
+                            config = coachBackendConfig,
+                            onSaveConfig = { url, key ->
+                                scope.launch {
+                                    settingsRepository.setCoachBackendConfig(url, key)
+                                }
+                            },
+                            resolveUserId = { settingsRepository.coachUserId() },
+                            contextMessage = buildCoachContextMessage(chatFacts),
+                            offlineSummary = buildOfflineCoachSummary(chatFacts),
+                            onOpenFormCheck = {
+                                showCoachChat = false
+                                selectedTab = AppTab.LIVE
+                            },
+                            onBack = { showCoachChat = false }
+                        )
+                    }
+
                     AppRoute.HOME -> {
                         CoachHomeScreen(
                             bodyProfile = bodyProfile,
@@ -1399,6 +1463,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id },
                             onOpenCustom = { selectedTab = AppTab.CUSTOM },
+                            onOpenChat = { showCoachChat = true },
                             onOpenStandards = {
                                 standardsInitialBaseId = null
                                 showStandards = true

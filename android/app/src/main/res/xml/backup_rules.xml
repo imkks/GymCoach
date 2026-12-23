@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Auto Backup (API 28-30 path; 31+ uses data_extraction_rules.xml).
+  Whitelist only what is the user's log and cannot be re-downloaded:
+  the Room database (+ WAL, so uncheckpointed recent sets survive),
+  DataStore settings, the body-scan profile and custom reference
+  templates under files/. Deliberately excluded: files/models/
+  (re-downloadable pose models; would blow the 25 MB cloud quota and
+  fail the whole backup), shared preferences (the GPU crash breaker
+  must not follow the user to a new phone), and caches.
+-->
+<full-backup-content>
+    <include domain="database" path="gymcoach.db" />
+    <include domain="database" path="gymcoach.db-wal" />
+    <include domain="file" path="datastore/gymcoach_settings.preferences_pb" />
+    <include domain="file" path="body_profile.json" />
+    <include domain="file" path="templates" />
+</full-backup-content>

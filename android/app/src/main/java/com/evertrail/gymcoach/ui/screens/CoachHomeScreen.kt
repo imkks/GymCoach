@@ -119,6 +119,7 @@ fun CoachHomeScreen(
     onOpenCustom: () -> Unit = {},
     onOpenStandards: () -> Unit = {},
     onOpenLibrary: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     modifier: Modifier = Modifier,
     hasLastVideo: Boolean = false,
     onRerunLastVideo: () -> Unit = {},
@@ -206,6 +207,7 @@ fun CoachHomeScreen(
                             onClick = onOpenBodyScan
                         )
                     )
+                    add(GymMenuAction("Ask coach", onOpenChat))
                     add(GymMenuAction("Exercise library", onOpenLibrary))
                     add(GymMenuAction("Reference standards", onOpenStandards))
                     add(GymMenuAction("Compare with your own demo", onOpenCustom))

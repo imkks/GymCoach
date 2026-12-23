@@ -21,16 +21,19 @@ class RoutineRepository(private val db: GymCoachDatabase) {
         routineExerciseDao.observeForRoutine(routineId)
 
     /**
-     * Seeds the [RoutineTemplates] starter routines if none exist yet.
-     * Idempotent: once any template row is present this is a no-op, so user
-     * edits/deletions of individual templates are respected. (Deleting
-     * every template and relaunching re-seeds them — the fixed template ids
-     * make that an upsert of the same rows, never duplicates.) Safe to call
-     * on every start, after the exercise catalog has been seeded.
+     * Seeds the [RoutineTemplates] starter routines on first run only.
+     * Idempotent: once any template row exists — including a
+     * soft-deleted one — this is a no-op, so deleting every starter
+     * routine is respected forever instead of resurrecting them (with
+     * their original contents, overwriting the user's edits) on the
+     * next launch. Safe to call on every start, after the exercise
+     * catalog has been seeded.
      */
     suspend fun ensureTemplatesSeeded() {
         db.withTransaction {
-            if (routineDao.templateCount() > 0) return@withTransaction
+            val anyTemplateEver = routineDao.getAllIncludingDeleted()
+                .any { it.isTemplate }
+            if (anyTemplateEver) return@withTransaction
             val now = System.currentTimeMillis()
             RoutineTemplates.routineEntities(now).forEach { routineDao.upsert(it) }
             routineExerciseDao.upsertAll(RoutineTemplates.routineExerciseEntities(now))
@@ -56,14 +59,18 @@ class RoutineRepository(private val db: GymCoachDatabase) {
         return routine
     }
 
-    /** Renames a routine; no-op if it does not exist. Blank names are ignored. */
+    /** Renames a routine; no-op if it does not exist. Blank names are ignored.
+     *  Read-modify-write runs in one transaction so a concurrent edit
+     *  (notes/order) is never overwritten by a stale copy. */
     suspend fun renameRoutine(id: String, name: String) {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
-        val routine = routineDao.getById(id) ?: return
-        routineDao.upsert(
-            routine.copy(name = trimmed, updatedAt = System.currentTimeMillis())
-        )
+        db.withTransaction {
+            val routine = routineDao.getById(id) ?: return@withTransaction
+            routineDao.upsert(
+                routine.copy(name = trimmed, updatedAt = System.currentTimeMillis())
+            )
+        }
     }
 
     /**
@@ -124,7 +131,14 @@ class RoutineRepository(private val db: GymCoachDatabase) {
     suspend fun addExercise(
         routineId: String,
         exerciseId: String
-    ): RoutineExerciseEntity {
+    ): RoutineExerciseEntity = db.withTransaction {
+        // Refuse to attach to a deleted/missing routine or exercise:
+        // the row would be invisible in every flow (silent data loss)
+        // or fail the foreign key with an opaque SQLite error.
+        routineDao.getById(routineId)
+            ?: throw NoSuchElementException("Routine not found: $routineId")
+        db.exerciseDao().getById(exerciseId)
+            ?: throw NoSuchElementException("Exercise not found: $exerciseId")
         val now = System.currentTimeMillis()
         val existing = routineExerciseDao.getForRoutine(routineId)
         val item = RoutineExerciseEntity(
@@ -140,17 +154,43 @@ class RoutineRepository(private val db: GymCoachDatabase) {
             updatedAt = now
         )
         routineExerciseDao.upsert(item)
-        return item
+        item
     }
 
-    /** Persists edits to a routine exercise, bumping `updatedAt`. */
+    /**
+     * Persists target edits to a routine exercise, bumping `updatedAt`.
+     * Only the editable target fields are taken from [item]: identity
+     * fields (routine, exercise, order, creation, deletion) come from
+     * the stored row, so a stale UI copy can neither resurrect a
+     * removed item, move it to another routine, nor create a row that
+     * never existed. No-op if the item is gone or deleted. Targets are
+     * clamped to the ranges the steppers offer, and a reps range is
+     * kept ordered. Routine edits never touch workout history, which
+     * holds its own copies.
+     */
     suspend fun updateRoutineExercise(item: RoutineExerciseEntity) {
-        routineExerciseDao.upsert(
-            item.copy(
-                targetSets = item.targetSets.coerceAtLeast(1),
-                updatedAt = System.currentTimeMillis()
+        db.withTransaction {
+            val stored = routineExerciseDao.getAllIncludingDeleted()
+                .firstOrNull { it.id == item.id && it.deletedAt == null }
+                ?: return@withTransaction
+            val repsMin = item.targetRepsMin?.coerceIn(1, 100)
+            val repsMax = item.targetRepsMax?.coerceIn(1, 100)
+            routineExerciseDao.upsert(
+                stored.copy(
+                    targetSets = item.targetSets.coerceIn(1, 20),
+                    targetRepsMin = repsMin,
+                    targetRepsMax = if (repsMin != null && repsMax != null) {
+                        maxOf(repsMin, repsMax)
+                    } else {
+                        repsMax
+                    },
+                    restSec = item.restSec?.coerceIn(0, 600),
+                    supersetGroupId = item.supersetGroupId,
+                    notes = item.notes,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
-        )
+        }
     }
 
     /** Soft-deletes a routine exercise. */

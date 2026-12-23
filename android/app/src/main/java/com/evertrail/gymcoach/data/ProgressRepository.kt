@@ -47,7 +47,9 @@ data class ProgressData(
             exercises.filter { it.deletedAt == null }.associateBy { it.id }
         val workoutExerciseById: Map<String, WorkoutExerciseEntity> =
             workoutExercises.filter { it.deletedAt == null }.associateBy { it.id }
-        sets.mapNotNull { set ->
+        // distinctBy guards the aggregates against a duplicated set row
+        // ever double-counting volume / muscle sets.
+        sets.distinctBy { it.id }.mapNotNull { set ->
             val workoutExercise = workoutExerciseById[set.workoutExerciseId]
                 ?: return@mapNotNull null
             val startedAt = finishedStartedAt[workoutExercise.workoutId]
@@ -57,7 +59,8 @@ data class ProgressData(
             ProgressMath.TimedSet(
                 workoutStartedAt = startedAt,
                 exercise = exercise,
-                set = set
+                set = set,
+                workoutId = workoutExercise.workoutId
             )
         }
     }

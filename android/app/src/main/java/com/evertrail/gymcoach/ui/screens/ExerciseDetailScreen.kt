@@ -8,18 +8,22 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -29,7 +33,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.data.ExerciseEntity
+import com.evertrail.gymcoach.data.ProgressData
+import com.evertrail.gymcoach.data.ProgressRepository
+import com.evertrail.gymcoach.data.SettingsRepository
+import com.evertrail.gymcoach.data.UnitSystem
 import com.evertrail.gymcoach.domain.FormHistorySummary
+import com.evertrail.gymcoach.domain.LoggingMath
+import com.evertrail.gymcoach.domain.ProgressMath
+import com.evertrail.gymcoach.feature.progress.ProgressMetric
 import com.evertrail.gymcoach.feature.form.CameraSetupGuide
 import com.evertrail.gymcoach.feature.form.CameraSetupGuides
 import com.evertrail.gymcoach.ui.components.*
@@ -38,7 +49,10 @@ import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Exercise detail. Stateless: the caller resolves [alternatives]
@@ -50,7 +64,9 @@ import java.util.Locale
  * is A / a live preset — e.g. squat reads as its limited check),
  * Form check as a secondary action beside that capability line,
  * personal records and recent sessions as flat tabular rows when
- * the caller supplies them (no placeholder numbers), secondary
+ * the caller supplies them (no placeholder numbers), the logged-set
+ * history chart (e1RM / top set / volume / best reps, unit-aware,
+ * honest empty state) behind a "Your progress" expand row, secondary
  * sections collapsed behind expand rows, and "Start with this
  * exercise" as the sticky thumb-zone primary when the caller wires
  * [onStartWithExercise]. Until then the sticky bar keeps the
@@ -339,6 +355,13 @@ fun ExerciseDetailScreen(
                         }
                     }
 
+                    // Logged-set history for this exercise (real sets only).
+                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                    ExerciseProgressSection(
+                        exercise = exercise,
+                        showRecords = personalRecords.isEmpty()
+                    )
+
                     // Preset only: form history + camera setup.
                     if (isPreset && formSummary != null) {
                         HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
@@ -537,6 +560,355 @@ fun ExerciseDetailScreen(
         }
     }
 }
+
+/**
+ * "Your progress" for this exercise, derived on the spot from finished
+ * workouts' logged sets via [ProgressRepository] / [ProgressMath] —
+ * the same aggregation as the Progress tab, so the two never disagree.
+ * Warmups never count. No logged sets is an honest empty state, never
+ * sample data. Display units follow settings; values are stored kg.
+ */
+@Composable
+private fun ExerciseProgressSection(
+    exercise: ExerciseEntity,
+    showRecords: Boolean = true
+) {
+    val context = LocalContext.current
+    var data by remember(exercise.id) { mutableStateOf<ProgressData?>(null) }
+    var loadFailed by remember(exercise.id) { mutableStateOf(false) }
+    var units by remember(exercise.id) { mutableStateOf(UnitSystem.KG) }
+    var metric by rememberSaveable(exercise.id) {
+        mutableStateOf(ProgressMetric.E1RM)
+    }
+    var metricExplicit by remember(exercise.id) { mutableStateOf(false) }
+
+    LaunchedEffect(exercise.id) {
+        try {
+            ProgressRepository.create(context.applicationContext)
+                .data.collect { data = it }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loadFailed = true
+        }
+    }
+    LaunchedEffect(exercise.id) {
+        try {
+            SettingsRepository(context.applicationContext)
+                .settings.collect { units = it.units }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep kg; the chart itself still loads.
+        }
+    }
+
+    val timedSets = data?.timedSets
+        ?.filter { it.exercise.id == exercise.id }
+        .orEmpty()
+    val countedSets = timedSets.filter {
+        it.set.completedAt != null && it.set.deletedAt == null &&
+            !LoggingMath.isWarmup(it.set)
+    }
+    val sessionCount = countedSets
+        .map { it.workoutId.ifBlank { "t:${it.workoutStartedAt}" } }
+        .toSet().size
+    val records = LoggingMath.computePrs(countedSets.map { it.set })
+
+    fun seriesFor(m: ProgressMetric): List<ProgressMath.SeriesPoint> =
+        when (m) {
+            ProgressMetric.E1RM -> ProgressMath.exerciseSeries(
+                timedSets, exercise.id, ProgressMath.ExerciseMetric.E1RM
+            )
+            ProgressMetric.TOP_SET -> ProgressMath.exerciseSeries(
+                timedSets, exercise.id, ProgressMath.ExerciseMetric.TOP_SET
+            )
+            ProgressMetric.VOLUME -> ProgressMath.exerciseSeries(
+                timedSets, exercise.id, ProgressMath.ExerciseMetric.VOLUME
+            )
+            ProgressMetric.BEST_REPS ->
+                ProgressMath.bestRepsSeries(timedSets, exercise.id)
+        }
+
+    var effectiveMetric = metric
+    var series = seriesFor(metric)
+    if (series.isEmpty() && !metricExplicit &&
+        metric != ProgressMetric.BEST_REPS
+    ) {
+        val repsSeries = seriesFor(ProgressMetric.BEST_REPS)
+        if (repsSeries.isNotEmpty()) {
+            effectiveMetric = ProgressMetric.BEST_REPS
+            series = repsSeries
+        }
+    }
+
+    val subtitle = when {
+        loadFailed -> "Couldn't load your logged sets"
+        data == null -> "Loading your logged sets…"
+        countedSets.isEmpty() -> "No logged sets yet"
+        records.bestE1rmKg != null ->
+            "Best e1RM " +
+                detailFormatWeight(records.bestE1rmKg ?: 0.0, units) +
+                " · " + sessionLabel(sessionCount)
+        records.bestReps != null ->
+            "Best reps ${records.bestReps} · ${sessionLabel(sessionCount)}"
+        else -> sessionLabel(sessionCount)
+    }
+
+    DetailExpandSection(title = "Your progress", subtitle = subtitle) {
+        when {
+            loadFailed -> Text(
+                text = "Couldn't load your logged sets. Your workouts " +
+                    "are still saved — try reopening this exercise.",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+            data == null -> Text(
+                text = "Loading your logged sets…",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+            countedSets.isEmpty() -> Text(
+                text = "No finished-workout sets logged for this exercise " +
+                    "yet. Log and finish a workout with it and your top " +
+                    "set, estimated 1RM, volume and best reps will chart " +
+                    "here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
+            else -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProgressMetric.entries.forEach { option ->
+                        GymPillChip(
+                            label = detailMetricLabel(option),
+                            selected = option == effectiveMetric,
+                            onClick = {
+                                metric = option
+                                metricExplicit = true
+                            }
+                        )
+                    }
+                }
+
+                val latest = series.lastOrNull()
+                if (latest != null) {
+                    val first = series.first()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        StatBlock(
+                            label = detailMetricLabel(effectiveMetric),
+                            value = detailFormatMetric(
+                                latest.value, effectiveMetric, units
+                            ),
+                            unit = detailMetricUnit(effectiveMetric, units),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = detailFormatDate(latest.timestamp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GymColors.OnSurfaceVariant
+                            )
+                            if (series.size > 1) {
+                                val delta = latest.value - first.value
+                                Text(
+                                    text = detailFormatSignedMetric(
+                                        delta, effectiveMetric, units
+                                    ) + " " +
+                                        detailMetricUnit(effectiveMetric, units) +
+                                        " since " +
+                                        detailFormatDate(first.timestamp),
+                                    style = MaterialTheme.typography.bodySmall
+                                        .tabular(),
+                                    color = GymColors.OnSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LineChart(
+                    points = if (effectiveMetric == ProgressMetric.BEST_REPS ||
+                        units == UnitSystem.KG
+                    ) {
+                        series
+                    } else {
+                        series.map {
+                            it.copy(value = detailDisplayWeight(it.value, units))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(170.dp),
+                    emptyText = "No ${detailMetricLabel(effectiveMetric)} " +
+                        "data yet — log a completed set" +
+                        if (effectiveMetric == ProgressMetric.BEST_REPS) {
+                            " with reps."
+                        } else {
+                            " with weight and reps."
+                        },
+                    valueLabel = {
+                        detailFormatAxis(it) + " " +
+                            detailMetricUnit(effectiveMetric, units)
+                    },
+                    zeroBaseline = effectiveMetric == ProgressMetric.VOLUME ||
+                        effectiveMetric == ProgressMetric.BEST_REPS
+                )
+
+                Text(
+                    text = buildString {
+                        append(
+                            if (series.size == 1) "1 session"
+                            else "${series.size} sessions"
+                        )
+                        append(
+                            " · finished workouts, working sets only " +
+                                "(warmups excluded)"
+                        )
+                        if (effectiveMetric == ProgressMetric.E1RM) {
+                            append(
+                                " · Epley estimate, reps capped at " +
+                                    LoggingMath.E1RM_MAX_REPS
+                            )
+                        }
+                        if (effectiveMetric == ProgressMetric.VOLUME) {
+                            append(" · per session")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+
+                // Personal records, only the ones that exist.
+                val prLines = buildList {
+                    records.heaviestKg?.let {
+                        add("Heaviest" to detailFormatWeight(it, units))
+                    }
+                    records.bestE1rmKg?.let {
+                        add("Best e1RM" to detailFormatWeight(it, units))
+                    }
+                    records.mostRepsAtWeight?.let { (weightKg, reps) ->
+                        add(
+                            "Most reps" to
+                                "$reps × ${detailFormatWeight(weightKg, units)}"
+                        )
+                    } ?: records.bestReps?.let {
+                        add("Best reps" to "$it reps")
+                    }
+                    records.bestVolumeSetKg?.let {
+                        add("Best set volume" to detailFormatWeight(it, units))
+                    }
+                }
+                if (showRecords && prLines.isNotEmpty()) {
+                    Text(
+                        text = "Personal records",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = GymColors.OnSurface
+                    )
+                    prLines.forEach { (label, value) ->
+                        DetailInfoRow(label, value)
+                    }
+                }
+
+                val repsByWeight = ProgressMath.bestRepsByWeight(
+                    timedSets, exercise.id, limit = 3
+                )
+                if (repsByWeight.isNotEmpty()) {
+                    Text(
+                        text = "Best reps by weight",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = GymColors.OnSurface
+                    )
+                    repsByWeight.forEach { entry ->
+                        DetailInfoRow(
+                            detailFormatWeight(entry.weightKg, units),
+                            if (entry.bestReps == 1) "1 rep"
+                            else "${entry.bestReps} reps"
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sessionLabel(count: Int): String =
+    if (count == 1) "1 session" else "$count sessions"
+
+private fun detailMetricLabel(metric: ProgressMetric): String = when (metric) {
+    ProgressMetric.E1RM -> "e1RM"
+    ProgressMetric.TOP_SET -> "Top set"
+    ProgressMetric.VOLUME -> "Volume"
+    ProgressMetric.BEST_REPS -> "Best reps"
+}
+
+private fun detailUnitLabel(units: UnitSystem): String =
+    if (units == UnitSystem.LB) "lb" else "kg"
+
+private fun detailMetricUnit(metric: ProgressMetric, units: UnitSystem): String =
+    if (metric == ProgressMetric.BEST_REPS) "reps" else detailUnitLabel(units)
+
+private fun detailDisplayWeight(kg: Double, units: UnitSystem): Double =
+    if (units == UnitSystem.LB) kg / 0.45359237 else kg
+
+private fun detailFormatWeight(kg: Double, units: UnitSystem): String =
+    "${formatKg(detailDisplayWeight(kg, units))} ${detailUnitLabel(units)}"
+
+private fun detailFormatMetric(
+    valueKgOrReps: Double,
+    metric: ProgressMetric,
+    units: UnitSystem
+): String {
+    val display = if (metric == ProgressMetric.BEST_REPS) {
+        valueKgOrReps
+    } else {
+        detailDisplayWeight(valueKgOrReps, units)
+    }
+    // An estimate gets one decimal; a lifted weight stays exact.
+    return if (metric == ProgressMetric.E1RM) {
+        detailFormatAxis(display)
+    } else {
+        formatKg(display)
+    }
+}
+
+/** One decimal, trimmed: 116.67 -> "116.7", 80.0 -> "80". */
+private fun detailFormatAxis(value: Double): String =
+    if (value == value.toLong().toDouble()) {
+        value.toLong().toString()
+    } else {
+        String.format(Locale.US, "%.1f", value)
+    }
+
+private fun detailFormatSignedMetric(
+    deltaKgOrReps: Double,
+    metric: ProgressMetric,
+    units: UnitSystem
+): String {
+    val display = if (metric == ProgressMetric.BEST_REPS) {
+        deltaKgOrReps
+    } else {
+        detailDisplayWeight(deltaKgOrReps, units)
+    }
+    return when {
+        display > 0.0 -> "+${formatKg(display)}"
+        display < 0.0 -> "−${formatKg(abs(display))}"
+        else -> "±0"
+    }
+}
+
+private fun detailFormatDate(epochMillis: Long): String =
+    SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(epochMillis))
 
 /**
  * One collapsed section: a 48dp header row (title, optional quiet
