@@ -1,5 +1,6 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,8 +98,17 @@ fun WorkoutDetailScreen(
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     var pendingRemoveExercise by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var notes by remember(workout.id) { mutableStateOf(workout.notes) }
+    var pendingDeleteSet by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Saveable so rotation/process death mid-typing keeps the draft;
+    // leaving via Back saves it (below) instead of silently dropping it.
+    var notes by rememberSaveable(workout.id) { mutableStateOf(workout.notes) }
     val exerciseById = remember(exercises) { exercises.associateBy { it.id } }
+
+    // System back/gesture saves a notes draft too, same as the arrow.
+    BackHandler {
+        if (notes != workout.notes) onNotesChange(notes)
+        onBack()
+    }
 
     val allSets = exercisesWithSets.flatMap { it.sets }
     val completedSets = allSets.filter { it.completedAt != null }
@@ -122,7 +132,10 @@ fun WorkoutDetailScreen(
             GymIconCircleButton(
                 icon = GymIcons.ArrowBack,
                 contentDescription = "Back",
-                onClick = onBack,
+                onClick = {
+                    if (notes != workout.notes) onNotesChange(notes)
+                    onBack()
+                },
                 size = 48.dp
             )
             GymPillChip(
@@ -275,7 +288,9 @@ fun WorkoutDetailScreen(
                     formScores = formScores,
                     onUpdateSet = onUpdateSet,
                     onAddSet = { onAddSet(withSets.workoutExercise.id) },
-                    onDeleteSet = onDeleteSet,
+                    onDeleteSet = { setId ->
+                        pendingDeleteSet = setId to (exercise?.name ?: "Exercise")
+                    },
                     onRemoveExercise = {
                         pendingRemoveExercise =
                             withSets.workoutExercise.id to (exercise?.name ?: "Exercise")
@@ -332,6 +347,20 @@ fun WorkoutDetailScreen(
             onConfirm = {
                 showDeleteDialog = false
                 onDelete()
+            }
+        )
+    }
+
+    pendingDeleteSet?.let { (setId, exerciseName) ->
+        TrainConfirmDialog(
+            title = "Delete set?",
+            text = "This $exerciseName set will be removed from the workout.",
+            confirmLabel = "Delete",
+            destructive = true,
+            onDismiss = { pendingDeleteSet = null },
+            onConfirm = {
+                pendingDeleteSet = null
+                onDeleteSet(setId)
             }
         )
     }
@@ -482,11 +511,25 @@ private fun SetRow(
     var repsFocused by remember(set.id) { mutableStateOf(false) }
     val completed = set.completedAt != null
 
+    // Keep the fields in sync with the stored set (e.g. after an
+    // import or another edit) without fighting active typing.
+    androidx.compose.runtime.LaunchedEffect(set.weightKg, weightFocused) {
+        if (!weightFocused) weightText = formatWeightInput(set.weightKg)
+    }
+    androidx.compose.runtime.LaunchedEffect(set.reps, repsFocused) {
+        if (!repsFocused) repsText = set.reps?.toString() ?: ""
+    }
+
     fun commitWeight() {
-        val trimmed = weightText.trim()
+        // Accept comma decimals; reject non-finite values ("NaN" and
+        // "Infinity" parse as doubles and previously got stored,
+        // corrupting volume math and making JSON backup impossible)
+        // and implausible magnitudes from a stray extra digit.
+        val trimmed = weightText.trim().replace(',', '.')
         val parsed = if (trimmed.isEmpty()) null else trimmed.toDoubleOrNull()
         when {
-            trimmed.isNotEmpty() && (parsed == null || parsed < 0.0) ->
+            trimmed.isNotEmpty() &&
+                (parsed == null || !parsed.isFinite() || parsed < 0.0 || parsed > 2000.0) ->
                 weightText = formatWeightInput(set.weightKg)
             parsed != set.weightKg -> onUpdateSet(set.copy(weightKg = parsed))
         }
@@ -496,7 +539,7 @@ private fun SetRow(
         val trimmed = repsText.trim()
         val parsed = if (trimmed.isEmpty()) null else trimmed.toIntOrNull()
         when {
-            trimmed.isNotEmpty() && (parsed == null || parsed < 0) ->
+            trimmed.isNotEmpty() && (parsed == null || parsed < 0 || parsed > 10_000) ->
                 repsText = set.reps?.toString() ?: ""
             parsed != set.reps -> onUpdateSet(set.copy(reps = parsed))
         }

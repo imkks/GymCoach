@@ -65,6 +65,7 @@ fun CoachHomeScreen(
     onOpenSet: (Long) -> Unit,
     onOpenCustom: () -> Unit = {},
     onOpenStandards: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     modifier: Modifier = Modifier,
     hasLastVideo: Boolean = false,
     onRerunLastVideo: () -> Unit = {}
@@ -235,7 +236,9 @@ fun CoachHomeScreen(
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -245,6 +248,13 @@ fun CoachHomeScreen(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Reference standards")
+                }
+                TextButton(
+                    onClick = onOpenChat,
+                    enabled = !analyzing,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Ask coach")
                 }
                 TextButton(
                     onClick = onOpenCustom,

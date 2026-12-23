@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,16 +36,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.evertrail.gymcoach.data.UnitSystem
+import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.domain.ProgressMath
+import com.evertrail.gymcoach.feature.progress.ProgressMetric
 import com.evertrail.gymcoach.feature.progress.ProgressUiState
 import com.evertrail.gymcoach.feature.progress.ProgressViewModel
 import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
 import com.evertrail.gymcoach.ui.components.GymIcons
+import com.evertrail.gymcoach.ui.components.BarPoint
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.LineChart
 import com.evertrail.gymcoach.ui.components.MuscleBarChart
 import com.evertrail.gymcoach.ui.components.SectionHeader
+import com.evertrail.gymcoach.ui.components.WeeklyBarChart
 import com.evertrail.gymcoach.ui.components.StatBlock
 import com.evertrail.gymcoach.ui.components.scoreAccentColor
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -59,7 +65,8 @@ import kotlin.math.abs
  * weekly sets per muscle vs the 10–20 target, a grouped PR list, and a
  * single expandable consistency line for streak facts. All derivation
  * lives in [ProgressViewModel] / [ProgressMath]; this screen only renders
- * [ProgressUiState]. Weights in kg.
+ * [ProgressUiState]. Series values are kg; display follows the units
+ * setting (kg / lb).
  */
 @Composable
 fun ProgressScreen(
@@ -178,6 +185,7 @@ fun ProgressScreen(
             }
 
             if (state.hasFinishedWorkouts) {
+                item(key = "weekly-training") { WeeklyTrainingCard(state) }
                 item(key = "weekly") { WeeklyMuscleCard(state) }
                 item(key = "prs-header") {
                     ProgressSectionHeader(title = "PR board")
@@ -198,7 +206,7 @@ fun ProgressScreen(
                                 if (index > 0) {
                                     HorizontalDivider(color = GymColors.OutlineVariant)
                                 }
-                                PrRow(entry)
+                                PrRow(entry, state.units)
                             }
                         }
                     }
@@ -316,6 +324,13 @@ private fun ConsistencyLine(state: ProgressUiState) {
                     modifier = Modifier.weight(1f)
                 )
             }
+            val perWeek = (streak?.workoutsLast28Days ?: 0) / 4.0
+            Text(
+                text = "≈ ${formatProgressKg(perWeek)} workouts/week " +
+                    "over the last 28 days",
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
+            )
         }
     }
 }
@@ -324,7 +339,7 @@ private fun ConsistencyLine(state: ProgressUiState) {
 private fun ExerciseProgressContent(
     state: ProgressUiState,
     onSelectExercise: (String) -> Unit,
-    onSelectMetric: (ProgressMath.ExerciseMetric) -> Unit
+    onSelectMetric: (ProgressMetric) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state.exercisesWithData.isEmpty()) {
@@ -367,8 +382,8 @@ private fun ExerciseProgressContent(
             ) {
                 StatBlock(
                     label = metricLabel(state.metric),
-                    value = formatProgressKg(latest.value),
-                    unit = "kg",
+                    value = formatMetricValue(latest.value, state.metric, state.units),
+                    unit = metricUnit(state.metric, state.units),
                     accentColor = GymColors.Primary,
                     modifier = Modifier.weight(1f)
                 )
@@ -384,7 +399,8 @@ private fun ExerciseProgressContent(
                     if (state.series.size > 1) {
                         val delta = latest.value - first.value
                         Text(
-                            text = "${formatSignedKg(delta)} kg since " +
+                            text = "${formatSignedMetric(delta, state.metric, state.units)} " +
+                                "${metricUnit(state.metric, state.units)} since " +
                                 formatProgressDate(first.timestamp),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.Bold
@@ -403,15 +419,61 @@ private fun ExerciseProgressContent(
 
         ChartFrame {
             LineChart(
-                points = state.series,
+                points = displaySeries(state),
                 modifier = Modifier.fillMaxWidth().height(190.dp),
-            emptyText = "No ${metricLabel(state.metric)} data for this exercise yet — " +
-                "log a completed set with weight and reps.",
-                valueLabel = { formatProgressKg(it) }
+                emptyText = "No ${metricLabel(state.metric)} data for this " +
+                    "exercise yet — log a completed set" +
+                    if (state.metric == ProgressMetric.BEST_REPS) {
+                        " with reps."
+                    } else {
+                        " with weight and reps."
+                    },
+                valueLabel = {
+                    formatProgressKg(it) + " " +
+                        metricUnit(state.metric, state.units)
+                },
+                zeroBaseline = state.metric == ProgressMetric.VOLUME ||
+                    state.metric == ProgressMetric.BEST_REPS
+            )
+        }
+        if (state.series.isNotEmpty()) {
+            Text(
+                text = buildString {
+                    append(
+                        if (state.series.size == 1) "1 session"
+                        else "${state.series.size} sessions"
+                    )
+                    append(" · working sets only, warmups excluded")
+                    if (state.metric == ProgressMetric.E1RM) {
+                        append(
+                            " · Epley estimate, reps capped at " +
+                                LoggingMath.E1RM_MAX_REPS
+                        )
+                    }
+                    if (state.metric == ProgressMetric.VOLUME) {
+                        append(" · per session")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
             )
         }
     }
 }
+
+/** Series converted to display units (reps pass through unchanged). */
+private fun displaySeries(
+    state: ProgressUiState
+): List<ProgressMath.SeriesPoint> =
+    if (state.metric == ProgressMetric.BEST_REPS ||
+        state.units == UnitSystem.KG
+    ) {
+        state.series
+    } else {
+        state.series.map {
+            it.copy(value = displayWeight(it.value, state.units))
+        }
+    }
 
 /** Charts sit directly on the card — whitespace, not an inset frame. */
 @Composable
@@ -421,8 +483,8 @@ private fun ChartFrame(content: @Composable () -> Unit) {
 
 @Composable
 private fun MetricSegmentedControl(
-    selected: ProgressMath.ExerciseMetric,
-    onSelect: (ProgressMath.ExerciseMetric) -> Unit
+    selected: ProgressMetric,
+    onSelect: (ProgressMetric) -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -432,7 +494,7 @@ private fun MetricSegmentedControl(
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        ProgressMath.ExerciseMetric.entries.forEach { metric ->
+        ProgressMetric.entries.forEach { metric ->
             val isSelected = metric == selected
             Box(
                 modifier = Modifier
@@ -446,7 +508,7 @@ private fun MetricSegmentedControl(
             ) {
                 Text(
                     text = metricLabel(metric),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (isSelected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
                     maxLines = 1
                 )
@@ -464,7 +526,11 @@ private fun WeeklyMuscleCard(state: ProgressUiState) {
                 if (state.weekStartMillis > 0L) {
                     append("Week of ${formatProgressDate(state.weekStartMillis)} • ")
                 }
-                append("Target 10–20 sets per muscle")
+                append(
+                    "Hard sets by primary muscle (warmups don't count). " +
+                        "Guideline 10–20 per muscle; muscles trained in " +
+                        "the last 4 weeks with none this week show 0."
+                )
             },
             style = MaterialTheme.typography.bodySmall,
             color = GymColors.OnSurfaceVariant
@@ -476,8 +542,82 @@ private fun WeeklyMuscleCard(state: ProgressUiState) {
     }
 }
 
+private enum class WeeklyMeasure(val label: String) {
+    TONNAGE("Tonnage"), SETS("Sets"), WORKOUTS("Workouts")
+}
+
+/**
+ * Last 8 weeks of training totals. Zero weeks are real bars; the
+ * current (partial) week is highlighted and labelled as in progress so
+ * it is never compared like-for-like with full weeks.
+ */
 @Composable
-private fun PrRow(entry: ProgressMath.ExercisePrs) {
+private fun WeeklyTrainingCard(state: ProgressUiState) {
+    var measure by rememberSaveable { mutableStateOf(WeeklyMeasure.TONNAGE) }
+    val buckets = state.weeklyTraining
+    if (buckets.isEmpty()) return
+    // Bodyweight-only training has no tonnage; default to sets then.
+    val effective = if (measure == WeeklyMeasure.TONNAGE &&
+        buckets.all { it.tonnageKg <= 0.0 }
+    ) {
+        WeeklyMeasure.SETS
+    } else {
+        measure
+    }
+    GymCard(contentPadding = PaddingValues(16.dp)) {
+        SectionHeader(title = "Weekly training")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WeeklyMeasure.entries.forEach { option ->
+                GymPillChip(
+                    label = option.label,
+                    selected = option == effective,
+                    onClick = { measure = option }
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        WeeklyBarChart(
+            bars = buckets.map { bucket ->
+                BarPoint(
+                    label = formatWeekLabel(bucket.weekStartMillis),
+                    value = when (effective) {
+                        WeeklyMeasure.TONNAGE ->
+                            displayWeight(bucket.tonnageKg, state.units)
+                        WeeklyMeasure.SETS -> bucket.hardSets.toDouble()
+                        WeeklyMeasure.WORKOUTS -> bucket.workouts.toDouble()
+                    },
+                    highlighted = bucket.isCurrentWeek
+                )
+            },
+            valueLabel = { formatCompact(it) }
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = buildString {
+                append(
+                    when (effective) {
+                        WeeklyMeasure.TONNAGE ->
+                            "Tonnage per week (${unitLabel(state.units)}), " +
+                                "working sets only"
+                        WeeklyMeasure.SETS -> "Hard sets per week, warmups excluded"
+                        WeeklyMeasure.WORKOUTS -> "Finished workouts per week"
+                    }
+                )
+                append(" · weeks start Monday · highlighted week is still in progress")
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = GymColors.OnSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun PrRow(entry: ProgressMath.ExercisePrs, units: UnitSystem) {
     val records = entry.records
     var expanded by rememberSaveable(entry.exerciseId) { mutableStateOf(false) }
     Column(
@@ -504,10 +644,19 @@ private fun PrRow(entry: ProgressMath.ExercisePrs) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Heaviest " +
-                        (records.heaviestKg?.let { "${formatProgressKg(it)} kg" } ?: "—") +
-                        " · Best e1RM " +
-                        (records.bestE1rmKg?.let { "${formatProgressKg(it)} kg" } ?: "—"),
+                    text = if (records.heaviestKg != null) {
+                        "Heaviest " +
+                            formatWeight(records.heaviestKg ?: 0.0, units) +
+                            " · Best e1RM " +
+                            (records.bestE1rmKg?.let {
+                                formatWeight(it, units)
+                            } ?: "—")
+                    } else {
+                        "Best reps ${records.bestReps ?: "—"}" +
+                            (records.bestRepsWeightKg?.let {
+                                " × ${formatWeight(it, units)}"
+                            } ?: " (bodyweight)")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1,
@@ -533,15 +682,15 @@ private fun PrRow(entry: ProgressMath.ExercisePrs) {
                 PrStat(
                     label = "Best set volume",
                     value = records.bestVolumeSetKg?.let {
-                        "${formatProgressKg(it)} kg"
+                        formatWeight(it, units)
                     } ?: "—",
                     modifier = Modifier.weight(1f)
                 )
                 PrStat(
                     label = "Most reps",
                     value = records.mostRepsAtWeight?.let { (weightKg, reps) ->
-                        "$reps × ${formatProgressKg(weightKg)} kg"
-                    } ?: "—",
+                        "$reps × ${formatWeight(weightKg, units)}"
+                    } ?: records.bestReps?.let { "$it reps" } ?: "—",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -569,8 +718,8 @@ private fun BodyweightContent(state: ProgressUiState) {
         ) {
             StatBlock(
                 label = "Latest",
-                value = formatProgressKg(latest.value),
-                unit = "kg",
+                value = formatProgressKg(displayWeight(latest.value, state.units)),
+                unit = unitLabel(state.units),
                 modifier = Modifier.weight(1f)
             )
             Column(
@@ -585,7 +734,8 @@ private fun BodyweightContent(state: ProgressUiState) {
                 if (state.bodyweight.size > 1) {
                     val first = state.bodyweight.first()
                     Text(
-                        text = "${formatSignedKg(latest.value - first.value)} kg since " +
+                        text = "${formatSignedKg(displayWeight(latest.value - first.value, state.units))} " +
+                            "${unitLabel(state.units)} since " +
                             formatProgressDate(first.timestamp),
                         style = MaterialTheme.typography.bodySmall,
                         color = GymColors.OnSurfaceVariant,
@@ -596,11 +746,15 @@ private fun BodyweightContent(state: ProgressUiState) {
         }
         ChartFrame {
             LineChart(
-                points = state.bodyweight,
+                points = state.bodyweight.map {
+                    it.copy(value = displayWeight(it.value, state.units))
+                },
                 modifier = Modifier.fillMaxWidth().height(170.dp),
                 lineColor = GymColors.Primary,
                 emptyText = "No bodyweight logged yet.",
-                valueLabel = { formatProgressKg(it) }
+                valueLabel = {
+                    formatProgressKg(it) + " " + unitLabel(state.units)
+                }
             )
         }
     }
@@ -657,7 +811,18 @@ private fun FormScoreContent(state: ProgressUiState) {
                 points = state.formScores,
                 modifier = Modifier.fillMaxWidth().height(170.dp),
                 emptyText = "No form analyses yet.",
-                valueLabel = { formatProgressKg(it) }
+                valueLabel = { formatProgressKg(it) + " / 100" }
+            )
+        }
+        if (state.formScores.isNotEmpty()) {
+            Text(
+                text = if (state.formScores.size == 1) {
+                    "1 form analysis · score out of 100"
+                } else {
+                    "${state.formScores.size} form analyses · score out of 100"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = GymColors.OnSurfaceVariant
             )
         }
     }
@@ -721,11 +886,67 @@ private fun PrStat(
     }
 }
 
-private fun metricLabel(metric: ProgressMath.ExerciseMetric): String = when (metric) {
-    ProgressMath.ExerciseMetric.E1RM -> "e1RM"
-    ProgressMath.ExerciseMetric.TOP_SET -> "Top set"
-    ProgressMath.ExerciseMetric.VOLUME -> "Volume"
+private fun metricLabel(metric: ProgressMetric): String = when (metric) {
+    ProgressMetric.E1RM -> "e1RM"
+    ProgressMetric.TOP_SET -> "Top set"
+    ProgressMetric.VOLUME -> "Volume"
+    ProgressMetric.BEST_REPS -> "Best reps"
 }
+
+private fun metricUnit(metric: ProgressMetric, units: UnitSystem): String =
+    if (metric == ProgressMetric.BEST_REPS) "reps" else unitLabel(units)
+
+private fun unitLabel(units: UnitSystem): String =
+    if (units == UnitSystem.LB) "lb" else "kg"
+
+/** kg -> display units. Storage and series values stay kg. */
+private fun displayWeight(kg: Double, units: UnitSystem): Double =
+    if (units == UnitSystem.LB) kg / 0.45359237 else kg
+
+private fun formatWeight(kg: Double, units: UnitSystem): String =
+    "${formatExactWeight(displayWeight(kg, units))} ${unitLabel(units)}"
+
+/** Exact lifted weight: 101.25 stays "101.25", not rounded to 101.3. */
+private fun formatExactWeight(value: Double): String = when {
+    !value.isFinite() -> "—"
+    abs(value) >= 1000.0 -> String.format(Locale.US, "%,.0f", value)
+    value == value.toLong().toDouble() -> value.toLong().toString()
+    else -> String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+}
+
+private fun formatMetricValue(
+    valueKgOrReps: Double,
+    metric: ProgressMetric,
+    units: UnitSystem
+): String = formatProgressKg(
+    if (metric == ProgressMetric.BEST_REPS) {
+        valueKgOrReps
+    } else {
+        displayWeight(valueKgOrReps, units)
+    }
+)
+
+private fun formatSignedMetric(
+    deltaKgOrReps: Double,
+    metric: ProgressMetric,
+    units: UnitSystem
+): String = formatSignedKg(
+    if (metric == ProgressMetric.BEST_REPS) {
+        deltaKgOrReps
+    } else {
+        displayWeight(deltaKgOrReps, units)
+    }
+)
+
+/** 12400.0 -> "12.4k"; 850.0 -> "850". For weekly bar labels. */
+private fun formatCompact(value: Double): String = when {
+    !value.isFinite() -> "—"
+    abs(value) >= 10_000.0 -> String.format(Locale.US, "%.1fk", value / 1000.0)
+    else -> formatProgressKg(value)
+}
+
+private fun formatWeekLabel(epochMillis: Long): String =
+    SimpleDateFormat("MMM d", Locale.US).format(Date(epochMillis))
 
 /** 1240.0 -> "1,240"; 82.5 -> "82.5"; 80.0 -> "80". */
 private fun formatProgressKg(value: Double): String = when {
@@ -742,7 +963,7 @@ private fun formatSignedKg(value: Double): String = when {
 }
 
 private fun formatProgressDate(epochMillis: Long): String =
-    SimpleDateFormat("MMM d", Locale.US).format(Date(epochMillis))
+    SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(epochMillis))
 
 private fun plural(count: Int, noun: String): String =
     if (count == 1) noun else noun + "s"

@@ -171,6 +171,57 @@ object CoachValidator {
         return problems
     }
 
+    // --- Free-text chat replies (backend chatbot) -------------------------
+    //
+    // A chat reply is prose, not structured evidence, so it cannot be
+    // validated the way a CoachReport can. What we CAN do honestly:
+    // flag specific numeric claims (weights, reps, percentages, scores)
+    // whose value never appeared in anything we sent the backend (the
+    // labelled data message + the user's own messages). The UI appends
+    // a visible "unverified numbers" caution; the reply itself is left
+    // untouched. Generic programming advice ("3 sets of 10 reps") will
+    // trip this too — that is intended: those numbers are guidance,
+    // not measurements of this user, and the caution says so.
+
+    private val NUMBER_UNIT = Regex(
+        """(\d+(?:\.\d+)?)\s*(kg|kgs|lb|lbs|reps?|percent|pts?|points?)(?![a-z])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val NUMBER_PERCENT = Regex("""(\d+(?:\.\d+)?)\s*%""")
+    private val NUMBER_OF_100 = Regex(
+        """(\d+(?:\.\d+)?)\s*(?:/\s*100|out of 100)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SCORE_OF = Regex(
+        """\bscore\s+(?:of\s+)?(\d+(?:\.\d+)?)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val ANY_NUMBER = Regex("""\d+(?:\.\d+)?""")
+
+    /**
+     * Distinct numeric-claim texts in [reply] whose value is not present
+     * (within the same tolerance as evidence validation) in
+     * [contextSent]. Empty list = nothing to caution about. Matching is
+     * by value only, not unit: "100" in context covers "100 kg".
+     */
+    fun unverifiedNumericClaims(reply: String, contextSent: String): List<String> {
+        val contextNumbers = ANY_NUMBER.findAll(contextSent)
+            .mapNotNull { it.value.toDoubleOrNull() }
+            .filter { it.isFinite() }
+            .toList()
+        val claims = LinkedHashMap<String, Double>()
+        for (pattern in listOf(NUMBER_UNIT, NUMBER_PERCENT, NUMBER_OF_100, SCORE_OF)) {
+            for (match in pattern.findAll(reply)) {
+                val value = match.groupValues[1].toDoubleOrNull() ?: continue
+                if (!value.isFinite()) continue
+                claims.putIfAbsent(match.value.trim(), value)
+            }
+        }
+        return claims.entries
+            .filter { (_, value) -> contextNumbers.none { isClose(value, it) } }
+            .map { it.key }
+    }
+
     fun fallbackReport(workoutJson: JSONObject): CoachReport {
         val s = workoutJson.optJSONObject("set")
         val score = if (s != null && !s.isNull("score")) s.optInt("score").toString() else "--"

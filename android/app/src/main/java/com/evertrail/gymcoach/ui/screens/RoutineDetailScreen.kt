@@ -77,6 +77,7 @@ fun RoutineDetailScreen(
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
+    var pendingRemoveItem by remember { mutableStateOf<Pair<String, String>?>(null) }
     val exerciseById = remember(exercises) { exercises.associateBy { it.id } }
 
     Column(
@@ -204,7 +205,10 @@ fun RoutineDetailScreen(
                     item = item,
                     exercise = exerciseById[item.exerciseId],
                     onUpdateItem = onUpdateItem,
-                    onRemove = { onRemoveItem(item.id) }
+                    onRemove = {
+                        pendingRemoveItem =
+                            item.id to (exerciseById[item.exerciseId]?.name ?: "Exercise")
+                    }
                 )
             }
             item(key = "add-exercise") {
@@ -240,6 +244,21 @@ fun RoutineDetailScreen(
             onConfirm = { name ->
                 onRename(name)
                 showRenameDialog = false
+            }
+        )
+    }
+
+    pendingRemoveItem?.let { (itemId, exerciseName) ->
+        TrainConfirmDialog(
+            title = "Remove exercise?",
+            text = "$exerciseName and its targets will be removed from " +
+                "this routine. Past workouts are not affected.",
+            confirmLabel = "Remove",
+            destructive = true,
+            onDismiss = { pendingRemoveItem = null },
+            onConfirm = {
+                pendingRemoveItem = null
+                onRemoveItem(itemId)
             }
         )
     }

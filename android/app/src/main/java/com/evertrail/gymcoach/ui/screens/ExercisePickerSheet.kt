@@ -32,8 +32,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,14 +85,71 @@ fun ExercisePickerSheet(
     val exercises by repository.exercises.collectAsStateWithLifecycle(
         initialValue = emptyList()
     )
+    // Recent/frequent picks float to the top so the exercises this
+    // lifter actually does are one tap away. Stored locally (no schema):
+    // a capped recent-id list plus pick counts.
+    val prefs = remember(context) {
+        context.applicationContext
+            .getSharedPreferences(PICKER_PREFS, android.content.Context.MODE_PRIVATE)
+    }
+    val priorityIds = remember(prefs) {
+        val recent = prefs.getString(KEY_RECENT, "")
+            ?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+        val counts = prefs.getString(KEY_COUNTS, "")
+            ?.split(';')?.mapNotNull { entry ->
+                val parts = entry.split('=')
+                val count = parts.getOrNull(1)?.toIntOrNull()
+                if (parts.size == 2 && count != null) parts[0] to count else null
+            }?.toMap() ?: emptyMap()
+        ExerciseFilter.priorityIds(recent, counts)
+    }
+    fun recordPick(exerciseId: String) {
+        val recent = (listOf(exerciseId) + priorityIds)
+            .distinct().take(MAX_RECENT)
+        val counts = prefs.getString(KEY_COUNTS, "")
+            ?.split(';')?.mapNotNull { entry ->
+                val parts = entry.split('=')
+                val count = parts.getOrNull(1)?.toIntOrNull()
+                if (parts.size == 2 && count != null) parts[0] to count else null
+            }?.toMap()?.toMutableMap() ?: mutableMapOf()
+        counts[exerciseId] = (counts[exerciseId] ?: 0) + 1
+        prefs.edit()
+            .putString(KEY_RECENT, recent.joinToString(","))
+            .putString(
+                KEY_COUNTS,
+                counts.entries.joinToString(";") { "${it.key}=${it.value}" }
+            )
+            .apply()
+    }
+    val scope = rememberCoroutineScope()
     ExercisePickerSheet(
         exercises = exercises,
         isLoading = exercises.isEmpty() && !seedAttempted,
+        priorityIds = priorityIds,
         onDismiss = onDismiss,
-        onPick = onPick,
+        onPick = { exerciseId ->
+            recordPick(exerciseId)
+            onPick(exerciseId)
+        },
+        onCreateCustom = { name ->
+            scope.launch {
+                try {
+                    val created = repository.createCustom(name, "Other", "")
+                    recordPick(created.id)
+                    onPick(created.id)
+                } catch (_: Exception) {
+                    // Stay in the picker; the lifter can pick existing.
+                }
+            }
+        },
         modifier = modifier
     )
 }
+
+private const val PICKER_PREFS = "exercise_picker"
+private const val KEY_RECENT = "recent_ids"
+private const val KEY_COUNTS = "pick_counts"
+private const val MAX_RECENT = 12
 
 /** Stateless overload for callers that already hold the exercise list. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,19 +159,28 @@ fun ExercisePickerSheet(
     onDismiss: () -> Unit,
     onPick: (exerciseId: String) -> Unit,
     modifier: Modifier = Modifier,
-    isLoading: Boolean = false
+    isLoading: Boolean = false,
+    priorityIds: List<String> = emptyList(),
+    /** Creates a custom exercise with this name and picks it; null hides
+     *  the create row. */
+    onCreateCustom: ((name: String) -> Unit)? = null
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val results = remember(exercises, query) {
+    val results = remember(exercises, query, priorityIds) {
         ExerciseFilter.filter(
             exercises = exercises,
             query = query,
             muscle = null,
             equipment = null,
             difficulty = null,
-            favoritesOnly = false
+            favoritesOnly = false,
+            priorityIds = priorityIds
         )
     }
+    val trimmedQuery = query.trim()
+    val canCreateCustom = onCreateCustom != null &&
+        trimmedQuery.length >= 2 &&
+        exercises.none { it.name.equals(trimmedQuery, ignoreCase = true) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -230,11 +298,10 @@ fun ExercisePickerSheet(
                     }
                 }
 
-                results.isEmpty() -> {
+                results.isEmpty() && !canCreateCustom -> {
                     EmptyState(
                         title = "No exercises match",
-                        body = "Try a different search, or add a custom " +
-                            "exercise from the library.",
+                        body = "Try a different search.",
                         icon = GymIcons.Dumbbell,
                         telemetryLabel = "NO MATCHES",
                         modifier = Modifier.fillMaxWidth()
@@ -249,6 +316,16 @@ fun ExercisePickerSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 8.dp)
                     ) {
+                        if (canCreateCustom) {
+                            item(key = "create-custom") {
+                                CreateCustomRow(
+                                    name = trimmedQuery,
+                                    onCreate = {
+                                        onCreateCustom?.invoke(trimmedQuery)
+                                    }
+                                )
+                            }
+                        }
                         items(results, key = { it.id }) { exercise ->
                             ExercisePickerRow(
                                 exercise = exercise,
@@ -311,6 +388,44 @@ private fun ExercisePickerRow(
             Icon(
                 imageVector = GymIcons.Add,
                 contentDescription = "Add ${exercise.name}",
+                tint = GymColors.Primary,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+/** One-tap custom exercise creation from the search text, so a missing
+ *  exercise never forces a trip to the library mid-workout. */
+@Composable
+private fun CreateCustomRow(name: String, onCreate: () -> Unit) {
+    GymCard(onClick = onCreate, contentPadding = PaddingValues(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Create \"$name\"",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = GymColors.OnSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Custom exercise · log only",
+                    style = GymMono.Small,
+                    color = GymColors.OnSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Icon(
+                imageVector = GymIcons.Add,
+                contentDescription = "Create custom exercise $name",
                 tint = GymColors.Primary,
                 modifier = Modifier.size(26.dp)
             )

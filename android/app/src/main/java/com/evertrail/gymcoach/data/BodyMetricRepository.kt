@@ -48,6 +48,7 @@ class BodyMetricRepository(private val dao: BodyMetricDao) {
         notes: String = ""
     ): BodyMetricEntity {
         require(value.isFinite() && value > 0.0) { "Metric value must be positive: $value" }
+        requireValidRecordedAt(recordedAt)
         val now = System.currentTimeMillis()
         val entry = BodyMetricEntity(
             id = Ids.newId(),
@@ -64,8 +65,11 @@ class BodyMetricRepository(private val dao: BodyMetricDao) {
     }
 
     /**
-     * Updates [entry]'s value, recorded date, and notes in place (type and
-     * unit are fixed at creation) and returns the updated row.
+     * Updates [entry]'s value, recorded date, and notes in place and
+     * returns the updated row. Identity fields (type, unit, creation,
+     * deletion) come from the stored row, so a stale copy can neither
+     * resurrect a deleted entry nor invent a row that never existed;
+     * throws [NoSuchElementException] if the entry is gone/deleted.
      */
     suspend fun update(
         entry: BodyMetricEntity,
@@ -74,7 +78,11 @@ class BodyMetricRepository(private val dao: BodyMetricDao) {
         notes: String
     ): BodyMetricEntity {
         require(value.isFinite() && value > 0.0) { "Metric value must be positive: $value" }
-        val updated = entry.copy(
+        requireValidRecordedAt(recordedAt)
+        val stored = dao.getAllIncludingDeleted()
+            .firstOrNull { it.id == entry.id && it.deletedAt == null }
+            ?: throw NoSuchElementException("Body metric not found: ${entry.id}")
+        val updated = stored.copy(
             value = value,
             recordedAt = recordedAt,
             notes = notes.trim(),
@@ -82,6 +90,15 @@ class BodyMetricRepository(private val dao: BodyMetricDao) {
         )
         dao.upsert(updated)
         return updated
+    }
+
+    /** A measurement cannot predate the epoch or sit in the future
+     *  (one day of slack for timezone/clock skew on a picked date). */
+    private fun requireValidRecordedAt(recordedAt: Long) {
+        require(recordedAt > 0L) { "recordedAt must be positive: $recordedAt" }
+        require(recordedAt <= System.currentTimeMillis() + BodyMetricMath.DAY_MS) {
+            "recordedAt is in the future: $recordedAt"
+        }
     }
 
     /** Soft-deletes the entry with [id]; it disappears from all flows. */

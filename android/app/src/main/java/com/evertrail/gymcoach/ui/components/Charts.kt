@@ -56,7 +56,11 @@ import kotlin.math.max
  * non-finite values are dropped. A single point renders as a centered dot,
  * and a flat series is padded so the line sits mid-chart.
  *
- * [valueLabel] formats axis values (defaults to a trimmed decimal).
+ * [valueLabel] formats axis values (defaults to a trimmed decimal);
+ * callers should include the unit (e.g. "82.5 kg") so the axis is never
+ * unitless. [zeroBaseline] anchors the axis at 0 — right for volume,
+ * where a truncated axis would exaggerate small changes; strength /
+ * bodyweight keep a fitted axis whose labels show the real range.
  */
 @Composable
 fun LineChart(
@@ -64,7 +68,8 @@ fun LineChart(
     modifier: Modifier = Modifier.fillMaxWidth().height(180.dp),
     lineColor: Color = GymColors.Primary,
     emptyText: String = "No data yet",
-    valueLabel: (Double) -> String = { formatChartValue(it) }
+    valueLabel: (Double) -> String = { formatChartValue(it) },
+    zeroBaseline: Boolean = false
 ) {
     val sorted = points
         .filter { it.value.isFinite() }
@@ -91,17 +96,35 @@ fun LineChart(
 
     val rawMin = sorted.minOf { it.value }
     val rawMax = sorted.maxOf { it.value }
-    // Pad flat (or near-flat) series so the range is never zero.
-    val pad = if (rawMax - rawMin < 1e-9) max(1.0, abs(rawMax) * 0.05) else 0.0
-    val axisMin = rawMin - pad
-    val axisMax = rawMax + pad
+    val axisMin: Double
+    val axisMax: Double
+    if (zeroBaseline) {
+        axisMin = minOf(0.0, rawMin)
+        // Headroom above the peak; an all-zero series still gets an axis.
+        axisMax = if (rawMax > axisMin) {
+            rawMax + (rawMax - axisMin) * 0.08
+        } else {
+            axisMin + 1.0
+        }
+    } else {
+        // Pad flat (or near-flat) series so the range is never zero, and
+        // give real series breathing room so peaks don't sit on the
+        // gridline. Axis labels always show the padded axis values.
+        val pad = if (rawMax - rawMin < 1e-9) {
+            max(1.0, abs(rawMax) * 0.05)
+        } else {
+            (rawMax - rawMin) * 0.06
+        }
+        axisMin = rawMin - pad
+        axisMax = rawMax + pad
+    }
     val axisMid = (axisMin + axisMax) / 2.0
 
     Column(modifier = modifier.fillMaxWidth().heightIn(min = 140.dp)) {
         Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
             Column(
                 modifier = Modifier
-                    .width(54.dp)
+                    .width(68.dp)
                     .fillMaxHeight()
                     .padding(end = 8.dp, top = 2.dp, bottom = 2.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -231,7 +254,7 @@ fun LineChart(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 54.dp, top = 4.dp),
+                .padding(start = 68.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (sorted.size == 1) {
@@ -245,14 +268,22 @@ fun LineChart(
                 Spacer(Modifier.weight(1f))
             } else {
                 Text(
-                    text = formatChartDate(sorted.first().timestamp),
+                    text = formatChartDate(
+                        sorted.first().timestamp,
+                        sorted.first().timestamp,
+                        sorted.last().timestamp
+                    ),
                     style = GymMono.XSmall,
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = formatChartDate(sorted.last().timestamp),
+                    text = formatChartDate(
+                        sorted.last().timestamp,
+                        sorted.first().timestamp,
+                        sorted.last().timestamp
+                    ),
                     style = GymMono.XSmall,
                     color = GymColors.OnSurfaceVariant,
                     maxLines = 1
@@ -416,6 +447,105 @@ fun MuscleBarChart(
     }
 }
 
+data class BarPoint(
+    val label: String,
+    val value: Double,
+    /** The in-progress period: drawn in the accent colour. */
+    val highlighted: Boolean = false
+)
+
+/**
+ * Zero-baseline bars for weekly totals. Every period gets a bar slot —
+ * a zero week is an empty slot with a "0" label, never skipped — and
+ * each bar carries its value, so the chart needs no y-axis guessing.
+ * [valueLabel] formats the value above each bar (include no unit; the
+ * caller captions the unit once).
+ */
+@Composable
+fun WeeklyBarChart(
+    bars: List<BarPoint>,
+    modifier: Modifier = Modifier,
+    valueLabel: (Double) -> String = { formatChartValue(it) }
+) {
+    if (bars.isEmpty()) return
+    val maxValue = bars.maxOf { it.value }.coerceAtLeast(0.0)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = bars.joinToString(", ") {
+                    "${it.label}: ${valueLabel(it.value)}"
+                }
+            },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        bars.forEach { bar ->
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = valueLabel(bar.value),
+                    style = GymMono.XSmall,
+                    color = if (bar.highlighted) {
+                        GymColors.Primary
+                    } else {
+                        GymColors.OnSurfaceVariant
+                    },
+                    maxLines = 1
+                )
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(96.dp)
+                ) {
+                    val barWidth = (size.width * 0.72f).coerceAtLeast(4f)
+                    val left = (size.width - barWidth) / 2f
+                    val fraction = if (maxValue > 0.0) {
+                        (bar.value / maxValue).toFloat().coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val barHeight = size.height * fraction
+                    val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    if (barHeight > 0f) {
+                        drawRoundRect(
+                            color = if (bar.highlighted) {
+                                GymColors.Primary
+                            } else {
+                                GymColors.Primary.copy(alpha = 0.45f)
+                            },
+                            topLeft = Offset(left, size.height - barHeight),
+                            size = Size(barWidth, barHeight),
+                            cornerRadius = corner
+                        )
+                    }
+                    // Baseline tick so zero weeks still read as a slot.
+                    drawLine(
+                        color = GymColors.Outline,
+                        start = Offset(left, size.height - 0.5.dp.toPx()),
+                        end = Offset(left + barWidth, size.height - 0.5.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+                Text(
+                    text = bar.label,
+                    style = GymMono.XSmall,
+                    color = if (bar.highlighted) {
+                        GymColors.Primary
+                    } else {
+                        GymColors.OnSurfaceVariant
+                    },
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
 /** 1240.0 -> "1,240"; 102.5 -> "102.5"; 80.0 -> "80". */
 private fun formatChartValue(value: Double): String = when {
     !value.isFinite() -> "—"
@@ -427,3 +557,21 @@ private fun formatChartValue(value: Double): String = when {
 
 private fun formatChartDate(epochMillis: Long): String =
     SimpleDateFormat("MMM d", Locale.US).format(Date(epochMillis))
+
+/**
+ * Axis date for a series spanning [firstMillis]..[lastMillis]: adds the
+ * year when the range is long enough that "Mar 4" alone would be
+ * ambiguous (multi-year history).
+ */
+private fun formatChartDate(
+    epochMillis: Long,
+    firstMillis: Long,
+    lastMillis: Long
+): String {
+    val pattern = if (lastMillis - firstMillis > 270L * 24 * 60 * 60 * 1000) {
+        "MMM d, yyyy"
+    } else {
+        "MMM d"
+    }
+    return SimpleDateFormat(pattern, Locale.US).format(Date(epochMillis))
+}

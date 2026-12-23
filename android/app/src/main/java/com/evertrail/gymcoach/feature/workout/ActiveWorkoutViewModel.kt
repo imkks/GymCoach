@@ -1,11 +1,18 @@
 package com.evertrail.gymcoach.feature.workout
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -15,6 +22,8 @@ import com.evertrail.gymcoach.data.ExerciseRepository
 import com.evertrail.gymcoach.data.RoutineEntity
 import com.evertrail.gymcoach.data.RoutineRepository
 import com.evertrail.gymcoach.data.SetEntryEntity
+import com.evertrail.gymcoach.data.SettingsRepository
+import com.evertrail.gymcoach.data.UnitSystem
 import com.evertrail.gymcoach.data.WorkoutEntity
 import com.evertrail.gymcoach.data.WorkoutExerciseEntity
 import com.evertrail.gymcoach.data.WorkoutRepository
@@ -30,7 +39,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
 
 /** One exercise slot in the active workout, with its sets and history. */
 data class ActiveExerciseUi(
@@ -75,7 +83,11 @@ data class ActiveWorkoutUiState(
     val routines: List<RoutineEntity> = emptyList(),
     val routineExerciseCounts: Map<String, Int> = emptyMap(),
     /** True while a start/finish/discard write is in flight. */
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    /** Display/entry units from settings; storage stays kg. */
+    val units: UnitSystem = UnitSystem.KG,
+    /** Most recently deleted set, while its undo affordance is up. */
+    val lastDeletedSet: SetEntryEntity? = null
 )
 
 /**
@@ -91,7 +103,8 @@ class ActiveWorkoutViewModel(
     application: Application,
     private val workoutRepository: WorkoutRepository,
     private val routineRepository: RoutineRepository,
-    private val exerciseRepository: ExerciseRepository
+    private val exerciseRepository: ExerciseRepository,
+    private val settingsRepository: SettingsRepository
 ) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(ActiveWorkoutUiState())
@@ -108,8 +121,17 @@ class ActiveWorkoutViewModel(
     private var observedWorkoutId: String? = null
     private var restJob: Job? = null
     private var restEndsAtMs: Long = 0L
+    private var undoJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            settingsRepository.settings.collect { settings ->
+                if (settings.units != _state.value.units) {
+                    _state.update { it.copy(units = settings.units) }
+                }
+            }
+        }
+        restoreRest()
         viewModelScope.launch {
             try {
                 exerciseRepository.ensureSeeded()
@@ -282,20 +304,53 @@ class ActiveWorkoutViewModel(
         viewModelScope.launch { workoutRepository.addSet(workoutExerciseId) }
     }
 
-    fun deleteSet(setId: String) {
-        viewModelScope.launch { workoutRepository.deleteSet(setId) }
+    /**
+     * Deletes a set but keeps it restorable for a few seconds — set
+     * delete has no confirmation (speed), so undo is the safety net.
+     */
+    fun deleteSet(set: SetEntryEntity) {
+        val current = currentSet(set)
+        viewModelScope.launch { workoutRepository.deleteSet(current.id) }
+        _state.update { it.copy(lastDeletedSet = current) }
+        undoJob?.cancel()
+        undoJob = viewModelScope.launch {
+            delay(UNDO_WINDOW_MS)
+            _state.update { state ->
+                if (state.lastDeletedSet?.id == current.id) {
+                    state.copy(lastDeletedSet = null)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun undoDeleteSet() {
+        val deleted = _state.value.lastDeletedSet ?: return
+        undoJob?.cancel()
+        _state.update { it.copy(lastDeletedSet = null) }
+        viewModelScope.launch { workoutRepository.restoreSet(deleted) }
+    }
+
+    fun dismissDeletedSet() {
+        undoJob?.cancel()
+        _state.update { it.copy(lastDeletedSet = null) }
     }
 
     fun updateWeight(set: SetEntryEntity, weightKg: Double?) {
-        persist(currentSet(set).copy(weightKg = weightKg))
+        persist(
+            currentSet(set).copy(
+                weightKg = SetLoggingGuard.sanitizeWeightKg(weightKg)
+            )
+        )
     }
 
     fun updateReps(set: SetEntryEntity, reps: Int?) {
-        persist(currentSet(set).copy(reps = reps))
+        persist(currentSet(set).copy(reps = SetLoggingGuard.sanitizeReps(reps)))
     }
 
     fun updateRpe(set: SetEntryEntity, rpe: Double?) {
-        persist(currentSet(set).copy(rpe = rpe))
+        persist(currentSet(set).copy(rpe = SetLoggingGuard.sanitizeRpe(rpe)))
     }
 
     fun updateRir(set: SetEntryEntity, rir: Int?) {
@@ -327,20 +382,42 @@ class ActiveWorkoutViewModel(
             ?: set
 
     /**
-     * Marks a set done/undone. Completing a set starts the rest timer
-     * from the exercise's default rest.
+     * Marks a set done/undone. Completing fills blank weight/reps from
+     * the previous performance's same-index set (the ghost values shown
+     * as placeholders), then starts the rest timer from the exercise's
+     * default rest — except between superset partners, where the lifter
+     * moves straight to the next exercise.
      */
     fun toggleComplete(set: SetEntryEntity) {
         val current = currentSet(set)
         val completing = current.completedAt == null
+        val active = _state.value.exercises
+            .firstOrNull { it.workoutExercise.id == set.workoutExerciseId }
+        val toPersist = if (completing && active != null) {
+            val index = active.sets.indexOfFirst { it.id == current.id }
+            val ghost = active.previousSets.getOrNull(index)
+            val (weightKg, reps) = SetLoggingGuard.fillBlanksFromGhost(
+                current.weightKg, current.reps, ghost?.weightKg, ghost?.reps
+            )
+            current.copy(weightKg = weightKg, reps = reps)
+        } else {
+            current
+        }
         viewModelScope.launch {
-            workoutRepository.setCompleted(current, completing)
+            workoutRepository.setCompleted(toPersist, completing)
         }
         if (completing) {
-            val active = _state.value.exercises
-                .firstOrNull { it.workoutExercise.id == set.workoutExerciseId }
+            val groupId = active?.workoutExercise?.supersetGroupId
+            val groupMembers = groupId?.let { id ->
+                _state.value.exercises
+                    .filter { it.workoutExercise.supersetGroupId == id }
+                    .map { it.workoutExercise.id }
+            }
             val restSec = active?.exercise?.defaultRestSec ?: DEFAULT_REST_SEC
-            if (restSec > 0) {
+            if (restSec > 0 && SetLoggingGuard.shouldStartRest(
+                    set.workoutExerciseId, groupMembers
+                )
+            ) {
                 startRest(restSec, active?.displayName ?: "")
             }
         }
@@ -361,7 +438,7 @@ class ActiveWorkoutViewModel(
         restEndsAtMs += deltaSec * 1000L
         val remaining = remainingRestSec()
         if (remaining <= 0) {
-            finishRest(vibrate = false)
+            finishRest(alert = false)
         } else {
             _state.update { state ->
                 state.copy(
@@ -372,6 +449,7 @@ class ActiveWorkoutViewModel(
                     )
                 )
             }
+            persistRest()
         }
     }
 
@@ -380,7 +458,7 @@ class ActiveWorkoutViewModel(
     }
 
     private fun startRest(durationSec: Int, exerciseName: String) {
-        restJob?.cancel()
+        cancelRestNotification()
         restEndsAtMs = System.currentTimeMillis() + durationSec * 1000L
         _state.update {
             it.copy(
@@ -392,12 +470,18 @@ class ActiveWorkoutViewModel(
                 )
             )
         }
+        persistRest()
+        runRestCountdown()
+    }
+
+    private fun runRestCountdown() {
+        restJob?.cancel()
         restJob = viewModelScope.launch {
             while (true) {
                 delay(250L)
                 val remaining = remainingRestSec()
                 if (remaining <= 0) {
-                    finishRest(vibrate = true)
+                    finishRest(alert = true)
                     break
                 }
                 if (remaining != _state.value.rest.remainingSec) {
@@ -409,22 +493,131 @@ class ActiveWorkoutViewModel(
         }
     }
 
-    private fun remainingRestSec(): Int =
-        ceil((restEndsAtMs - System.currentTimeMillis()) / 1000.0)
-            .toInt().coerceAtLeast(0)
+    /**
+     * Rest survives process death: the end time is persisted when the
+     * timer starts/adjusts and restored here. A timer that expired
+     * while the process was dead is dropped silently (no stale buzz);
+     * if no workout turns out to be active, [onActiveWorkoutChanged]
+     * clears the restored timer via [stopRest].
+     */
+    private fun restoreRest() {
+        val prefs = restPrefs()
+        val endsAt = prefs.getLong(KEY_REST_ENDS_AT, 0L)
+        val remaining = SetLoggingGuard.remainingRestSec(
+            endsAt, System.currentTimeMillis()
+        )
+        if (endsAt <= 0L || remaining <= 0) {
+            if (endsAt > 0L) clearPersistedRest()
+            return
+        }
+        restEndsAtMs = endsAt
+        _state.update {
+            it.copy(
+                rest = RestTimerState(
+                    remainingSec = remaining,
+                    totalSec = prefs.getInt(KEY_REST_TOTAL_SEC, remaining)
+                        .coerceAtLeast(remaining),
+                    running = true,
+                    exerciseName = prefs.getString(KEY_REST_EXERCISE, "") ?: ""
+                )
+            )
+        }
+        runRestCountdown()
+    }
 
-    private fun finishRest(vibrate: Boolean) {
+    private fun persistRest() {
+        restPrefs().edit()
+            .putLong(KEY_REST_ENDS_AT, restEndsAtMs)
+            .putInt(KEY_REST_TOTAL_SEC, _state.value.rest.totalSec)
+            .putString(KEY_REST_EXERCISE, _state.value.rest.exerciseName)
+            .apply()
+    }
+
+    private fun clearPersistedRest() {
+        restPrefs().edit().clear().apply()
+    }
+
+    private fun restPrefs() = getApplication<Application>()
+        .getSharedPreferences(REST_PREFS, Context.MODE_PRIVATE)
+
+    private fun remainingRestSec(): Int = SetLoggingGuard.remainingRestSec(
+        restEndsAtMs, System.currentTimeMillis()
+    )
+
+    private fun finishRest(alert: Boolean) {
+        val exerciseName = _state.value.rest.exerciseName
         restJob?.cancel()
         restJob = null
+        clearPersistedRest()
         _state.update { it.copy(rest = RestTimerState()) }
-        if (vibrate) vibrate()
+        if (alert) {
+            vibrate()
+            notifyRestOver(exerciseName)
+        }
     }
 
     private fun stopRest() {
         restJob?.cancel()
         restJob = null
+        clearPersistedRest()
         if (_state.value.rest.running) {
             _state.update { it.copy(rest = RestTimerState()) }
+        }
+    }
+
+    /**
+     * "Rest over" notification so the timer is heard with the phone in a
+     * pocket / another app in front. Best-effort: silently skipped when
+     * notifications are off or the runtime permission was not granted.
+     */
+    private fun notifyRestOver(exerciseName: String) {
+        try {
+            val context = getApplication<Application>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            val manager = NotificationManagerCompat.from(context)
+            if (!manager.areNotificationsEnabled()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    REST_CHANNEL_ID,
+                    "Rest timer",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts when a rest period ends"
+                }
+                context.getSystemService(NotificationManager::class.java)
+                    ?.createNotificationChannel(channel)
+            }
+            val notification = NotificationCompat.Builder(context, REST_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("Rest over")
+                .setContentText(
+                    if (exerciseName.isBlank()) {
+                        "Time for your next set"
+                    } else {
+                        "Next set: $exerciseName"
+                    }
+                )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            manager.notify(REST_NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
+            // Best-effort only; vibration + timer UI already signalled.
+        }
+    }
+
+    private fun cancelRestNotification() {
+        try {
+            NotificationManagerCompat.from(getApplication<Application>())
+                .cancel(REST_NOTIFICATION_ID)
+        } catch (_: Exception) {
+            // Nothing to cancel.
         }
     }
 
@@ -576,6 +769,13 @@ class ActiveWorkoutViewModel(
         const val SET_TYPE_DROP = "drop"
         const val SET_TYPE_FAILURE = "failure"
         private const val DEFAULT_REST_SEC = 90
+        private const val UNDO_WINDOW_MS = 6_000L
+        private const val REST_PREFS = "rest_timer"
+        private const val KEY_REST_ENDS_AT = "ends_at_ms"
+        private const val KEY_REST_TOTAL_SEC = "total_sec"
+        private const val KEY_REST_EXERCISE = "exercise_name"
+        private const val REST_CHANNEL_ID = "rest_timer"
+        private const val REST_NOTIFICATION_ID = 4201
 
         fun factory(context: Context): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
@@ -589,7 +789,8 @@ class ActiveWorkoutViewModel(
                         application = appContext as Application,
                         workoutRepository = WorkoutRepository.create(appContext),
                         routineRepository = RoutineRepository.create(appContext),
-                        exerciseRepository = ExerciseRepository.create(appContext)
+                        exerciseRepository = ExerciseRepository.create(appContext),
+                        settingsRepository = SettingsRepository(appContext)
                     ) as T
                 }
             }

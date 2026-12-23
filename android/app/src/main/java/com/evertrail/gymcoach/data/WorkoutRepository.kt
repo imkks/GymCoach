@@ -92,7 +92,9 @@ class WorkoutRepository(private val db: GymCoachDatabase) {
             )
             workoutExerciseDao.upsert(workoutExercise)
             val target = targets[item.exerciseId]
-            repeat((target?.targetSets ?: item.targetSets).coerceAtLeast(1)) { setIndex ->
+            // Cap pre-created sets: a corrupt/imported routine must not
+            // spawn hundreds of empty rows to scroll past mid-workout.
+            repeat((target?.targetSets ?: item.targetSets).coerceIn(1, 20)) { setIndex ->
                 setEntryDao.upsert(
                     emptySet(workoutExercise.id, setIndex, now).copy(
                         weightKg = target?.targetWeightKg,
@@ -141,37 +143,62 @@ class WorkoutRepository(private val db: GymCoachDatabase) {
     }
 
     /**
-     * Appends a set after the current last one, copying weight / reps / set
-     * type from that last set (empty working set when there is none). The
-     * new set is never completed.
+     * Appends a set after the current last one, copying weight / reps from
+     * that last set (empty working set when there is none). The type only
+     * carries over for warmups — a set after a drop/failure set is a
+     * normal working set again. The new set is never completed. Runs in a
+     * transaction so a double-tap cannot mint two sets with the same
+     * orderIndex.
      */
-    suspend fun addSet(workoutExerciseId: String): SetEntryEntity {
-        val now = System.currentTimeMillis()
-        val existing = setEntryDao.getForWorkoutExercise(workoutExerciseId)
-        val last = existing.maxByOrNull { it.orderIndex }
-        val set = SetEntryEntity(
-            id = Ids.newId(),
-            workoutExerciseId = workoutExerciseId,
-            orderIndex = (last?.orderIndex ?: -1) + 1,
-            setType = last?.setType ?: "working",
-            weightKg = last?.weightKg,
-            reps = last?.reps,
-            completedAt = null,
-            createdAt = now,
-            updatedAt = now
-        )
-        setEntryDao.upsert(set)
-        return set
-    }
+    suspend fun addSet(workoutExerciseId: String): SetEntryEntity =
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val existing = setEntryDao.getForWorkoutExercise(workoutExerciseId)
+            val last = existing.maxByOrNull { it.orderIndex }
+            val set = SetEntryEntity(
+                id = Ids.newId(),
+                workoutExerciseId = workoutExerciseId,
+                orderIndex = (last?.orderIndex ?: -1) + 1,
+                setType = if (last?.setType == "warmup") "warmup" else "working",
+                weightKg = last?.weightKg,
+                reps = last?.reps,
+                completedAt = null,
+                createdAt = now,
+                updatedAt = now
+            )
+            setEntryDao.upsert(set)
+            set
+        }
 
-    /** Persists edits to a set, bumping `updatedAt`. */
+    /**
+     * Persists edits to a set, bumping `updatedAt`. Values are sanitized
+     * at this boundary too (non-positive/non-finite weight or reps mean
+     * "not entered"; RPE is clamped to its 1..10 half-step scale) so no
+     * caller can store a typo'd raw value.
+     */
     suspend fun updateSet(set: SetEntryEntity) {
-        setEntryDao.upsert(set.copy(updatedAt = System.currentTimeMillis()))
+        setEntryDao.upsert(
+            set.copy(
+                weightKg = set.weightKg?.takeIf { it.isFinite() && it > 0.0 },
+                reps = set.reps?.takeIf { it > 0 },
+                rpe = set.rpe?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    (kotlin.math.round(it * 2.0) / 2.0).coerceIn(1.0, 10.0)
+                },
+                updatedAt = System.currentTimeMillis()
+            )
+        )
     }
 
     /** Soft-deletes a set. */
     suspend fun deleteSet(id: String) {
         setEntryDao.softDelete(id, System.currentTimeMillis())
+    }
+
+    /** Undoes [deleteSet] for a set the caller still holds. */
+    suspend fun restoreSet(set: SetEntryEntity) {
+        setEntryDao.upsert(
+            set.copy(deletedAt = null, updatedAt = System.currentTimeMillis())
+        )
     }
 
     /**
@@ -180,10 +207,11 @@ class WorkoutRepository(private val db: GymCoachDatabase) {
      */
     suspend fun setCompleted(set: SetEntryEntity, completed: Boolean) {
         val now = System.currentTimeMillis()
-        setEntryDao.upsert(
+        // Same sanitizing as updateSet: completing may carry ghost-filled
+        // values that never passed through an edit.
+        updateSet(
             set.copy(
-                completedAt = if (completed) set.completedAt ?: now else null,
-                updatedAt = now
+                completedAt = if (completed) set.completedAt ?: now else null
             )
         )
     }
