@@ -410,7 +410,12 @@ class TrainViewModel(application: Application) : AndroidViewModel(application) {
      * created already finished; [onDuplicated] reports which happened so
      * the caller can navigate to the active-workout tab when appropriate.
      */
+    private var duplicateInFlight = false
+
     fun duplicateWorkout(id: String, onDuplicated: ((becameActive: Boolean) -> Unit)? = null) {
+        // Double-tap on Repeat must not create two copies.
+        if (duplicateInFlight) return
+        duplicateInFlight = true
         viewModelScope.launch {
             try {
                 val copy = workoutRepository.duplicateWorkout(id)
@@ -420,6 +425,8 @@ class TrainViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (_: Exception) {
                 _state.update { it.copy(errorMessage = "Could not duplicate workout") }
+            } finally {
+                duplicateInFlight = false
             }
         }
     }

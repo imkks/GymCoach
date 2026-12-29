@@ -1,12 +1,16 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -58,6 +69,8 @@ import com.evertrail.gymcoach.reference.BundledStandards
 import com.evertrail.gymcoach.reference.StandardGate
 import com.evertrail.gymcoach.ui.components.BannerTone
 import com.evertrail.gymcoach.ui.components.ExerciseDisplayNames
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
@@ -66,22 +79,25 @@ import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.StatusBanner
 import com.evertrail.gymcoach.ui.components.gateQualifierLabel
-import com.evertrail.gymcoach.ui.components.scoreAccentColor
+import com.evertrail.gymcoach.ui.components.rememberReducedMotion
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Coach home (final design): fixed header (profile + overflow), then
- * scrolling content — verdict hero (one score, one fix, real gate
+ * Coach home (rich Stitch language): fixed header (profile +
+ * overflow), then scrolling content — verdict hero in a grouped card
+ * (count-up score beside its volt ring, one fix, real gate
  * qualifier), in-flow "Form check now" primary, muted "Analyze a
- * video" secondary, recent checks as flat rows, next targets when the
- * caller supplies real ones. The latest set renders exactly once.
+ * video" secondary card-button, recent checks and next targets as
+ * hairline-divided grouped cards with icon chips. Volt is rationed
+ * to the score ring and the primary. The latest set renders once.
  *
  * When video auto-detect fails ([autoDetectWhy] set), the
  * [VideoAnalysisSetupScreen] opens so the user names the exercise,
@@ -132,11 +148,19 @@ fun CoachHomeScreen(
     var setupNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Auto-detect failure opens the setup flow, it never dead-ends.
-    LaunchedEffect(autoDetectWhy, analyzing) {
-        if (autoDetectWhy != null && !analyzing) showVideoSetup = true
+    // Keyed on the failure itself: dismissing setup must not be
+    // undone by a later analyzing true->false cycle.
+    LaunchedEffect(autoDetectWhy) {
+        if (autoDetectWhy != null) showVideoSetup = true
     }
+    // System back closes the auto-detect setup instead of exiting
+    // the app (this internal state is invisible to MainActivity).
+    BackHandler(
+        enabled = showVideoSetup && autoDetectWhy != null && !analyzing
+    ) { showVideoSetup = false }
     if (showVideoSetup && autoDetectWhy != null && !analyzing) {
         VideoAnalysisSetupScreen(
+            autoDetectFailed = true,
             onBack = { showVideoSetup = false },
             onAnalyze = { exerciseId, view, analysisType ->
                 val selectionCallback = onVideoSetupSelection
@@ -260,85 +284,109 @@ fun CoachHomeScreen(
                 }
             }
 
-            // Verdict hero: exercise + one score, one fix, real gate.
+            // Verdict hero: grouped card, exercise + count-up score
+            // beside its ring, one fix, real gate qualifier.
             recentSets.firstOrNull()?.let { latest ->
                 val res = latest.output.result
                 val fix = res.summary.fixFirst
                 val latestGate = rememberCoachGate(res.exercise)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenSet(latest.id) }
-                        .semantics { role = Role.Button },
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                val verdictAlpha = rememberVerdictAlpha(latest.id)
+                val animatedScore = rememberCountUpScore(res.summary.score, latest.id)
+                GymGroupedCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenSet(latest.id) }
+                            .semantics { role = Role.Button }
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ExerciseDisplayNames.labelFor(res.exercise),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = GymColors.OnSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CountUpScoreText(res.summary.score, animatedScore)
+                            CoachScoreRing(
+                                score = res.summary.score,
+                                animatedScore = animatedScore
+                            )
+                        }
                         Text(
-                            text = ExerciseDisplayNames.labelFor(res.exercise),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = GymColors.OnSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            text = fix ?: cleanSetText(latestGate, res.notMeasured.size),
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontWeight = FontWeight.Bold, lineHeight = 34.sp
+                            ),
+                            color = GymColors.OnSurface,
+                            modifier = Modifier.graphicsLayer { alpha = verdictAlpha.value }
                         )
-                        Text(
-                            text = res.summary.score?.toString() ?: "--",
-                            style = GymTokens.Type.StatNumber.copy(
-                                fontSize = 44.sp, lineHeight = 44.sp
-                            ).tabular(),
-                            color = GymColors.OnSurface
-                        )
+                        res.summary.repeated?.let { rep ->
+                            Text(
+                                text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = GymColors.OnWarningContainer
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = coachGateQualifier(latestGate),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = GymColors.OnSurfaceVariant,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = verdictAlpha.value
+                                }
+                            )
+                            Text(
+                                text = "${res.reps.size} reps · ${latest.sourceLabel}",
+                                style = MaterialTheme.typography.bodyMedium.tabular(),
+                                color = GymColors.Muted
+                            )
+                        }
                     }
-                    Text(
-                        text = fix ?: cleanSetText(latestGate, res.notMeasured.size),
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontWeight = FontWeight.Bold, lineHeight = 34.sp
-                        ),
-                        color = GymColors.OnSurface
-                    )
-                    res.summary.repeated?.let { rep ->
-                        Text(
-                            text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = GymColors.OnWarningContainer
-                        )
-                    }
-                    Text(
-                        text = coachGateQualifier(latestGate),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GymColors.OnSurfaceVariant
-                    )
-                    Text(
-                        text = "${res.reps.size} reps · ${latest.sourceLabel}",
-                        style = GymMono.Small,
-                        color = GymColors.OnSurfaceVariant
-                    )
                 }
             }
 
-            // Actions: form check in-flow primary; analyze muted text.
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Actions: form check in-flow primary; analyze as a
+            // secondary card-button with an icon chip, muted text.
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 GymPrimaryButton(
                     text = "Form check now",
+                    icon = GymIcons.Videocam,
                     onClick = onStartLiveCoaching,
                     enabled = !analyzing,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
                 )
-                TextButton(
-                    onClick = onAnalyzeVideo,
-                    enabled = !analyzing,
+                Row(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .heightIn(min = 48.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(GymColors.SurfaceContainer)
+                        .border(1.dp, GymColors.Hairline, RoundedCornerShape(16.dp))
+                        .clickable(enabled = !analyzing, onClick = onAnalyzeVideo)
+                        .semantics { role = Role.Button }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
+                    GymIconChip(icon = GymIcons.VideoLibrary)
+                    Spacer(Modifier.width(12.dp))
                     Text(
                         text = if (analyzing) "Analyzing…" else "Analyze a video",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = GymColors.OnSurfaceVariant
+                        color = if (analyzing) {
+                            GymColors.OnSurfaceVariant.copy(alpha = 0.5f)
+                        } else {
+                            GymColors.OnSurfaceVariant
+                        }
                     )
                 }
             }
@@ -489,7 +537,8 @@ fun CoachHomeScreen(
                 }
             }
 
-            // Recent checks: flat rows after the hero's set.
+            // Recent checks: grouped card, hairline-divided rows
+            // after the hero's set.
             val earlierSets = recentSets.drop(1)
             if (recentSets.isEmpty()) {
                 Text(
@@ -499,120 +548,142 @@ fun CoachHomeScreen(
                     color = GymColors.OnSurfaceVariant
                 )
             } else if (earlierSets.isNotEmpty()) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Recent checks",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        style = MaterialTheme.typography.titleLarge
+                            .copy(fontWeight = FontWeight.SemiBold),
+                        color = GymColors.OnSurface
                     )
                     val visibleSets = if (recentExpanded) earlierSets
                     else earlierSets.take(3)
-                    visibleSets.forEach { rec ->
-                        val res = rec.output.result
-                        HorizontalDivider(
-                            thickness = 1.dp, color = GymColors.OutlineVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clickable { onOpenSet(rec.id) }
-                                .semantics { role = Role.Button }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = ExerciseDisplayNames.labelFor(res.exercise),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = GymColors.OnSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${res.reps.size} reps · ${rec.sourceLabel} · " +
-                                        (res.summary.fixFirst
-                                            ?: "No faults flagged in the checks we could measure"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = GymColors.OnSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                    GymGroupedCard {
+                        visibleSets.forEachIndexed { index, rec ->
+                            val res = rec.output.result
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    thickness = 1.dp, color = GymColors.Hairline
                                 )
                             }
-                            scoreWord(res.summary.score)?.let { word ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp)
+                                    .clickable { onOpenSet(rec.id) }
+                                    .semantics { role = Role.Button }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                GymIconChip(icon = GymIcons.Dumbbell)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = ExerciseDisplayNames
+                                            .labelFor(res.exercise),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = GymColors.OnSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${res.reps.size} reps · " +
+                                            "${rec.sourceLabel} · " +
+                                            (res.summary.fixFirst
+                                                ?: "No faults flagged in the checks " +
+                                                "we could measure"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GymColors.OnSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                scoreWord(res.summary.score)?.let { word ->
+                                    Text(
+                                        text = word,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = GymColors.OnSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
                                 Text(
-                                    text = word,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = res.summary.score?.toString() ?: "--",
+                                    style = GymTokens.Type.StatNumberCompact.tabular(),
+                                    color = GymColors.OnSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (earlierSets.size > 3) {
+                            HorizontalDivider(
+                                thickness = 1.dp, color = GymColors.Hairline
+                            )
+                            TextButton(
+                                onClick = { recentExpanded = !recentExpanded },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = if (recentExpanded) "Show fewer"
+                                    else "Show all ${earlierSets.size} earlier sets",
                                     color = GymColors.OnSurfaceVariant
                                 )
                             }
-                            Text(
-                                text = res.summary.score?.toString() ?: "--",
-                                style = GymTokens.Type.StatNumberCompact.tabular(),
-                                color = scoreAccentColor(res.summary.score)
-                            )
-                        }
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-                    if (earlierSets.size > 3) {
-                        TextButton(
-                            onClick = { recentExpanded = !recentExpanded },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(
-                                text = if (recentExpanded) "Show fewer"
-                                else "Show all ${earlierSets.size} earlier sets",
-                                color = GymColors.OnSurfaceVariant
-                            )
                         }
                     }
                 }
             }
 
-            // Next targets only when the caller supplies real ones.
+            // Next targets only when the caller supplies real ones:
+            // grouped card, icon-chip rows, tabular prescription.
             if (nextTargets.isNotEmpty()) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Next targets",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        style = MaterialTheme.typography.titleLarge
+                            .copy(fontWeight = FontWeight.SemiBold),
+                        color = GymColors.OnSurface
                     )
-                    nextTargets.forEach { (name, prescription) ->
-                        HorizontalDivider(
-                            thickness = 1.dp, color = GymColors.OutlineVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = GymColors.OnSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = prescription,
-                                style = GymMono.Small,
-                                color = GymColors.OnSurfaceVariant,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.widthIn(max = 180.dp)
-                            )
+                    GymGroupedCard {
+                        nextTargets.forEachIndexed { index, (name, prescription) ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    thickness = 1.dp, color = GymColors.Hairline
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                GymIconChip(icon = GymIcons.CheckCircle)
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = GymColors.OnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = prescription,
+                                    style = MaterialTheme.typography.bodyLarge
+                                        .tabular()
+                                        .copy(fontWeight = FontWeight.Medium),
+                                    color = GymColors.OnSurface,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(max = 180.dp)
+                                )
+                            }
                         }
                     }
-                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
                 }
             }
 
@@ -626,6 +697,133 @@ fun CoachHomeScreen(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+    }
+}
+
+/**
+ * Score count-up 0 -> [score] over ~700ms ease-out, keyed by [key] so
+ * it runs once per record. Returns the animated value as [State] so
+ * the score text and its ring read the same frame and stay in sync;
+ * each reader recomposes/redraws alone. Null score stays at 0 (the
+ * text shows "--", the ring shows track only); reduced motion shows
+ * the final score immediately.
+ */
+@Composable
+private fun rememberCountUpScore(score: Int?, key: Any): State<Float> {
+    val reducedMotion = rememberReducedMotion()
+    val animated = remember(key) {
+        Animatable(if (reducedMotion || score == null) (score ?: 0).toFloat() else 0f)
+    }
+    LaunchedEffect(key, score, reducedMotion) {
+        if (score != null) {
+            if (reducedMotion) {
+                animated.snapTo(score.toFloat())
+            } else {
+                animated.snapTo(0f)
+                animated.animateTo(
+                    score.toFloat(),
+                    tween(700, easing = GymMotion.EaseSurfaceEnter)
+                )
+            }
+        }
+    }
+    return remember(animated) {
+        androidx.compose.runtime.derivedStateOf { animated.value }
+    }
+}
+
+/**
+ * Count-up score text, isolated so the per-frame value read only
+ * recomposes this Text, not the whole screen.
+ */
+@Composable
+private fun CountUpScoreText(score: Int?, animatedScore: State<Float>) {
+    Text(
+        text = score?.let {
+            animatedScore.value.roundToInt().coerceIn(0, maxOf(it, 0)).toString()
+        } ?: "--",
+        style = GymTokens.Type.StatNumber.copy(
+            fontSize = 44.sp, lineHeight = 44.sp
+        ).tabular(),
+        color = GymColors.OnSurface,
+        maxLines = 1
+    )
+}
+
+/**
+ * Volt score ring beside the count-up: Canvas arc whose sweep is the
+ * same animated value the digits show, so ring and number land
+ * together. Track is a raised neutral; an unscored set draws track
+ * only. (GymComponents' ScoreRing carries its own centered digits
+ * and status colors, so it is not reused here.)
+ */
+@Composable
+private fun CoachScoreRing(score: Int?, animatedScore: State<Float>) {
+    Canvas(
+        modifier = Modifier
+            .size(44.dp)
+            .semantics {
+                stateDescription = if (score == null) {
+                    "Form score not measured"
+                } else {
+                    "Form score $score of 100"
+                }
+            }
+    ) {
+        val strokePx = 4.dp.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+        drawArc(
+            color = GymColors.Raised,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+        if (score != null) {
+            val sweep = (animatedScore.value.coerceIn(0f, 100f) / 100f) * 360f
+            if (sweep > 0f) {
+                drawArc(
+                    color = GymColors.Primary,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Verdict/qualifier fade-in trailing the score count-up. Returned as
+ * [State] so callers read it inside graphicsLayer (draw phase).
+ */
+@Composable
+private fun rememberVerdictAlpha(key: Any): State<Float> {
+    val reducedMotion = rememberReducedMotion()
+    val alpha = remember(key) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(key, reducedMotion) {
+        if (reducedMotion) {
+            alpha.snapTo(1f)
+        } else {
+            alpha.snapTo(0f)
+            alpha.animateTo(
+                1f,
+                tween(
+                    GymMotion.SURFACE_ENTER_MS,
+                    delayMillis = 350,
+                    easing = GymMotion.EaseSurfaceEnter
+                )
+            )
+        }
+    }
+    return remember(alpha) {
+        androidx.compose.runtime.derivedStateOf { alpha.value }
     }
 }
 

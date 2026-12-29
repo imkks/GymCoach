@@ -1,5 +1,9 @@
 package com.evertrail.gymcoach.ui.theme
 
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -235,6 +239,62 @@ object GymTokens {
             lineHeight = 18.sp,
             fontFeatureSettings = "tnum"
         )
+    }
+
+    /**
+     * Motion: one duration scale, one easing family. Quiet by design —
+     * movement confirms an action or a hierarchy change, it never
+     * decorates. Exits are always faster than enters so leaving a
+     * surface never feels like waiting.
+     *
+     * Durations (ms): [PressMs] touch feedback, [FastMs] small state
+     * changes (chip/nav selection, crossfade-out), [StandardMs]
+     * crossfades and in-place transitions, [EnterMs] pushed surfaces
+     * and staggered content entry, [ExitMs] leaving surfaces,
+     * [ScoreMs] score ring / count-up reveals (the one deliberate,
+     * slower moment).
+     *
+     * Easings: [EaseStandard] for in-place change, [EaseEnter] for
+     * things arriving, [EaseExit] for things leaving. Do not add
+     * springs/bounces outside this family without a design reason.
+     *
+     * Reduced motion: when the platform animator scale is 0, helpers
+     * in `ui/components/Motion.kt` snap or fade only — screens should
+     * go through those helpers (or check `rememberReducedMotion()`)
+     * rather than reading these durations raw for large movement.
+     *
+     * Note: the older `GymMotion` object in GymCoachTheme.kt predates
+     * this scale and is still referenced by several screens; new code
+     * uses these tokens, and GymMotion should be migrated onto them
+     * screen by screen rather than extended.
+     */
+    object Motion {
+        /** Press / touch feedback. */
+        const val PressMs = 90
+
+        /** Small state change: selection, chip, toggle. */
+        const val FastMs = 150
+
+        /** Crossfade, tab change, in-place transition. */
+        const val StandardMs = 240
+
+        /** Pushed surface / staggered content entry. */
+        const val EnterMs = 320
+
+        /** Leaving a surface. Always faster than [EnterMs]. */
+        const val ExitMs = 180
+
+        /** Score ring sweep and score count-up. */
+        const val ScoreMs = 700
+
+        /** In-place change (FastOutSlowIn). */
+        val EaseStandard: Easing = FastOutSlowInEasing
+
+        /** Arriving (LinearOutSlowIn): fast start, soft landing. */
+        val EaseEnter: Easing = LinearOutSlowInEasing
+
+        /** Leaving (FastOutLinearIn): gets out of the way. */
+        val EaseExit: Easing = FastOutLinearInEasing
     }
 
     /**

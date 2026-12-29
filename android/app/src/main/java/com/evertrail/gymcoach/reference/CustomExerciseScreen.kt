@@ -59,7 +59,8 @@ fun CustomExerciseScreen(
     backendKind: BackendKind,
     accelMode: AccelMode,
     profile: BodyProfile?,
-    deepseekKey: String
+    deepseekKey: String,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -133,14 +134,14 @@ fun CustomExerciseScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize().background(GymColors.Background)) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(GymColors.Background)
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = GymTokens.Spacing.ScreenPadding)
-            .padding(top = 20.dp, bottom = 24.dp),
+            .padding(top = if (onBack != null) 76.dp else 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Header with + New Template pill button
@@ -852,6 +853,18 @@ fun CustomExerciseScreen(
             }
         }
     }
+    if (onBack != null) {
+        GymIconCircleButton(
+            icon = GymIcons.ArrowBack,
+            contentDescription = "Back",
+            onClick = onBack,
+            size = 48.dp,
+            containerColor = GymColors.Background,
+            modifier = Modifier.statusBarsPadding().padding(start = 12.dp, top = 8.dp)
+        )
+    }
+    }
+
 }
 
 @Composable

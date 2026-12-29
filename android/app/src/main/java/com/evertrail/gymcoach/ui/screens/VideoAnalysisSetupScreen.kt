@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -47,6 +47,8 @@ import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.catalog.ExerciseCatalog
 import com.evertrail.gymcoach.reference.ExerciseCapabilities
 import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
@@ -154,13 +156,21 @@ internal fun videoAnalysisUnavailableReason(
 fun VideoAnalysisSetupScreen(
     onBack: () -> Unit,
     onAnalyze: (exerciseId: String, view: String, analysisType: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // True only when opened because auto-detect was unsure; the
+    // proactive Coach entry must not claim a failure happened.
+    autoDetectFailed: Boolean = false
 ) {
     val catalog = remember { ExerciseCatalog.seedEntities(0L) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var view by rememberSaveable { mutableStateOf(VIDEO_VIEW_SIDE) }
-    var analysisType by rememberSaveable { mutableStateOf(VIDEO_ANALYSIS_RANGE_TEMPO) }
+    // Plain remember: each open starts fresh instead of resurrecting
+    // a previous video's exercise/view/type/query.
+    var query by remember { mutableStateOf("") }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    var view by remember { mutableStateOf(VIDEO_VIEW_SIDE) }
+    var analysisType by remember { mutableStateOf(VIDEO_ANALYSIS_RANGE_TEMPO) }
+    // Catalog collapses once an exercise is chosen so Camera view
+    // and Analysis are reachable without scrolling the whole list.
+    var catalogExpanded by remember { mutableStateOf(true) }
 
     val selectedExercise = catalog.firstOrNull { it.id == selectedId }
     val filtered = remember(query, catalog) {
@@ -172,6 +182,10 @@ fun VideoAnalysisSetupScreen(
                 it.primaryMuscle.lowercase().contains(q) ||
                 it.equipment.lowercase().contains(q)
         }
+    }
+    // Grouped cards per chunk, as in the library/picker.
+    val filteredChunks = remember(filtered) {
+        filtered.chunked(EXERCISE_CHUNK_SIZE)
     }
     val analyzeEnabled = selectedExercise != null &&
         videoAnalysisUnavailableReason(selectedExercise, analysisType) == null
@@ -212,20 +226,28 @@ fun VideoAnalysisSetupScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             item {
-                // Specific auto-detect banner: what happened, what to do.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(GymColors.SurfaceContainer)
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "Auto-detect was not sure what this exercise is. " +
-                            "Tell us, so the analysis is accurate.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GymColors.OnSurface
-                    )
+                // Specific auto-detect banner: what happened, what
+                // to do, as a grouped card with a camera chip.
+                GymGroupedCard {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GymIconChip(icon = GymIcons.Videocam)
+                        Text(
+                            text = if (autoDetectFailed) {
+                                "Auto-detect was not sure what this exercise is. " +
+                                    "Tell us, so the analysis is accurate."
+                            } else {
+                                "Tell us the exercise, camera view and analysis " +
+                                    "type, so the analysis is accurate."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -238,7 +260,7 @@ fun VideoAnalysisSetupScreen(
                     )
                     OutlinedTextField(
                         value = query,
-                        onValueChange = { query = it },
+                        onValueChange = { query = it; catalogExpanded = true },
                         placeholder = {
                             Text(
                                 text = selectedExercise?.name ?: "Select exercise",
@@ -246,7 +268,7 @@ fun VideoAnalysisSetupScreen(
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = GymColors.SurfaceContainer,
                             unfocusedContainerColor = GymColors.SurfaceContainer,
@@ -280,7 +302,47 @@ fun VideoAnalysisSetupScreen(
                 }
             }
 
-            if (filtered.isEmpty()) {
+            if (!catalogExpanded && selectedExercise != null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(GymColors.SurfaceContainer)
+                            .border(1.dp, GymColors.Primary, RoundedCornerShape(16.dp))
+                            .clickable { catalogExpanded = true }
+                            .semantics {
+                                contentDescription =
+                                    "Selected exercise ${selectedExercise.name}. " +
+                                        "Tap to change"
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GymIconChip(icon = GymIcons.Dumbbell)
+                        Text(
+                            text = selectedExercise.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = GymColors.OnSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = TrackerIcons.Check,
+                            contentDescription = null,
+                            tint = GymColors.Primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (catalogExpanded && filtered.isEmpty()) {
                 item {
                     Text(
                         text = "No exercises match \"$query\".",
@@ -289,23 +351,41 @@ fun VideoAnalysisSetupScreen(
                     )
                 }
             }
-            items(filtered, key = { it.id }) { exercise ->
+            if (catalogExpanded) itemsIndexed(
+                filteredChunks,
+                key = { _, chunk -> chunk.first().id }
+            ) { _, chunk ->
+                GymGroupedCard {
+                chunk.forEachIndexed { index, exercise ->
                 val isSelected = exercise.id == selectedId
                 val capability = ExerciseCapabilities.forCatalogExercise(
                     exercise.slug, exercise.formPresetKey
                 )
-                Column {
+                if (index > 0) {
+                    HorizontalDivider(
+                        thickness = 1.dp, color = GymColors.OutlineVariant
+                    )
+                }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                             .heightIn(min = 56.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
                                 if (isSelected) GymColors.SurfaceContainerHigh
-                                else GymColors.Background
+                                else androidx.compose.ui.graphics.Color.Transparent
+                            )
+                            .border(
+                                1.dp,
+                                if (isSelected) GymColors.Primary
+                                else androidx.compose.ui.graphics.Color.Transparent,
+                                RoundedCornerShape(12.dp)
                             )
                             .clickable {
                                 selectedId = exercise.id
+                                catalogExpanded = false
+                                query = ""
                                 // Keep the chosen analysis honest for the
                                 // new exercise: fall back to the strongest
                                 // type its gate actually supports.
@@ -324,6 +404,7 @@ fun VideoAnalysisSetupScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        GymIconChip(icon = GymIcons.Dumbbell)
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -352,7 +433,7 @@ fun VideoAnalysisSetupScreen(
                             )
                         }
                     }
-                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                }
                 }
             }
 
@@ -366,9 +447,9 @@ fun VideoAnalysisSetupScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(GymColors.SurfaceContainer)
-                            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(12.dp))
+                            .border(1.dp, GymColors.OutlineVariant, RoundedCornerShape(16.dp))
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -382,10 +463,16 @@ fun VideoAnalysisSetupScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         if (isSelected) GymColors.SurfaceContainerHighest
                                         else GymColors.SurfaceContainer
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) GymColors.Primary
+                                        else androidx.compose.ui.graphics.Color.Transparent,
+                                        RoundedCornerShape(12.dp)
                                     )
                                     .clickable { view = value }
                                     .semantics {
@@ -407,22 +494,41 @@ fun VideoAnalysisSetupScreen(
             }
 
             item {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Analysis",
                         style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        color = GymColors.OnSurfaceVariant
                     )
-                    ANALYSIS_OPTIONS.forEach { option ->
+                    GymGroupedCard {
+                    ANALYSIS_OPTIONS.forEachIndexed { index, option ->
                         val reason = videoAnalysisUnavailableReason(selectedExercise, option.type)
                         val enabled = reason == null
                         val isSelected = analysisType == option.type
-                        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                        if (index > 0) {
+                            HorizontalDivider(
+                                thickness = 1.dp, color = GymColors.OutlineVariant
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .heightIn(min = 56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelected && enabled) {
+                                        GymColors.SurfaceContainerHigh
+                                    } else {
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSelected && enabled) GymColors.Primary
+                                    else androidx.compose.ui.graphics.Color.Transparent,
+                                    RoundedCornerShape(12.dp)
+                                )
                                 .clickable(enabled = enabled) { analysisType = option.type }
                                 .semantics {
                                     role = Role.RadioButton
@@ -433,10 +539,17 @@ fun VideoAnalysisSetupScreen(
                                         else -> "Not selected"
                                     }
                                 }
-                                .padding(vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            GymIconChip(
+                                icon = when (option.type) {
+                                    VIDEO_ANALYSIS_FULL -> GymIcons.Videocam
+                                    VIDEO_ANALYSIS_RANGE_TEMPO -> GymIcons.Timer
+                                    else -> GymIcons.Repeat
+                                }
+                            )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -453,7 +566,8 @@ fun VideoAnalysisSetupScreen(
                                     color = GymColors.Muted
                                 )
                             }
-                            // Quiet radio: volt only for the selected dot.
+                            // Quiet radio: volt ring + check only
+                            // for the selected, available option.
                             Box(
                                 modifier = Modifier
                                     .size(24.dp)
@@ -470,24 +584,24 @@ fun VideoAnalysisSetupScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isSelected && enabled) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(GymColors.Primary)
+                                    Icon(
+                                        imageVector = TrackerIcons.Check,
+                                        contentDescription = null,
+                                        tint = GymColors.Primary,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
                         }
                     }
-                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                    }
                     if (selectedExercise != null && !analyzeEnabled) {
                         Text(
                             text = "Camera analysis isn't available for ${selectedExercise.name} yet. " +
                                 "Pick another exercise, or log the set instead.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnSurfaceVariant,
-                            modifier = Modifier.padding(top = 12.dp)
+                            modifier = Modifier.padding(top = 4.dp)
                         )
                     }
                 }

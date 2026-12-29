@@ -1,8 +1,13 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -26,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,9 +40,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
@@ -50,6 +61,9 @@ import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.feature.train.RoutineSummary
 import com.evertrail.gymcoach.feature.train.TrainViewModel
 import com.evertrail.gymcoach.feature.train.WorkoutSummary
+import com.evertrail.gymcoach.ui.components.EmptyState
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
@@ -57,6 +71,7 @@ import com.evertrail.gymcoach.ui.components.GymOverflowButton
 import com.evertrail.gymcoach.ui.components.GymProfileHeaderButton
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.GymSecondaryButton
+import com.evertrail.gymcoach.ui.components.rememberReducedMotion
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.tabular
 import android.content.Context
@@ -71,10 +86,12 @@ import java.util.Locale
  * scrolling column. The start section is neutral and equal-weight
  * (Choose a routine / Empty workout / Repeat last workout, plus a
  * quiet rest-day option): no assumed-routine hero, no nudge toward a
- * guessed session. Readiness/targets ([todayContent]) sit under it,
- * then a quiet Exercises library row, routines as flat rows with a
- * quiet Start and "+ New routine" inside the section, and Recent
- * workouts below (full history expands under it). Export/import moved
+ * guessed session. Sections are grouped cards (icon chips, hairline
+ * dividers inside one card): start options in one card, rest day
+ * quiet below it. Readiness/targets ([todayContent]) sit under that,
+ * then a quiet Exercises library row, routines grouped with raised
+ * Start pills and "New routine" as the last row, and Recent grouped
+ * below (full history expands under it). Export/import moved
  * to Profile with the rest of the settings.
  *
  * There is no resume card here: the active-workout dock above the
@@ -101,7 +118,11 @@ fun TrainScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    // Saveable so returning from routine/workout detail restores
+    // scroll position instead of jumping to the top.
+    val listState = rememberSaveable(
+        saver = androidx.compose.foundation.lazy.LazyListState.Saver
+    ) { androidx.compose.foundation.lazy.LazyListState() }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var showAllHistory by rememberSaveable { mutableStateOf(false) }
     var pendingStart by remember { mutableStateOf<RoutineEntity?>(null) }
@@ -124,6 +145,35 @@ fun TrainScreen(
         uiPrefs.edit()
             .putString("rest_day_date", if (value) todayKey else null)
             .apply()
+    }
+
+    // Section entrance: one shared progress, read inside graphicsLayer
+    // so frames do not recompose the list. Stagger is capped by section
+    // index in [trainEntrance]; no layout animation. Animator scale 0
+    // (reduced motion) starts settled, with no rise.
+    // Shared reduced-motion check (Motion.kt); the entrance itself
+    // stays one shared progress rather than per-item EnterFadeRise,
+    // which would replay as LazyColumn items recycle on scroll-back.
+    val reducedMotion = rememberReducedMotion()
+    val entrance = remember {
+        Animatable(if (reducedMotion) 1f else 0f)
+    }
+    val entranceProgress = remember(entrance) { androidx.compose.runtime.derivedStateOf { entrance.value } }
+    val entranceRisePx = if (reducedMotion) {
+        0f
+    } else {
+        with(LocalDensity.current) { 12.dp.toPx() }
+    }
+    LaunchedEffect(entrance, reducedMotion) {
+        if (!reducedMotion && entrance.value < 1f) {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 520,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        }
     }
 
     fun requestStart(routine: RoutineEntity) {
@@ -154,6 +204,17 @@ fun TrainScreen(
             }
         }
         map
+    }
+
+    // System back from routine/workout detail returns to the Train
+    // list; without this it exits the app (detail is internal state,
+    // invisible to MainActivity's BackHandler).
+    BackHandler(
+        enabled = state.selectedRoutineId != null ||
+            state.selectedWorkoutId != null
+    ) {
+        viewModel.selectRoutine(null)
+        viewModel.selectWorkout(null)
     }
 
     when {
@@ -231,6 +292,7 @@ fun TrainScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .trainEntrance(entranceProgress, 0, entranceRisePx)
                         .padding(horizontal = 20.dp)
                         .padding(top = 20.dp, bottom = 8.dp)
                 ) {
@@ -277,20 +339,33 @@ fun TrainScreen(
                                     "from the bar below.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = GymColors.OnSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 12.dp)
+                                modifier = Modifier
+                                    .trainEntrance(
+                                        entranceProgress, 1, entranceRisePx
+                                    )
+                                    .padding(vertical = 12.dp)
                             )
 
                             restDay -> Column(
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = Modifier
+                                    .trainEntrance(
+                                        entranceProgress, 1, entranceRisePx
+                                    )
+                                    .padding(bottom = 8.dp)
                             ) {
-                                Text(
-                                    text = "Rest day — not training today.",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = GymColors.OnSurface,
-                                    modifier = Modifier
-                                        .padding(top = 8.dp)
-                                        .semantics { heading() }
-                                )
+                                Row(
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    GymIconChip(icon = GymIcons.Moon)
+                                    Text(
+                                        text = "Rest day — not training today.",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = GymColors.OnSurface,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
@@ -298,8 +373,10 @@ fun TrainScreen(
                                             setRestDay(false)
                                         }
                                         .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    GymIconChip(icon = GymIcons.Play)
                                     Text(
                                         text = "Start a workout anyway",
                                         style = MaterialTheme.typography.labelLarge,
@@ -308,54 +385,71 @@ fun TrainScreen(
                                 }
                             }
 
-                            else -> Column {
+                            else -> Column(
+                                modifier = Modifier.trainEntrance(
+                                    entranceProgress, 1, entranceRisePx
+                                )
+                            ) {
                                 Text(
                                     text = "Start a workout",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = GymColors.OnSurface,
                                     modifier = Modifier
-                                        .padding(top = 8.dp, bottom = 4.dp)
+                                        .padding(top = 8.dp, bottom = 12.dp)
                                         .semantics { heading() }
                                 )
-                                StartOptionRow(
-                                    title = "Choose a routine",
-                                    onClick = {
-                                        scope.launch {
-                                            listState.animateScrollToItem(3)
-                                        }
-                                    }
-                                )
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = GymColors.OutlineVariant
-                                )
-                                StartOptionRow(
-                                    title = "Empty workout",
-                                    onClick = onStartEmpty
-                                )
-                                if (lastWorkout != null) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = GymColors.OutlineVariant
-                                    )
+                                // One grouped card, rows divided by
+                                // hairlines. All options equal weight:
+                                // same surface, same muted chip, no volt
+                                // highlight on any of them — the choice
+                                // is the user's, not a nudge.
+                                GymGroupedCard(modifier = Modifier.fillMaxWidth()) {
                                     StartOptionRow(
-                                        title = "Repeat last workout",
-                                        subtitle = workoutDisplayName(
-                                            lastWorkout.workout
-                                        ) + " · " + formatDayShort(
-                                            lastWorkout.workout.startedAt
-                                        ),
+                                        icon = GymIcons.List,
+                                        title = "Choose a routine",
                                         onClick = {
-                                            viewModel.duplicateWorkout(
-                                                lastWorkout.workout.id
-                                            ) { becameActive ->
-                                                if (becameActive) {
-                                                    onResumeActive()
-                                                }
+                                            scope.launch {
+                                                listState.animateScrollToItem(3)
                                             }
                                         }
                                     )
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = GymColors.Hairline
+                                    )
+                                    StartOptionRow(
+                                        icon = GymIcons.Play,
+                                        title = "Empty workout",
+                                        onClick = onStartEmpty
+                                    )
+                                    if (lastWorkout != null) {
+                                        HorizontalDivider(
+                                            thickness = 1.dp,
+                                            color = GymColors.Hairline
+                                        )
+                                        StartOptionRow(
+                                            icon = GymIcons.Repeat,
+                                            title = "Repeat last workout",
+                                            subtitle = workoutDisplayName(
+                                                lastWorkout.workout
+                                            ) + " · " + formatDayShort(
+                                                lastWorkout.workout.startedAt
+                                            ),
+                                            onClick = {
+                                                viewModel.duplicateWorkout(
+                                                    lastWorkout.workout.id
+                                                ) { becameActive ->
+                                                    if (becameActive) {
+                                                        onResumeActive()
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
+                                // Rest day stays outside the card, quiet:
+                                // it is the absence of a workout, not a
+                                // fourth start option.
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -367,9 +461,11 @@ fun TrainScreen(
                                             contentDescription =
                                                 "Rest day, not training today"
                                         }
-                                        .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(top = 12.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    GymIconChip(icon = GymIcons.Moon)
                                     Text(
                                         text = "Rest day — not training today",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -383,7 +479,11 @@ fun TrainScreen(
                     // Readiness / deload / targets, under the start
                     // options so they never gate starting.
                     item(key = "today") {
-                        Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .trainEntrance(entranceProgress, 2, entranceRisePx)
+                                .padding(bottom = 8.dp)
+                        ) {
                             todayContent()
                         }
                     }
@@ -392,36 +492,42 @@ fun TrainScreen(
                     // is one quiet row here (and in the picker
                     // mid-workout).
                     item(key = "library-entry") {
-                        Row(
+                        GymGroupedCard(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button, onClick = onOpenLibrary)
-                                .semantics {
-                                    contentDescription = "Open exercise library"
-                                }
-                                .padding(top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .trainEntrance(entranceProgress, 3, entranceRisePx)
+                                .padding(top = 8.dp, bottom = 8.dp)
                         ) {
-                            Icon(
-                                imageVector = GymIcons.Dumbbell,
-                                contentDescription = null,
-                                tint = GymColors.OnSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Exercises",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = GymColors.OnSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = GymIcons.ChevronRight,
-                                contentDescription = null,
-                                tint = GymColors.OnSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = onOpenLibrary
+                                    )
+                                    .semantics {
+                                        contentDescription =
+                                            "Open exercise library"
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                GymIconChip(icon = GymIcons.Dumbbell)
+                                Text(
+                                    text = "Exercises",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = GymColors.OnSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = GymIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = GymColors.OnSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -431,7 +537,8 @@ fun TrainScreen(
                             style = MaterialTheme.typography.titleLarge,
                             color = GymColors.OnSurface,
                             modifier = Modifier
-                                .padding(top = 24.dp, bottom = 4.dp)
+                                .trainEntrance(entranceProgress, 4, entranceRisePx)
+                                .padding(top = 24.dp, bottom = 12.dp)
                                 .semantics { heading() }
                         )
                     }
@@ -443,6 +550,9 @@ fun TrainScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .trainEntrance(
+                                        entranceProgress, 4, entranceRisePx
+                                    )
                                     .padding(vertical = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
@@ -461,100 +571,137 @@ fun TrainScreen(
                             state.templates.isNotEmpty()
                         ) {
                             item(key = "my-routines-header") {
-                                TrainSectionHeader(title = "My routines")
+                                TrainSectionHeader(
+                                    title = "My routines",
+                                    modifier = Modifier.trainEntrance(
+                                        entranceProgress, 4, entranceRisePx
+                                    )
+                                )
                             }
                         }
                         if (state.myRoutines.isEmpty() &&
                             state.templates.isEmpty()
                         ) {
                             item(key = "routines-empty") {
-                                Text(
-                                    text = "No routines yet — create one " +
-                                        "below, or start an empty workout " +
-                                        "and add exercises as you go.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = GymColors.OnSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 12.dp)
+                                EmptyState(
+                                    title = "No routines yet",
+                                    body = "Create one below, or start an " +
+                                        "empty workout and add exercises " +
+                                        "as you go.",
+                                    icon = GymIcons.List,
+                                    modifier = Modifier.trainEntrance(
+                                        entranceProgress, 4, entranceRisePx
+                                    )
                                 )
                             }
                         }
-                        itemsIndexed(
-                            state.myRoutines,
-                            key = { _, it -> "my-" + it.routine.id }
-                        ) { index, summary ->
-                            RoutineRow(
-                                summary = summary,
-                                lastDoneAt = lastDoneByRoutine[summary.routine.id],
-                                onOpen = { viewModel.selectRoutine(summary.routine.id) },
-                                onStart = { requestStart(summary.routine) },
-                                onDuplicate = {
-                                    viewModel.duplicateRoutine(summary.routine.id)
-                                },
-                                onDelete = { pendingDeleteRoutine = summary.routine }
-                            )
-                            if (index < state.myRoutines.lastIndex ||
-                                state.templates.isNotEmpty()
-                            ) {
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = GymColors.OutlineVariant
-                                )
+                        // Routines as grouped cards: one card per
+                        // group (mine / starter), rows divided by
+                        // hairlines inside it, "New routine" as the
+                        // last row of the last card. Create lives
+                        // inside the Routines section, not the header.
+                        if (state.myRoutines.isNotEmpty()) {
+                            item(key = "my-routines-card") {
+                                GymGroupedCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .trainEntrance(
+                                            entranceProgress, 4, entranceRisePx
+                                        )
+                                ) {
+                                    state.myRoutines.forEachIndexed { index, summary ->
+                                        RoutineRow(
+                                            summary = summary,
+                                            lastDoneAt = lastDoneByRoutine[summary.routine.id],
+                                            onOpen = {
+                                                viewModel.selectRoutine(summary.routine.id)
+                                            },
+                                            onStart = { requestStart(summary.routine) },
+                                            onDuplicate = {
+                                                viewModel.duplicateRoutine(summary.routine.id)
+                                            },
+                                            onDelete = {
+                                                pendingDeleteRoutine = summary.routine
+                                            }
+                                        )
+                                        if (index < state.myRoutines.lastIndex ||
+                                            state.templates.isEmpty()
+                                        ) {
+                                            HorizontalDivider(
+                                                thickness = 1.dp,
+                                                color = GymColors.Hairline
+                                            )
+                                        }
+                                    }
+                                    if (state.templates.isEmpty()) {
+                                        NewRoutineRow {
+                                            showCreateDialog = true
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (state.templates.isNotEmpty()) {
                             if (state.myRoutines.isNotEmpty()) {
                                 item(key = "templates-header") {
-                                    TrainSectionHeader(title = "Starter routines")
-                                }
-                            }
-                            itemsIndexed(
-                                state.templates,
-                                key = { _, it -> "tpl-" + it.routine.id }
-                            ) { index, summary ->
-                                RoutineRow(
-                                    summary = summary,
-                                    lastDoneAt = lastDoneByRoutine[summary.routine.id],
-                                    onOpen = {
-                                        viewModel.selectRoutine(summary.routine.id)
-                                    },
-                                    onStart = { requestStart(summary.routine) },
-                                    onDuplicate = {
-                                        viewModel.duplicateRoutine(summary.routine.id)
-                                    },
-                                    onDelete = {
-                                        pendingDeleteRoutine = summary.routine
-                                    }
-                                )
-                                if (index < state.templates.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = GymColors.OutlineVariant
+                                    TrainSectionHeader(
+                                        title = "Starter routines",
+                                        modifier = Modifier.trainEntrance(
+                                            entranceProgress, 4, entranceRisePx
+                                        )
                                     )
                                 }
                             }
-                        }
-
-                        // Create lives inside the Routines section, not
-                        // in the header.
-                        item(key = "new-routine") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button) {
+                            item(key = "templates-card") {
+                                GymGroupedCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .trainEntrance(
+                                            entranceProgress, 4, entranceRisePx
+                                        )
+                                ) {
+                                    state.templates.forEach { summary ->
+                                        RoutineRow(
+                                            summary = summary,
+                                            lastDoneAt = lastDoneByRoutine[summary.routine.id],
+                                            onOpen = {
+                                                viewModel.selectRoutine(summary.routine.id)
+                                            },
+                                            onStart = { requestStart(summary.routine) },
+                                            onDuplicate = {
+                                                viewModel.duplicateRoutine(summary.routine.id)
+                                            },
+                                            onDelete = {
+                                                pendingDeleteRoutine = summary.routine
+                                            }
+                                        )
+                                        HorizontalDivider(
+                                            thickness = 1.dp,
+                                            color = GymColors.Hairline
+                                        )
+                                    }
+                                    NewRoutineRow {
                                         showCreateDialog = true
                                     }
-                                    .semantics {
-                                        contentDescription = "Create a new routine"
+                                }
+                            }
+                        }
+                        if (state.myRoutines.isEmpty() &&
+                            state.templates.isEmpty()
+                        ) {
+                            item(key = "new-routine") {
+                                GymGroupedCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .trainEntrance(
+                                            entranceProgress, 4, entranceRisePx
+                                        )
+                                        .padding(top = 8.dp)
+                                ) {
+                                    NewRoutineRow {
+                                        showCreateDialog = true
                                     }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "+ New routine",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = GymColors.OnSurfaceVariant
-                                )
+                                }
                             }
                         }
 
@@ -564,78 +711,95 @@ fun TrainScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = GymColors.OnSurface,
                                 modifier = Modifier
-                                    .padding(top = 24.dp, bottom = 4.dp)
+                                    .trainEntrance(
+                                        entranceProgress, 5, entranceRisePx
+                                    )
+                                    .padding(top = 24.dp, bottom = 12.dp)
                                     .semantics { heading() }
                             )
                         }
                         if (recentWorkouts.isEmpty()) {
                             item(key = "recent-empty") {
-                                Text(
-                                    text = "No finished workouts yet. Start " +
-                                        "a routine and finish the session — " +
-                                        "it will show up here with its " +
-                                        "duration and volume.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = GymColors.OnSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 12.dp)
+                                EmptyState(
+                                    title = "No finished workouts yet",
+                                    body = "Start a routine and finish the " +
+                                        "session — it will show up here " +
+                                        "with its duration and volume.",
+                                    icon = GymIcons.History,
+                                    modifier = Modifier.trainEntrance(
+                                        entranceProgress, 5, entranceRisePx
+                                    )
                                 )
                             }
                         } else {
-                            itemsIndexed(
-                                recentWorkouts,
-                                key = { _, it -> "recent-" + it.workout.id }
-                            ) { index, summary ->
-                                HistoryRow(
-                                    summary = summary,
-                                    showDayPrefix = true,
-                                    onOpen = {
-                                        viewModel.selectWorkout(summary.workout.id)
+                            // Recent as one grouped card, History chip
+                            // per row; "All history" is its last row.
+                            item(key = "recent-card") {
+                                GymGroupedCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .trainEntrance(
+                                            entranceProgress, 5, entranceRisePx
+                                        )
+                                ) {
+                                    recentWorkouts.forEachIndexed { index, summary ->
+                                        HistoryRow(
+                                            summary = summary,
+                                            showDayPrefix = true,
+                                            onOpen = {
+                                                viewModel.selectWorkout(summary.workout.id)
+                                            }
+                                        )
+                                        if (index < recentWorkouts.lastIndex ||
+                                            totalWorkouts > recentWorkouts.size
+                                        ) {
+                                            HorizontalDivider(
+                                                thickness = 1.dp,
+                                                color = GymColors.Hairline
+                                            )
+                                        }
                                     }
-                                )
-                                if (index < recentWorkouts.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = GymColors.OutlineVariant
-                                    )
-                                }
-                            }
-                            if (totalWorkouts > recentWorkouts.size) {
-                                item(key = "all-history-toggle") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .clickable(role = Role.Button) {
-                                                showAllHistory = !showAllHistory
-                                            }
-                                            .semantics {
-                                                contentDescription = "All history"
-                                                stateDescription = if (showAllHistory) {
-                                                    "Expanded"
-                                                } else {
-                                                    "Collapsed"
+                                    if (totalWorkouts > recentWorkouts.size) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 56.dp)
+                                                .clickable(role = Role.Button) {
+                                                    showAllHistory = !showAllHistory
                                                 }
-                                            }
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "All history",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = GymColors.OnSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Icon(
-                                            imageVector = if (showAllHistory) {
-                                                GymIcons.ChevronUp
-                                            } else {
-                                                GymIcons.ChevronDown
-                                            },
-                                            contentDescription = null,
-                                            tint = GymColors.OnSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                                .semantics {
+                                                    contentDescription = "All history"
+                                                    stateDescription = if (showAllHistory) {
+                                                        "Expanded"
+                                                    } else {
+                                                        "Collapsed"
+                                                    }
+                                                }
+                                                .padding(
+                                                    horizontal = 16.dp,
+                                                    vertical = 12.dp
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            GymIconChip(icon = GymIcons.History)
+                                            Text(
+                                                text = "All history",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = GymColors.OnSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = if (showAllHistory) {
+                                                    GymIcons.ChevronUp
+                                                } else {
+                                                    GymIcons.ChevronDown
+                                                },
+                                                contentDescription = null,
+                                                tint = GymColors.OnSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -664,28 +828,31 @@ fun TrainScreen(
                                             style = MaterialTheme.typography.titleSmall,
                                             color = GymColors.OnSurfaceVariant,
                                             modifier = Modifier
-                                                .padding(top = 16.dp, bottom = 4.dp)
+                                                .padding(top = 16.dp, bottom = 8.dp)
                                                 .semantics { heading() }
                                         )
                                     }
-                                    itemsIndexed(
-                                        day.workouts,
-                                        key = { _, it -> "hist-" + it.workout.id }
-                                    ) { index, summary ->
-                                        HistoryRow(
-                                            summary = summary,
-                                            showDayPrefix = false,
-                                            onOpen = {
-                                                viewModel.selectWorkout(
-                                                    summary.workout.id
+                                    item(key = "day-card-${day.dateLabel}") {
+                                        GymGroupedCard(
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            day.workouts.forEachIndexed { index, summary ->
+                                                HistoryRow(
+                                                    summary = summary,
+                                                    showDayPrefix = false,
+                                                    onOpen = {
+                                                        viewModel.selectWorkout(
+                                                            summary.workout.id
+                                                        )
+                                                    }
                                                 )
+                                                if (index < day.workouts.lastIndex) {
+                                                    HorizontalDivider(
+                                                        thickness = 1.dp,
+                                                        color = GymColors.Hairline
+                                                    )
+                                                }
                                             }
-                                        )
-                                        if (index < day.workouts.lastIndex) {
-                                            HorizontalDivider(
-                                                thickness = 1.dp,
-                                                color = GymColors.OutlineVariant
-                                            )
                                         }
                                     }
                                 }
@@ -770,11 +937,57 @@ fun TrainScreen(
 }
 
 /**
- * One neutral start option: flat row, same weight as its siblings, no
- * card, no volt — the choice is the user's, not the app's guess.
+ * "New routine" as the last row of a routines grouped card (or its
+ * own card when there are no routines yet): Add chip, quiet label.
+ */
+@Composable
+private fun NewRoutineRow(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = "Create a new routine"
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        GymIconChip(icon = GymIcons.Add)
+        Text(
+            text = "New routine",
+            style = MaterialTheme.typography.labelLarge,
+            color = GymColors.OnSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Fade + 12dp rise for one Train section. [index] is capped so rows
+ * below the fold never wait on a long stagger; progress is read in
+ * the layer phase, and alpha/offset only — layout never moves.
+ */
+private fun Modifier.trainEntrance(
+    progress: State<Float>,
+    index: Int,
+    risePx: Float
+): Modifier = graphicsLayer {
+    val start = index.coerceIn(0, 5) * 0.09f
+    val local = ((progress.value - start) / 0.55f).coerceIn(0f, 1f)
+    alpha = local
+    translationY = (1f - local) * risePx
+}
+
+/**
+ * One neutral start option inside the grouped card: icon chip, title,
+ * optional subtitle, chevron. Same weight as its siblings — same
+ * surface, same muted chip, no volt — the choice is the user's, not
+ * the app's guess.
  */
 @Composable
 private fun StartOptionRow(
+    icon: ImageVector,
     title: String,
     subtitle: String? = null,
     onClick: () -> Unit
@@ -782,13 +995,14 @@ private fun StartOptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 64.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = title }
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        GymIconChip(icon = icon)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -820,10 +1034,10 @@ private fun StartOptionRow(
 }
 
 /**
- * Flat routine row: name + one meta line, a quiet Start text action
- * (muted text, no volt on every row), and
- * edit/duplicate/delete behind the overflow. Tapping the row opens the
- * routine detail (the edit surface).
+ * Routine row inside a grouped card: dumbbell chip, name + one meta
+ * line, a raised Start pill (sentence case, no volt on every row),
+ * and edit/duplicate/delete behind the overflow. Tapping the row
+ * opens the routine detail (the edit surface).
  */
 @Composable
 private fun RoutineRow(
@@ -832,16 +1046,28 @@ private fun RoutineRow(
     onOpen: () -> Unit,
     onStart: () -> Unit,
     onDuplicate: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // One leading chip per routine (no trailing chevron as well).
+        // Decorative for accessibility — the name column beside it is
+        // the labelled open target — but tappable so it is not a dead
+        // zone.
+        Box(
+            modifier = Modifier
+                .clearAndSetSemantics {}
+                .clickable(role = Role.Button, onClick = onOpen)
+        ) {
+            GymIconChip(icon = GymIcons.Dumbbell)
+        }
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -883,21 +1109,32 @@ private fun RoutineRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Row(
+        // Raised Start pill: 48dp touch target around a quiet raised
+        // pill, sentence case, no volt — starting is one of several
+        // equal actions on this screen.
+        Box(
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onStart)
                 .semantics {
                     contentDescription = "Start ${summary.routine.name}"
-                }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                },
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "Start",
-                style = MaterialTheme.typography.labelLarge,
-                color = GymColors.OnSurfaceVariant
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(GymColors.Raised)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Start",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GymColors.OnSurface,
+                    maxLines = 1
+                )
+            }
         }
         GymOverflowButton(
             contentDescription = "More actions for ${summary.routine.name}",
@@ -916,7 +1153,8 @@ private fun RoutineRow(
 }
 
 /**
- * Flat history row. In Recent it reads "Mon · Push Day A" with the
+ * History row inside a grouped card, History chip leading. In Recent
+ * it reads "Mon · Push Day A" with the
  * duration/volume trailing (tabular); under a day header in All
  * history the day prefix drops and the meta line carries time, sets.
  * Tap opens the workout.
@@ -925,21 +1163,23 @@ private fun RoutineRow(
 private fun HistoryRow(
     summary: WorkoutSummary,
     showDayPrefix: Boolean,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val workout = summary.workout
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClick = onOpen)
             .semantics {
                 contentDescription = "Open ${workoutDisplayName(workout)} workout"
             }
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        GymIconChip(icon = GymIcons.History)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -986,10 +1226,11 @@ private fun HistoryRow(
 internal fun TrainSectionHeader(
     title: String,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 16.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

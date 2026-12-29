@@ -1,5 +1,7 @@
 package com.evertrail.gymcoach.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,10 +54,12 @@ import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.ExerciseFilter
 import com.evertrail.gymcoach.data.ExerciseRepository
 import com.evertrail.gymcoach.ui.components.EmptyState
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymPillChip
 import com.evertrail.gymcoach.ui.components.GymPrimaryButton
 import com.evertrail.gymcoach.ui.components.TrackerIcons
+import com.evertrail.gymcoach.ui.components.rememberReducedMotion
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import kotlinx.coroutines.launch
@@ -67,7 +72,8 @@ import kotlinx.coroutines.launch
  *
  * Final design: ~85% sheet, sticky search + muscle chips (equipment
  * / difficulty / favorites behind the same Filters chip as the
- * library), scrolling flat hairline rows identical to the library
+ * library), scrolling rows grouped into hairline cards identical to
+ * the library
  * ([ExerciseFlatRow], muted "Form check" marker only for full
  * checks), tap to select (volt check), and a sticky thumb-zone
  * "Add to workout" footer that confirms the selection. [onPick]
@@ -174,7 +180,9 @@ fun ExercisePickerSheet(
     priorityIds: List<String> = emptyList(),
     /** Creates a custom exercise with this name and picks it; null hides
      *  the create row. */
-    onCreateCustom: ((name: String) -> Unit)? = null
+    onCreateCustom: ((name: String) -> Unit)? = null,
+    // Footer names the real destination (workout vs routine).
+    addDestinationLabel: String = "workout"
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedMuscle by rememberSaveable { mutableStateOf<String?>(null) }
@@ -296,8 +304,17 @@ fun ExercisePickerSheet(
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                // Card treatment, matching the library search field.
+                shape = RoundedCornerShape(16.dp),
                 colors = libraryTextFieldColors(),
+                leadingIcon = {
+                    Icon(
+                        imageVector = GymIcons.Search,
+                        contentDescription = null,
+                        tint = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
                         Box(
@@ -407,7 +424,7 @@ fun ExercisePickerSheet(
                             title = "No exercises match",
                             body = "Try a different search or clear the filters, " +
                                 "or create a custom exercise from your search.",
-                            icon = GymIcons.Dumbbell,
+                            icon = GymIcons.Search,
                             actionLabel = "Clear search & filters",
                             onAction = {
                                 query = ""
@@ -422,68 +439,66 @@ fun ExercisePickerSheet(
                 }
 
                 else -> {
+                    // Grouped cards per chunk, as in the library, so
+                    // the LazyColumn still recycles.
+                    val chunks = remember(results) {
+                        results.chunked(EXERCISE_CHUNK_SIZE)
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        contentPadding = PaddingValues(bottom = 8.dp)
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (canCreateCustom) {
                             item(key = "create-custom") {
-                                CreateCustomRow(
-                                    name = trimmedQuery,
-                                    onCreate = {
-                                        onCreateCustom?.invoke(trimmedQuery)
-                                    }
-                                )
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = GymColors.OutlineVariant
-                                )
+                                GymGroupedCard {
+                                    CreateCustomRow(
+                                        name = trimmedQuery,
+                                        onCreate = {
+                                            onCreateCustom?.invoke(trimmedQuery)
+                                        }
+                                    )
+                                }
                             }
                         }
-                        itemsIndexed(results, key = { _, it -> it.id }) { index, exercise ->
-                            if (index > 0) {
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = GymColors.OutlineVariant
-                                )
-                            }
-                            val isSelected = exercise.id in selectedIds
-                            ExerciseFlatRow(
-                                exercise = exercise,
-                                selected = isSelected,
-                                showCapabilityMarker = !isSelected,
-                                onClick = {
-                                    selectedIds = if (isSelected) {
-                                        selectedIds - exercise.id
-                                    } else {
-                                        selectedIds + exercise.id
-                                    }
-                                }
-                            ) {
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(GymColors.Primary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = TrackerIcons.Check,
-                                            contentDescription = null,
-                                            tint = GymColors.OnPrimary,
-                                            modifier = Modifier.size(16.dp)
+                        itemsIndexed(
+                            chunks,
+                            key = { _, chunk -> chunk.first().id }
+                        ) { _, chunk ->
+                            GymGroupedCard {
+                                chunk.forEachIndexed { index, exercise ->
+                                    if (index > 0) {
+                                        HorizontalDivider(
+                                            thickness = 1.dp,
+                                            color = GymColors.OutlineVariant
                                         )
                                     }
-                                } else if (exercise.isFavorite) {
-                                    Icon(
-                                        imageVector = TrackerIcons.Star,
-                                        contentDescription = "Favorite",
-                                        tint = GymColors.OnSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    val isSelected = exercise.id in selectedIds
+                                    ExerciseFlatRow(
+                                        exercise = exercise,
+                                        selected = isSelected,
+                                        showCapabilityMarker = !isSelected,
+                                        onClick = {
+                                            selectedIds = if (isSelected) {
+                                                selectedIds - exercise.id
+                                            } else {
+                                                selectedIds + exercise.id
+                                            }
+                                        }
+                                    ) {
+                                        if (isSelected) {
+                                            SelectedCheckBadge()
+                                        } else if (exercise.isFavorite) {
+                                            Icon(
+                                                imageVector = TrackerIcons.Star,
+                                                contentDescription = "Favorite",
+                                                tint = GymColors.OnSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -494,8 +509,8 @@ fun ExercisePickerSheet(
             // Sticky thumb-zone footer: confirms the selection.
             GymPrimaryButton(
                 text = when (selectedIds.size) {
-                    0, 1 -> "Add to workout"
-                    else -> "Add ${selectedIds.size} to workout"
+                    0, 1 -> "Add to $addDestinationLabel"
+                    else -> "Add ${selectedIds.size} to $addDestinationLabel"
                 },
                 onClick = {
                     selectedIds.forEach { onPick(it) }
@@ -549,6 +564,48 @@ private fun CreateCustomRow(name: String, onCreate: () -> Unit) {
             contentDescription = null,
             tint = GymColors.OnSurfaceVariant,
             modifier = Modifier.size(24.dp)
+        )
+    }
+}
+
+/**
+ * Volt selected check with a short scale pop on selection. Scale is
+ * applied in the layer phase only; animator scale 0 (reduced
+ * motion) shows it settled at full size.
+ */
+@Composable
+private fun SelectedCheckBadge() {
+    val reducedMotion = rememberReducedMotion()
+    val scale = remember {
+        Animatable(if (reducedMotion) 1f else 0.6f)
+    }
+    LaunchedEffect(scale, reducedMotion) {
+        if (!reducedMotion && scale.value < 1f) {
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.55f,
+                    stiffness = 700f
+                )
+            )
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clip(CircleShape)
+            .background(GymColors.Primary),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = TrackerIcons.Check,
+            contentDescription = null,
+            tint = GymColors.OnPrimary,
+            modifier = Modifier.size(16.dp)
         )
     }
 }

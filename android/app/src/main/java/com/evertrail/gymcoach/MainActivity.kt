@@ -12,11 +12,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,9 +29,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.evertrail.gymcoach.data.BodyMetricType
 import com.evertrail.gymcoach.data.SetEntryEntity
 import com.evertrail.gymcoach.data.SettingsRepository
 import com.evertrail.gymcoach.data.UnitSystem
@@ -82,6 +90,7 @@ import com.evertrail.gymcoach.ui.components.ActiveWorkoutDock
 import com.evertrail.gymcoach.ui.components.AppTab
 import com.evertrail.gymcoach.ui.components.ExerciseDisplayNames
 import com.evertrail.gymcoach.ui.components.GymBottomNavBar
+import com.evertrail.gymcoach.ui.components.rememberReducedMotion
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.models.HistoryRow
 import com.evertrail.gymcoach.ui.screens.ActiveWorkoutScreen
@@ -103,7 +112,7 @@ import com.evertrail.gymcoach.ui.screens.StandardsLibraryScreen
 import com.evertrail.gymcoach.ui.screens.VideoAnalysisSetupScreen
 import com.evertrail.gymcoach.ui.theme.GymCoachTheme
 import com.evertrail.gymcoach.ui.theme.GymColors
-import com.evertrail.gymcoach.ui.theme.GymMotion
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.video.VideoBenchmarkRunner
 import com.evertrail.gymcoach.video.WorkoutRunOutput
 import kotlinx.coroutines.CancellationException
@@ -131,6 +140,31 @@ private enum class AppRoute {
     LIVE_BODY_SCAN,
     VIDEO_ANALYSIS_SETUP
 }
+
+/**
+ * Stacking depth for transition direction ONLY (push vs pop/tab).
+ * This does not affect which route renders — that stays the
+ * flag-priority chain in the content below — it just lets the
+ * AnimatedContent transition slide on the way in and crossfade on
+ * the way back / across tabs. Tab roots are 0; surfaces opened from
+ * a tab root are 1; their subpages are 2.
+ */
+private val AppRoute.depth: Int
+    get() = when (this) {
+        AppRoute.TRAIN, AppRoute.HOME, AppRoute.PROGRESS -> 0
+        AppRoute.LIBRARY, AppRoute.PROFILE, AppRoute.ACTIVE_WORKOUT -> 1
+        AppRoute.LIVE_BODY_SCAN -> 3
+        else -> 2
+    }
+
+/** Last rendered dock values, retained so the dock's exit animation
+ *  still has content after the workout ends. */
+private data class DockSnapshot(
+    val workoutName: String,
+    val elapsedSec: Long,
+    val restRunning: Boolean,
+    val restRemainingSec: Int
+)
 
 /**
  * Batch 4: a form check launched from a logged set. Carried through the
@@ -232,6 +266,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
     val activeWorkoutState by activeWorkoutViewModel.state.collectAsStateWithLifecycle()
     var showStandards by remember { mutableStateOf(false) }
     var standardsInitialBaseId by remember { mutableStateOf<String?>(null) }
+    // Library / standards opened from the active workout return to
+    // the workout on back instead of dropping the user on Train.
+    var libraryReturnToWorkout by remember { mutableStateOf(false) }
+    var standardsReturnToWorkout by remember { mutableStateOf(false) }
 
     // Form <-> log link (Batch 4): persisted analyses are the source of
     // truth for badges/history; recentSets remains session UI only.
@@ -271,6 +309,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         mutableStateOf<PendingVideoSelection?>(null)
     }
     val bodyMetricsViewModel: BodyMetricsViewModel = viewModel()
+    // Collected for Profile's Body metrics trailing value (latest
+    // logged weight); the view model already observes the repository.
+    val bodyMetricsState by bodyMetricsViewModel.state
+        .collectAsStateWithLifecycle()
 
     // Adaptation + readiness (Batch 7): deterministic targets tuned by
     // today's check-in; reminders scheduled from persisted settings.
@@ -553,6 +595,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         pendingVideoSelection = null
         if (uri != null) {
             runVideoAnalysis(uri, selection = selection)
+        } else if (selection != null) {
+            // Picker cancelled after setup: return to the setup
+            // screen instead of silently dropping to Coach.
+            showVideoSetup = true
         } else if (pendingFormLink != null) {
             // Picker cancelled mid-workout: go back to the workout.
             pendingFormLink = null
@@ -570,6 +616,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         pendingFormLink = null
         libraryViewModel.selectExercise(null)
         showLibrary = false
+        libraryReturnToWorkout = false
         showProfile = false
         selectedTab = AppTab.TRAIN
         showActiveWorkout = true
@@ -689,16 +736,28 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         }
     }
 
+    // Back order mirrors the visible-route priority below: the
+    // topmost visible screen is always the one back dismisses.
+    // Profile subpages (body scan / calculators / body metrics) sit
+    // above Profile, so back returns to Profile, not past it.
     BackHandler(enabled = showVideoSetup || showProfile || showCoachChat || showLiveBodyScan || showBodyScan || showCalculators || showBodyMetrics || showActiveWorkout || showFormHistory || showStandards || showLibrary || activeAnalysisId != null || selectedTab == AppTab.LIVE || selectedTab == AppTab.CUSTOM || libraryState.selectedExercise != null) {
         when {
             showVideoSetup -> showVideoSetup = false
-            showProfile -> showProfile = false
-            showCoachChat -> showCoachChat = false
-            showStandards -> showStandards = false
             showLiveBodyScan -> showLiveBodyScan = false
+            showBodyScan -> showBodyScan = false
             showCalculators -> showCalculators = false
             showBodyMetrics -> showBodyMetrics = false
-            showFormHistory -> showFormHistory = false
+            showProfile -> showProfile = false
+            showActiveWorkout -> showActiveWorkout = false
+            showStandards -> {
+                showStandards = false
+                standardsInitialBaseId = null
+                if (standardsReturnToWorkout) {
+                    standardsReturnToWorkout = false
+                    showActiveWorkout = true
+                }
+            }
+            showCoachChat -> showCoachChat = false
             activeAnalysisId != null -> {
                 activeAnalysisId = null
                 if (pendingFormLink != null) {
@@ -706,10 +765,6 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     showActiveWorkout = true
                 }
             }
-            showActiveWorkout -> showActiveWorkout = false
-            showBodyScan -> showBodyScan = false
-            libraryState.selectedExercise != null -> libraryViewModel.selectExercise(null)
-            showLibrary -> showLibrary = false
             selectedTab == AppTab.LIVE -> {
                 selectedTab = AppTab.HOME
                 if (pendingFormLink != null) {
@@ -718,28 +773,42 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                 }
             }
             selectedTab == AppTab.CUSTOM -> selectedTab = AppTab.HOME
+            showFormHistory -> showFormHistory = false
+            libraryState.selectedExercise != null -> libraryViewModel.selectExercise(null)
+            showLibrary -> {
+                showLibrary = false
+                if (libraryReturnToWorkout) {
+                    libraryReturnToWorkout = false
+                    showActiveWorkout = true
+                }
+            }
         }
     }
 
     val activeRecord = activeAnalysisId?.let { id -> recentSets.firstOrNull { it.id == id } }
+    // Priority = stacking order. Profile subpages must outrank
+    // Profile itself or Body scan / Calculators / Body metrics
+    // opened from Profile never render. LIVE/CUSTOM outrank the
+    // library stack so a form check launched from exercise detail
+    // or form history returns there on back (the selection is kept).
     val currentRoute = when {
         showVideoSetup -> AppRoute.VIDEO_ANALYSIS_SETUP
-        showProfile -> AppRoute.PROFILE
         showLiveBodyScan -> AppRoute.LIVE_BODY_SCAN
         showBodyScan -> AppRoute.BODY_SCAN
         showCalculators -> AppRoute.CALCULATORS
         showBodyMetrics -> AppRoute.BODY_METRICS
+        showProfile -> AppRoute.PROFILE
         showActiveWorkout -> AppRoute.ACTIVE_WORKOUT
         showStandards -> AppRoute.STANDARDS
         showCoachChat -> AppRoute.COACH_CHAT
         activeRecord != null -> AppRoute.SET_ANALYSIS
+        selectedTab == AppTab.LIVE -> AppRoute.LIVE
+        selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
         showFormHistory && libraryState.selectedExercise != null -> AppRoute.FORM_HISTORY
         showLibrary && libraryState.selectedExercise != null -> AppRoute.EXERCISE_DETAIL
         showLibrary -> AppRoute.LIBRARY
         selectedTab == AppTab.TRAIN -> AppRoute.TRAIN
         selectedTab == AppTab.PROGRESS -> AppRoute.PROGRESS
-        selectedTab == AppTab.LIVE -> AppRoute.LIVE
-        selectedTab == AppTab.CUSTOM -> AppRoute.CUSTOM
         else -> AppRoute.HOME
     }
     // Library keeps the bottom bar (and dock) since it sits under
@@ -750,6 +819,12 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         currentRoute == AppRoute.PROGRESS ||
         currentRoute == AppRoute.PROFILE
 
+    // Motion inputs captured in composition for the transition spec
+    // and dock visibility below (neither is a composable scope).
+    val reducedMotion = rememberReducedMotion()
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+
     Scaffold(
         containerColor = GymColors.Background,
         bottomBar = {
@@ -757,16 +832,103 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                 androidx.compose.foundation.layout.Column {
                     // Active-workout dock above the bottom nav: elapsed +
                     // rest countdown stay visible on every tab, one tap
-                    // returns to the workout.
+                    // returns to the workout. AnimatedVisibility slides
+                    // it in/out when a workout starts/ends while a
+                    // bottom-bar route is showing; the last snapshot is
+                    // retained so the exit still renders after the
+                    // workout state clears. (Returning to a tab root
+                    // with a workout already running shows it without
+                    // animation — AnimatedVisibility does not animate
+                    // its first composition.)
                     val dockWorkout = activeWorkoutState.workout
-                    if (dockWorkout != null) {
-                        ActiveWorkoutDock(
-                            workoutName = dockWorkout.name,
-                            elapsedSec = activeWorkoutState.elapsedSec,
-                            restRunning = activeWorkoutState.rest.running,
-                            restRemainingSec = activeWorkoutState.rest.remainingSec,
-                            onResume = { showActiveWorkout = true }
+                    var lastDock by remember {
+                        mutableStateOf(
+                            dockWorkout?.let { workout ->
+                                DockSnapshot(
+                                    workoutName = workout.name,
+                                    elapsedSec = activeWorkoutState.elapsedSec,
+                                    restRunning = activeWorkoutState.rest.running,
+                                    restRemainingSec =
+                                        activeWorkoutState.rest.remainingSec
+                                )
+                            }
                         )
+                    }
+                    SideEffect {
+                        if (dockWorkout != null) {
+                            lastDock = DockSnapshot(
+                                workoutName = dockWorkout.name,
+                                elapsedSec = activeWorkoutState.elapsedSec,
+                                restRunning = activeWorkoutState.rest.running,
+                                restRemainingSec = activeWorkoutState.rest.remainingSec
+                            )
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = dockWorkout != null,
+                        enter = if (reducedMotion) {
+                            fadeIn(
+                                tween(
+                                    GymTokens.Motion.FastMs,
+                                    easing = GymTokens.Motion.EaseStandard
+                                )
+                            )
+                        } else {
+                            slideInVertically(
+                                tween(
+                                    GymTokens.Motion.StandardMs,
+                                    easing = GymTokens.Motion.EaseEnter
+                                )
+                            ) { it } + expandVertically(
+                                tween(
+                                    GymTokens.Motion.StandardMs,
+                                    easing = GymTokens.Motion.EaseEnter
+                                )
+                            ) + fadeIn(
+                                tween(
+                                    GymTokens.Motion.StandardMs,
+                                    easing = GymTokens.Motion.EaseEnter
+                                )
+                            )
+                        },
+                        exit = if (reducedMotion) {
+                            fadeOut(
+                                tween(
+                                    GymTokens.Motion.FastMs,
+                                    easing = GymTokens.Motion.EaseStandard
+                                )
+                            )
+                        } else {
+                            slideOutVertically(
+                                tween(
+                                    GymTokens.Motion.ExitMs,
+                                    easing = GymTokens.Motion.EaseExit
+                                )
+                            ) { it } + shrinkVertically(
+                                tween(
+                                    GymTokens.Motion.ExitMs,
+                                    easing = GymTokens.Motion.EaseExit
+                                )
+                            ) + fadeOut(
+                                tween(
+                                    GymTokens.Motion.ExitMs,
+                                    easing = GymTokens.Motion.EaseExit
+                                )
+                            )
+                        }
+                    ) {
+                        lastDock?.let { dock ->
+                            ActiveWorkoutDock(
+                                workoutName = dock.workoutName,
+                                elapsedSec = dock.elapsedSec,
+                                restRunning = dock.restRunning,
+                                restRemainingSec = dock.restRemainingSec,
+                                onResume = {
+                                    showProfile = false
+                                    showActiveWorkout = true
+                                }
+                            )
+                        }
                     }
                     GymBottomNavBar(
                     // Profile shows the bar with nothing selected.
@@ -789,7 +951,15 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         showProfile = false
                         showVideoSetup = false
                         showCoachChat = false
+                        libraryReturnToWorkout = false
+                        standardsReturnToWorkout = false
                         pendingFormLink = null
+                        // Re-tapping Train returns to the Train list,
+                        // not a routine/workout detail left open.
+                        if (tab == AppTab.TRAIN) {
+                            trainViewModel.selectRoutine(null)
+                            trainViewModel.selectWorkout(null)
+                        }
                         selectedTab = tab
                     }
                     )
@@ -805,25 +975,41 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
             AnimatedContent(
                 targetState = currentRoute,
                 transitionSpec = {
-                    val isOverlay = targetState == AppRoute.SET_ANALYSIS ||
-                        targetState == AppRoute.BODY_SCAN ||
-                        targetState == AppRoute.LIVE_BODY_SCAN
-                    val enter = if (isOverlay) {
-                        fadeIn(tween(GymMotion.SURFACE_ENTER_MS, easing = GymMotion.EaseSurfaceEnter)) +
-                            slideInHorizontally(tween(GymMotion.SURFACE_ENTER_MS, easing = GymMotion.EaseSurfaceEnter)) { it / 14 }
-                    } else {
-                        fadeIn(tween(GymMotion.SURFACE_ENTER_MS, easing = GymMotion.EaseSurfaceEnter))
+                    // Direction from route depth (see AppRoute.depth):
+                    // pushing deeper slides in 24dp from the end edge
+                    // with a fade; popping back or switching tabs is a
+                    // plain crossfade. The outgoing surface only fades
+                    // (faster than the enter) so two surfaces never
+                    // slide against each other. Reduced motion: short
+                    // fade only, no movement.
+                    val motion = GymTokens.Motion
+                    when {
+                        reducedMotion ->
+                            fadeIn(
+                                tween(motion.FastMs, easing = motion.EaseStandard)
+                            ) togetherWith fadeOut(
+                                tween(motion.FastMs, easing = motion.EaseStandard)
+                            )
+
+                        targetState.depth > initialState.depth -> {
+                            val slidePx = with(density) { 24.dp.roundToPx() } *
+                                if (layoutDirection == LayoutDirection.Rtl) -1 else 1
+                            (fadeIn(
+                                tween(motion.EnterMs, easing = motion.EaseEnter)
+                            ) + slideInHorizontally(
+                                tween(motion.EnterMs, easing = motion.EaseEnter)
+                            ) { slidePx }) togetherWith fadeOut(
+                                tween(motion.ExitMs, easing = motion.EaseExit)
+                            )
+                        }
+
+                        else ->
+                            fadeIn(
+                                tween(motion.StandardMs, easing = motion.EaseEnter)
+                            ) togetherWith fadeOut(
+                                tween(motion.ExitMs, easing = motion.EaseExit)
+                            )
                     }
-                    val exit = if (initialState == AppRoute.SET_ANALYSIS ||
-                        initialState == AppRoute.BODY_SCAN ||
-                        initialState == AppRoute.LIVE_BODY_SCAN
-                    ) {
-                        fadeOut(tween(GymMotion.SURFACE_EXIT_MS, easing = GymMotion.EaseSurfaceExit)) +
-                            slideOutHorizontally(tween(GymMotion.SURFACE_EXIT_MS, easing = GymMotion.EaseSurfaceExit)) { it / 14 }
-                    } else {
-                        fadeOut(tween(GymMotion.SURFACE_EXIT_MS, easing = GymMotion.EaseSurfaceExit))
-                    }
-                    enter togetherWith exit
                 },
                 label = "gymRouteTransition"
             ) { route ->
@@ -1016,7 +1202,13 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onToggleFavorite = libraryViewModel::toggleFavorite,
                             onOpenExercise = { libraryViewModel.selectExercise(it) },
                             onCreateCustom = libraryViewModel::createCustom,
-                            onBack = { showLibrary = false }
+                            onBack = {
+                                showLibrary = false
+                                if (libraryReturnToWorkout) {
+                                    libraryReturnToWorkout = false
+                                    showActiveWorkout = true
+                                }
+                            }
                         )
                     }
 
@@ -1051,9 +1243,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 onOpenAlternative = { libraryViewModel.selectExercise(it) },
                                 onBack = { libraryViewModel.selectExercise(null) },
                                 onStartFormCheck = { presetKey ->
+                                    // Keep the library stack underneath
+                                    // so back returns to this detail.
                                     viewModel.setExercise(presetKey)
-                                    libraryViewModel.selectExercise(null)
-                                    showLibrary = false
                                     selectedTab = AppTab.LIVE
                                 },
                                 onOpenStandardCheck = { standardBaseId ->
@@ -1096,10 +1288,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 onBack = { showFormHistory = false },
                                 onStartFormCheck = selected.formPresetKey?.let { presetKey ->
                                     {
+                                        // Keep form history + detail
+                                        // underneath for back return.
                                         viewModel.setExercise(presetKey)
-                                        showFormHistory = false
-                                        libraryViewModel.selectExercise(null)
-                                        showLibrary = false
                                         selectedTab = AppTab.LIVE
                                     }
                                 }
@@ -1149,10 +1340,17 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onFinished = {
                                 showActiveWorkout = false
                                 showLibrary = false
+                                libraryReturnToWorkout = false
+                                standardsReturnToWorkout = false
+                                // Land on the Train list, not a routine/
+                                // workout detail left open underneath.
+                                trainViewModel.selectRoutine(null)
+                                trainViewModel.selectWorkout(null)
                                 selectedTab = AppTab.TRAIN
                             },
                             onOpenLibrary = {
                                 showActiveWorkout = false
+                                libraryReturnToWorkout = true
                                 showLibrary = true
                             },
                             formScores = formScores,
@@ -1166,6 +1364,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onLaunchStandardCheck = { standardBaseId ->
                                 standardsInitialBaseId = standardBaseId
                                 showActiveWorkout = false
+                                standardsReturnToWorkout = true
                                 showStandards = true
                             },
                             onLaunchUploadFormCheck = { exerciseId, setEntryId, presetKey ->
@@ -1199,6 +1398,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onBack = {
                                 showStandards = false
                                 standardsInitialBaseId = null
+                                if (standardsReturnToWorkout) {
+                                    standardsReturnToWorkout = false
+                                    showActiveWorkout = true
+                                }
                             },
                             initialStandardBaseId = standardsInitialBaseId
                         )
@@ -1210,7 +1413,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             backendKind = backend,
                             accelMode = accel,
                             profile = bodyProfile,
-                            deepseekKey = deepseekKey
+                            deepseekKey = deepseekKey,
+                            onBack = { selectedTab = AppTab.HOME }
                         )
                     }
 
@@ -1273,6 +1477,17 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                 }
                             },
                             transferStatus = transferStatus,
+                            // Real identity summary data: finished
+                            // workouts from loaded history (null while
+                            // loading, so no false zero) and the latest
+                            // logged weight (null when none logged).
+                            workoutCount = if (trainState.isLoading) {
+                                null
+                            } else {
+                                trainState.history.sumOf { it.workouts.size }
+                            },
+                            latestWeightKg = bodyMetricsState
+                                .latestPerType[BodyMetricType.WEIGHT]?.value,
                             onBackendChange = { viewModel.setBackend(it) },
                             onAccelChange = { mode ->
                                 if (mode == AccelMode.GPU) {
@@ -1310,12 +1525,16 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                     AppRoute.CALCULATORS -> {
                         CalculatorsScreen(
                             initialTool = CalculatorTool.ONE_RM,
-                            allowedTools = setOf(CalculatorTool.ONE_RM)
+                            allowedTools = setOf(CalculatorTool.ONE_RM),
+                            onBack = { showCalculators = false }
                         )
                     }
 
                     AppRoute.BODY_METRICS -> {
-                        BodyMetricsScreen(viewModel = bodyMetricsViewModel)
+                        BodyMetricsScreen(
+                            viewModel = bodyMetricsViewModel,
+                            onBack = { showBodyMetrics = false }
+                        )
                     }
 
                     AppRoute.PROGRESS -> {

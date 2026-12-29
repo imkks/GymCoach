@@ -1,7 +1,9 @@
 package com.evertrail.gymcoach.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -11,10 +13,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,6 +33,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,7 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.trainer.PoseTrack
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
-import com.evertrail.gymcoach.ui.theme.GymMotion
+import com.evertrail.gymcoach.ui.theme.GymTokens
 import com.evertrail.gymcoach.ui.theme.tabular
 import com.evertrail.gymcoach.video.KeyframeSnapshot
 import java.util.Locale
@@ -95,11 +102,17 @@ fun GymProfileHeaderButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(48.dp)
+            .pressScale(interactionSource)
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onClick
+            )
             .semantics {
                 role = Role.Button
                 contentDescription = "Open profile and settings"
@@ -112,6 +125,95 @@ fun GymProfileHeaderButton(
             tint = GymColors.OnSurfaceVariant,
             modifier = Modifier.size(24.dp)
         )
+    }
+}
+
+/**
+ * Flat settings row (Profile groups): leading icon in a fixed-width
+ * column so labels align down the group, title (+ optional subtitle),
+ * optional trailing value, chevron. No card, no fill — hairline
+ * dividers between rows are the caller's job, as on Profile today.
+ *
+ * [leadingIcon] renders 22dp in the muted icon tint; pass null only
+ * for a row that genuinely has no glyph — the column is still
+ * reserved so the group stays aligned. Suggested Profile mapping
+ * with today's [GymIcons]: Body scan = BodyScan, Body metrics =
+ * Ruler, Units = CustomTune, One-rep max calculator = Chart,
+ * reminders/notifications = Calendar, API key = Key, privacy = Lock,
+ * profile/account = Profile.
+ */
+@Composable
+fun GymSettingsRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    subtitle: String? = null,
+    trailingLabel: String? = null,
+    mutedTitle: Boolean = false,
+    showChevron: Boolean = true
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = title }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Fixed icon column: 22dp glyph, labels start at the same x
+        // on every row whether or not a glyph is present.
+        Box(
+            modifier = Modifier.width(34.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = GymTokens.Palette.Muted,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (mutedTitle) {
+                    GymColors.OnSurfaceVariant
+                } else {
+                    GymColors.OnSurface
+                }
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
+        }
+        if (trailingLabel != null) {
+            Text(
+                text = trailingLabel,
+                style = MaterialTheme.typography.bodyMedium.tabular(),
+                color = GymColors.OnSurfaceVariant
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = GymIcons.ChevronRight,
+                contentDescription = null,
+                tint = GymColors.OnSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -176,10 +278,14 @@ fun GymPrimaryButton(
     containerColor: Color = GymColors.Primary,
     contentColor: Color = GymColors.OnPrimary
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 56.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .pressScale(interactionSource),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
@@ -215,10 +321,14 @@ fun GymSecondaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 52.dp),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .pressScale(interactionSource),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = GymColors.SurfaceContainerHigh,
@@ -266,18 +376,28 @@ fun GymPillChip(
         else -> GymColors.OnSurface
     }
     val targetBorder = if (selected && enabled) GymColors.Primary else Color.Transparent
-    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+    val animSpec = tween<Color>(
+        GymTokens.Motion.FastMs,
+        easing = GymTokens.Motion.EaseStandard
+    )
     val bg by animateColorAsState(targetValue = targetBg, animationSpec = animSpec, label = "chipBg")
     val fg by animateColorAsState(targetValue = targetFg, animationSpec = animSpec, label = "chipFg")
     val border by animateColorAsState(targetValue = targetBorder, animationSpec = animSpec, label = "chipBorder")
+    val interactionSource = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .pressScale(interactionSource)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, border, CircleShape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                enabled = enabled,
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -312,13 +432,19 @@ fun GymIconCircleButton(
     iconTint: Color = GymColors.OnSurface,
     borderColor: Color = Color.Transparent
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(size)
+            .pressScale(interactionSource)
             .clip(CircleShape)
             .background(containerColor)
             .border(1.dp, borderColor, CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -347,9 +473,17 @@ fun ScoreRing(
 ) {
     val activeColor = scoreAccentColor(score)
     val targetSweep = ((score ?: 0).coerceIn(0, 100) / 100f) * 360f
+    val reducedMotion = rememberReducedMotion()
     val animatedSweep by animateFloatAsState(
         targetValue = targetSweep,
-        animationSpec = tween(durationMillis = 450, easing = GymMotion.EaseSurfaceEnter),
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            tween(
+                durationMillis = GymTokens.Motion.ScoreMs,
+                easing = GymTokens.Motion.EaseEnter
+            )
+        },
         label = "scoreSweep"
     )
 
@@ -642,6 +776,8 @@ fun GymBottomNavBar(
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotion()
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -671,16 +807,41 @@ fun GymBottomNavBar(
                         Color.Transparent
                     },
                     animationSpec = tween(
-                        GymMotion.STATE_CHANGE_MS,
-                        easing = GymMotion.EaseStateChange
+                        GymTokens.Motion.FastMs,
+                        easing = GymTokens.Motion.EaseStandard
                     ),
                     label = "navPillBg"
                 )
+                // Icon pop on becoming selected: 1.0 -> 1.08 -> 1.0.
+                // Skipped on first composition (prevActive starts at
+                // the initial value) and under reduced motion.
+                val iconScale = remember { Animatable(1f) }
+                var prevActive by remember { mutableStateOf(active) }
+                LaunchedEffect(active) {
+                    if (active && !prevActive && !reducedMotion) {
+                        iconScale.animateTo(
+                            targetValue = 1.08f,
+                            animationSpec = tween(
+                                GymTokens.Motion.PressMs,
+                                easing = GymTokens.Motion.EaseStandard
+                            )
+                        )
+                        iconScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                GymTokens.Motion.FastMs,
+                                easing = GymTokens.Motion.EaseEnter
+                            )
+                        )
+                    }
+                    prevActive = active
+                }
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .pressScale(interaction)
                         .semantics {
                             role = Role.Tab
                             selected = active
@@ -689,7 +850,17 @@ fun GymBottomNavBar(
                         .clickable(
                             interactionSource = interaction,
                             indication = null
-                        ) { onSelectTab(tab) },
+                        ) {
+                            // Subtle tick only when actually switching
+                            // tabs; re-tapping the current tab (e.g.
+                            // Train reset) stays silent.
+                            if (!active) {
+                                haptics.performHapticFeedback(
+                                    HapticFeedbackType.TextHandleMove
+                                )
+                            }
+                            onSelectTab(tab)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -707,7 +878,12 @@ fun GymBottomNavBar(
                                 imageVector = tab.icon,
                                 contentDescription = null,
                                 tint = tint,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale.value
+                                        scaleY = iconScale.value
+                                    }
                             )
                         }
                         Spacer(Modifier.height(2.dp))

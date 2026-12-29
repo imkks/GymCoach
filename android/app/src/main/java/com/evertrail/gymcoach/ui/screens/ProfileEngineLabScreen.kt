@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -52,9 +53,12 @@ import java.util.Locale
 /**
  * Profile (final design): entered from the profile icon in the
  * Train/Coach/Progress headers — back arrow, no bottom tab selected.
- * All options/settings live here, grouped "Your body" (body scan,
- * body metrics) and "Settings" (units, training style, notifications,
- * one-rep max, export), with Engine lab last (debug builds only).
+ * An identity card (avatar + real summary only: the app stores no
+ * user name, so none is shown; no member-since/streak/PR figures are
+ * invented), then all options/settings grouped as cards with icon
+ * chips and hairline dividers: "Your body" (body scan, body metrics)
+ * and "Settings" (units, training style, notifications, one-rep max,
+ * export), with Engine lab last (debug builds only).
  * There is no global rest-timer or voice-cue setting in the app (rest
  * is per-exercise), so no such rows are shown rather than faking them.
  */
@@ -81,6 +85,16 @@ fun ProfileEngineLabScreen(
     onExportCsv: () -> Unit = {},
     onImport: () -> Unit = {},
     transferStatus: String? = null,
+    /**
+     * Finished-workout count from real history, for the identity
+     * summary. Null (unknown/loading) omits it; never estimated.
+     */
+    workoutCount: Int? = null,
+    /**
+     * Latest logged body weight in kg, shown as the Body metrics
+     * trailing value. Null (nothing logged) shows no value.
+     */
+    latestWeightKg: Double? = null,
     onBackendChange: (BackendKind) -> Unit,
     onAccelChange: (AccelMode) -> Unit,
     onTrainingStyleChange: (TrainingStyle) -> Unit = {},
@@ -152,107 +166,137 @@ fun ProfileEngineLabScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = GymTokens.Spacing.ScreenPadding)
                 .padding(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-        // Your body: flat rows, hairline dividers, no cards.
+        // Identity: avatar + real summary only (see ProfileIdentityCard).
+        ProfileIdentityCard(
+            trainingStyle = trainingStyle,
+            units = units,
+            heightCm = bodyProfile?.heightCm,
+            workoutCount = workoutCount
+        )
+
+        // Your body: one grouped card, hairline divider inside.
         ProfileGroupLabel("Your body")
-        SettingsRow(
-            title = "Body scan",
-            trailingLabel = if (bodyProfile != null) {
-                String.format(Locale.US, "%.0f cm", bodyProfile.heightCm)
-            } else {
-                "Not set up"
-            },
-            onClick = onOpenBodyScan
-        )
-        HorizontalDivider(color = GymColors.OutlineVariant)
-        SettingsRow(
-            title = "Body metrics",
-            onClick = onOpenBodyMetrics
-        )
-
-        // Settings: every option lives here.
-        ProfileGroupLabel("Settings")
-        SettingsRow(
-            title = "Units",
-            trailingLabel = if (units ==
-                com.evertrail.gymcoach.data.UnitSystem.KG
-            ) {
-                "kg"
-            } else {
-                "lb"
-            },
-            onClick = {
-                onUnitsChange(
-                    if (units == com.evertrail.gymcoach.data.UnitSystem.KG) {
-                        com.evertrail.gymcoach.data.UnitSystem.LB
-                    } else {
-                        com.evertrail.gymcoach.data.UnitSystem.KG
-                    }
-                )
-            }
-        )
-        HorizontalDivider(color = GymColors.OutlineVariant)
-
-        // Training style, inside Settings.
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 8.dp)
-        ) {
-            Text(
-                text = "Training style",
-                style = MaterialTheme.typography.titleMedium,
-                color = GymColors.OnSurface
+        GymGroupedCard(modifier = Modifier.fillMaxWidth()) {
+            ProfileSettingsRow(
+                icon = GymIcons.BodyScan,
+                title = "Body scan",
+                trailingLabel = if (bodyProfile != null) {
+                    String.format(Locale.US, "%.0f cm", bodyProfile.heightCm)
+                } else {
+                    "Not set up"
+                },
+                onClick = onOpenBodyScan
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(GymColors.SurfaceContainerLow)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            HorizontalDivider(thickness = 1.dp, color = GymColors.Hairline)
+            ProfileSettingsRow(
+                icon = GymIcons.Ruler,
+                title = "Body metrics",
+                // Trailing value only from a real logged weight.
+                trailingLabel = latestWeightKg?.let {
+                    formatProfileWeight(it, units)
+                },
+                onClick = onOpenBodyMetrics
+            )
+        }
+
+        // Settings: every option lives here. Units + training style
+        // share one grouped card; reminders (extraContent, its own
+        // card) and export (TodayMoreSection) keep their existing
+        // surfaces and order between the grouped cards.
+        ProfileGroupLabel("Settings")
+        GymGroupedCard(modifier = Modifier.fillMaxWidth()) {
+            ProfileSettingsRow(
+                icon = GymIcons.CustomTune,
+                title = "Units",
+                trailingLabel = if (units ==
+                    com.evertrail.gymcoach.data.UnitSystem.KG
+                ) {
+                    "kg"
+                } else {
+                    "lb"
+                },
+                onClick = {
+                    onUnitsChange(
+                        if (units == com.evertrail.gymcoach.data.UnitSystem.KG) {
+                            com.evertrail.gymcoach.data.UnitSystem.LB
+                        } else {
+                            com.evertrail.gymcoach.data.UnitSystem.KG
+                        }
+                    )
+                }
+            )
+            HorizontalDivider(thickness = 1.dp, color = GymColors.Hairline)
+
+            // Training style, inside Settings.
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                TrainingStyle.entries.forEach { style ->
-                    val selected = trainingStyle == style
-                    val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
-                    val segBg by animateColorAsState(
-                        if (selected) GymColors.Primary else Color.Transparent,
-                        animationSpec = animSpec, label = "styleBg"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GymIconChip(icon = GymIcons.Dumbbell)
+                    Text(
+                        text = "Training style",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = GymColors.OnSurface
                     )
-                    val segFg by animateColorAsState(
-                        if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
-                        animationSpec = animSpec, label = "styleFg"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(segBg)
-                            .clickable { onTrainingStyleChange(style) }
-                            .semantics { role = Role.Tab; this.selected = selected }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = style.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = segFg
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        // Raised track so it layers on the card surface.
+                        .background(GymColors.Raised)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TrainingStyle.entries.forEach { style ->
+                        val selected = trainingStyle == style
+                        val animSpec = tween<Color>(GymMotion.STATE_CHANGE_MS, easing = GymMotion.EaseStateChange)
+                        val segBg by animateColorAsState(
+                            if (selected) GymColors.Primary else Color.Transparent,
+                            animationSpec = animSpec, label = "styleBg"
                         )
+                        val segFg by animateColorAsState(
+                            if (selected) GymColors.OnPrimary else GymColors.OnSurfaceVariant,
+                            animationSpec = animSpec, label = "styleFg"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(segBg)
+                                .clickable { onTrainingStyleChange(style) }
+                                .semantics { role = Role.Tab; this.selected = selected }
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = style.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = segFg
+                            )
+                        }
                     }
                 }
             }
         }
 
-        HorizontalDivider(color = GymColors.OutlineVariant)
         // Notifications (workout reminders).
         extraContent()
-        HorizontalDivider(color = GymColors.OutlineVariant)
-        SettingsRow(
-            title = "One-rep max calculator",
-            mutedTitle = true,
-            onClick = onOpenCalculators
-        )
+        GymGroupedCard(modifier = Modifier.fillMaxWidth()) {
+            ProfileSettingsRow(
+                icon = GymIcons.Chart,
+                title = "One-rep max calculator",
+                mutedTitle = true,
+                onClick = onOpenCalculators
+            )
+        }
         // Export/import, with the rest of the settings.
         TodayMoreSection(
             onExportJson = onExportJson,
@@ -277,13 +321,15 @@ fun ProfileEngineLabScreen(
                         .heightIn(min = GymTokens.Size.MinTouchTarget)
                         .clickable { showEngineLabExpanded = !showEngineLabExpanded }
                         .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    GymIconChip(icon = GymIcons.Bolt)
                     Text(
                         text = "Engine lab (debug)",
                         style = MaterialTheme.typography.titleMedium,
-                        color = GymColors.OnSurfaceVariant
+                        color = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
                     Icon(
                         imageVector = if (showEngineLabExpanded) {
@@ -673,18 +719,117 @@ fun ProfileEngineLabScreen(
 private fun ProfileGroupLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = GymColors.OnSurfaceVariant,
+        style = MaterialTheme.typography.titleLarge,
+        color = GymColors.OnSurface,
         modifier = Modifier
-            .padding(top = 20.dp, bottom = 4.dp)
+            .padding(top = 16.dp)
             .semantics { heading() }
     )
 }
 
+/**
+ * Identity card: avatar circle with the Profile glyph plus a summary
+ * built only from real app data — training style, finished-workout
+ * count (when known and non-zero), scanned height (when scanned),
+ * and units. The app stores no user name, member-since date, streak,
+ * or PR count, so none is shown and there is no stat row: a single
+ * honest count in the summary line beats three invented figures.
+ */
 @Composable
-private fun SettingsRow(
+private fun ProfileIdentityCard(
+    trainingStyle: TrainingStyle,
+    units: com.evertrail.gymcoach.data.UnitSystem,
+    heightCm: Double?,
+    workoutCount: Int?
+) {
+    val summaryParts = buildList {
+        if (workoutCount != null && workoutCount > 0) {
+            add(
+                if (workoutCount == 1) "1 workout"
+                else "$workoutCount workouts"
+            )
+        }
+        if (heightCm != null) {
+            add(String.format(Locale.US, "%.0f cm", heightCm))
+        }
+    }
+    val summary = if (summaryParts.isEmpty()) {
+        null
+    } else {
+        (summaryParts + if (units ==
+            com.evertrail.gymcoach.data.UnitSystem.KG
+        ) {
+            "kg"
+        } else {
+            "lb"
+        }).joinToString(" · ")
+    }
+    GymGroupedCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(GymColors.Raised),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = GymIcons.Profile,
+                    contentDescription = null,
+                    tint = GymColors.Muted,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "${trainingStyle.label} training",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = GymColors.OnSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (summary != null) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodyMedium.tabular(),
+                        color = GymColors.OnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Latest weight in display units: 78.4 -> "78.4 kg", 80.0 -> "80 kg". */
+private fun formatProfileWeight(
+    weightKg: Double,
+    units: com.evertrail.gymcoach.data.UnitSystem
+): String {
+    val isLb = units == com.evertrail.gymcoach.data.UnitSystem.LB
+    val value = if (isLb) weightKg * 2.20462 else weightKg
+    val formatted = String.format(Locale.US, "%.1f", value)
+        .removeSuffix(".0")
+    return formatted + if (isLb) " lb" else " kg"
+}
+
+/**
+ * Settings row inside a grouped card: icon chip, title, optional
+ * trailing value, chevron. Local to Profile because GymSettingsRow
+ * (GymComponents, shared) renders a plain glyph column; the grouped
+ * card + chip treatment is what gives these rows their richness.
+ * Semantics mirror GymSettingsRow: button role, title as the
+ * content description.
+ */
+@Composable
+private fun ProfileSettingsRow(
+    icon: ImageVector,
     title: String,
-    subtitle: String? = null,
     trailingLabel: String? = null,
     mutedTitle: Boolean = false,
     onClick: () -> Unit
@@ -692,39 +837,32 @@ private fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 64.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = title }
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (mutedTitle) {
-                    GymColors.OnSurfaceVariant
-                } else {
-                    GymColors.OnSurface
-                }
-            )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GymColors.OnSurfaceVariant
-                )
-            }
-        }
+        GymIconChip(icon = icon)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (mutedTitle) {
+                GymColors.OnSurfaceVariant
+            } else {
+                GymColors.OnSurface
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
         if (trailingLabel != null) {
             Text(
                 text = trailingLabel,
                 style = MaterialTheme.typography.bodyMedium.tabular(),
-                color = GymColors.OnSurfaceVariant
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1
             )
         }
         Icon(

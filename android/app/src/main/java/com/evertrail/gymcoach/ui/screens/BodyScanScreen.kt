@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.profile.BodySegment
 import com.evertrail.gymcoach.ui.components.BannerTone
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
 import com.evertrail.gymcoach.ui.components.GymOverflowButton
@@ -77,8 +79,9 @@ import java.util.Locale
 
 /**
  * Body scan setup (clutter-free final): fixed header, silhouette
- * framing guide, height first and prominent, quiet mode segmented
- * control, privacy line, and a sticky thumb-zone footer — volt
+ * framing guide in a grouped card, height first and prominent in
+ * its own card, quiet mode segmented control, privacy card, and a
+ * sticky thumb-zone footer — volt
  * "Start scan" plus a quiet "Upload a video instead". The setup fits
  * without scrolling on a typical phone; saved measurements, clip
  * import and explanations sit below in the same scroll region so
@@ -202,8 +205,10 @@ fun BodyScanScreen(
                 .padding(horizontal = GymTokens.Spacing.ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Silhouette framing guide.
+            // Silhouette framing guide, grouped card.
+            GymGroupedCard {
             Column(
+                modifier = Modifier.padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -255,10 +260,15 @@ fun BodyScanScreen(
                     )
                 }
             }
+            }
 
             // Height first and prominent: the scan needs it before
             // anything else, and it scales every cm value.
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            GymGroupedCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text(
                     text = "Height",
                     style = MaterialTheme.typography.bodySmall,
@@ -285,7 +295,7 @@ fun BodyScanScreen(
                     singleLine = true,
                     textStyle = MaterialTheme.typography.displayMedium.tabular()
                         .copy(color = GymColors.OnSurface),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = GymColors.Outline,
                         unfocusedBorderColor = GymColors.Hairline,
@@ -298,12 +308,13 @@ fun BodyScanScreen(
                         .heightIn(min = 64.dp)
                 )
             }
+            }
 
             // Mode: quiet neutral segmented control, no volt.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(GymColors.SurfaceContainer)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -315,7 +326,7 @@ fun BodyScanScreen(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = GymTokens.Size.MinTouchTarget)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(
                                 if (selected) {
                                     GymColors.Raised
@@ -345,36 +356,39 @@ fun BodyScanScreen(
                 }
             }
 
-            // Privacy, flat.
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = GymIcons.Lock,
-                    contentDescription = null,
-                    tint = GymColors.OnSurfaceVariant,
-                    modifier = Modifier.size(18.dp).padding(top = 2.dp)
-                )
-                Text(
-                    text = "Scan runs on-device. Ratios are measured from your " +
-                        "scan and stored only — no photos or videos saved, " +
-                        "never uploaded. Delete anytime.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GymColors.OnSurfaceVariant
-                )
+            // Privacy, grouped card with a lock chip.
+            GymGroupedCard {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GymIconChip(icon = GymIcons.Lock)
+                    Text(
+                        text = "Scan runs on-device. Ratios are measured from your " +
+                            "scan and stored only — no photos or videos saved, " +
+                            "never uploaded. Delete anytime.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             // Measurements only once a profile exists. Flat rows,
             // quality score and assumed segments named as recorded.
             if (bodyProfile != null) {
-                HorizontalDivider(color = GymColors.Hairline)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GymGroupedCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        GymIconChip(icon = GymIcons.Ruler)
                         SectionHeader(
                             title = "Measurements detected",
                             modifier = Modifier.weight(1f)
@@ -393,6 +407,7 @@ fun BodyScanScreen(
                             bodyProfile.heightCm
                         )
                     )
+                    HorizontalDivider(color = GymColors.Hairline)
                     FlatMeasureRow(
                         label = "Femur / torso ratio",
                         value = String.format(Locale.US, "%.2f", bodyProfile.thighToTorso)
@@ -437,11 +452,11 @@ fun BodyScanScreen(
                         icon = GymIcons.CustomTune
                     )
                 }
+                }
             }
 
-            // Why we ask (expandable), flat.
-            Column {
-                HorizontalDivider(color = GymColors.Hairline)
+            // Why we ask (expandable), grouped card.
+            GymGroupedCard {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -456,9 +471,11 @@ fun BodyScanScreen(
                                 "Show why we ask"
                             }
                         }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    GymIconChip(icon = GymIcons.Verified)
                     Text(
                         text = "Why we ask",
                         style = MaterialTheme.typography.bodyLarge,
@@ -492,12 +509,14 @@ fun BodyScanScreen(
                             "no weight or body-fat judgement.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        modifier = Modifier.padding(
+                            start = 16.dp, end = 16.dp, bottom = 16.dp
+                        )
                     )
                 }
             }
 
-            // Gallery clip import, flat.
+            // Gallery clip import, grouped card.
             AnimatedVisibility(
                 visible = showClipPicker,
                 enter = fadeIn(
@@ -507,9 +526,18 @@ fun BodyScanScreen(
                     tween(GymMotion.SURFACE_EXIT_MS)
                 ) + shrinkVertically()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HorizontalDivider(color = GymColors.Hairline)
-                    SectionHeader(title = "Import from gallery")
+                GymGroupedCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GymIconChip(icon = GymIcons.VideoLibrary)
+                        SectionHeader(title = "Import from gallery")
+                    }
                     if (!splitScanMode) {
                         GymSecondaryButton(
                             text = if (scanFullUri == null) {
@@ -561,6 +589,7 @@ fun BodyScanScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                }
                 }
             }
 
@@ -631,6 +660,7 @@ fun BodyScanScreen(
             }
             GymPrimaryButton(
                 text = "Start scan",
+                icon = GymIcons.BodyScan,
                 onClick = onStartLiveScan,
                 enabled = !scanRunning,
                 modifier = Modifier

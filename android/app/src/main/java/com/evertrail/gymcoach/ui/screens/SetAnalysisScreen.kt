@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -22,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -44,10 +49,85 @@ import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * Set analysis, decluttered: one hero surface (score + the one fix +
- * a quiet not-measured line that expands), then collapsed sections
+ * Score count-up 0 -> [score] over ~700ms ease-out, keyed by [key] so
+ * it runs once per record. Null score stays null ("--"); reduced
+ * motion shows the final score immediately.
+ */
+@Composable
+private fun rememberCountUpScore(score: Int?, key: Any): Int? {
+    val reducedMotion = rememberReducedMotion()
+    val animated = remember(key) {
+        Animatable(if (reducedMotion || score == null) (score ?: 0).toFloat() else 0f)
+    }
+    LaunchedEffect(key, score, reducedMotion) {
+        if (score != null) {
+            if (reducedMotion) {
+                animated.snapTo(score.toFloat())
+            } else {
+                animated.snapTo(0f)
+                animated.animateTo(
+                    score.toFloat(),
+                    tween(700, easing = GymMotion.EaseSurfaceEnter)
+                )
+            }
+        }
+    }
+    return score?.let {
+        animated.value.roundToInt().coerceIn(0, maxOf(it, 0))
+    }
+}
+
+/**
+ * Count-up score text, isolated so the per-frame value read only
+ * recomposes this Text, not the whole screen.
+ */
+@Composable
+private fun CountUpScoreText(score: Int?, key: Any) {
+    val animatedScore = rememberCountUpScore(score, key)
+    Text(
+        text = animatedScore?.toString() ?: "--",
+        style = GymTokens.Type.StatNumber.copy(
+            fontSize = 44.sp, lineHeight = 44.sp
+        ).tabular(),
+        color = GymColors.OnSurface
+    )
+}
+
+/**
+ * Verdict/qualifier fade-in trailing the score count-up. Returned as
+ * [State] so callers read it inside graphicsLayer (draw phase).
+ */
+@Composable
+private fun rememberVerdictAlpha(key: Any): State<Float> {
+    val reducedMotion = rememberReducedMotion()
+    val alpha = remember(key) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(key, reducedMotion) {
+        if (reducedMotion) {
+            alpha.snapTo(1f)
+        } else {
+            alpha.snapTo(0f)
+            alpha.animateTo(
+                1f,
+                tween(
+                    GymMotion.SURFACE_ENTER_MS,
+                    delayMillis = 350,
+                    easing = GymMotion.EaseSurfaceEnter
+                )
+            )
+        }
+    }
+    return remember(alpha) {
+        androidx.compose.runtime.derivedStateOf { alpha.value }
+    }
+}
+
+/**
+ * Set analysis, decluttered: one grouped hero card (count-up score +
+ * the one fix + a quiet not-measured line that expands), measured
+ * bars in a grouped card, then collapsed grouped sections
  * for measurement details, rep-by-rep checks and the AI coach.
  * Skeleton replay and warnings stay visible — they are the evidence.
  * Every fact is rendered once; nothing honest is hidden, only folded.
@@ -155,25 +235,28 @@ fun SetAnalysisScreen(
                 )
             }
 
-            // Verdict: one score, real gate qualifier, one fix.
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Verdict hero card: one count-up score, real gate
+            // qualifier, one fix. Count-up and verdict fade are
+            // unchanged; the card is only the surface.
+            val verdictAlpha = rememberVerdictAlpha(record.id)
+            GymGroupedCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = r.summary.score?.toString() ?: "--",
-                        style = GymTokens.Type.StatNumber.copy(
-                            fontSize = 44.sp, lineHeight = 44.sp
-                        ).tabular(),
-                        color = GymColors.OnSurface
-                    )
+                    CountUpScoreText(r.summary.score, record.id)
                     Text(
                         text = "${coachGateQualifier(gate)} · ${r.reps.size} reps measured",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer { alpha = verdictAlpha.value }
                     )
                 }
                 val fix = r.summary.fixFirst
@@ -183,7 +266,8 @@ fun SetAnalysisScreen(
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold, lineHeight = 34.sp
                         ),
-                        color = GymColors.OnSurface
+                        color = GymColors.OnSurface,
+                        modifier = Modifier.graphicsLayer { alpha = verdictAlpha.value }
                     )
                     r.summary.repeated?.let { rep ->
                         Text(
@@ -198,19 +282,20 @@ fun SetAnalysisScreen(
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold, lineHeight = 34.sp
                         ),
-                        color = GymColors.OnSurface
+                        color = GymColors.OnSurface,
+                        modifier = Modifier.graphicsLayer { alpha = verdictAlpha.value }
                     )
                 }
+            }
             }
 
             // What was measured: at most three plain-language rows,
             // worst first, averaged over the reps that measured them.
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "What was measured",
                     style = MaterialTheme.typography.titleMedium,
-                    color = GymColors.OnSurface,
-                    modifier = Modifier.padding(bottom = 4.dp)
+                    color = GymColors.OnSurface
                 )
                 val measuredRows = remember(r) {
                     r.reps.flatMap { it.items }
@@ -223,20 +308,26 @@ fun SetAnalysisScreen(
                         .sortedBy { it.second }
                         .take(3)
                 }
+                GymGroupedCard {
                 if (measuredRows.isEmpty()) {
                     Text(
                         text = "No checks could be measured from this angle.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = GymColors.OnSurfaceVariant
+                        color = GymColors.OnSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
                     )
                 }
-                measuredRows.forEach { (label, avgScore) ->
-                    HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                measuredRows.forEachIndexed { index, (label, avgScore) ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            thickness = 1.dp, color = GymColors.OutlineVariant
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .padding(vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -253,20 +344,47 @@ fun SetAnalysisScreen(
                             avgScore >= 0.6 -> GymColors.Warning
                             else -> GymColors.Error
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(96.dp)
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(GymColors.SurfaceContainerHighest)
-                        ) {
+                        key(label) {
+                            val reducedMotion = rememberReducedMotion()
+                            var barStarted by remember(label) {
+                                mutableStateOf(false)
+                            }
+                            LaunchedEffect(label) { barStarted = true }
+                            val barFraction by animateFloatAsState(
+                                targetValue = if (barStarted || reducedMotion) {
+                                    avgScore.toFloat().coerceIn(0.04f, 1f)
+                                } else {
+                                    0.04f
+                                },
+                                animationSpec = if (reducedMotion) {
+                                    snap()
+                                } else {
+                                    tween(
+                                        600,
+                                        easing = GymMotion.EaseSurfaceEnter
+                                    )
+                                },
+                                label = "measuredBar"
+                            )
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(avgScore.toFloat().coerceIn(0.04f, 1f))
-                                    .fillMaxHeight()
+                                    .width(96.dp)
+                                    .height(6.dp)
                                     .clip(CircleShape)
-                                    .background(barColor)
-                            )
+                                    .background(GymColors.SurfaceContainerHighest)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            scaleX = barFraction
+                                            transformOrigin =
+                                                TransformOrigin(0f, 0.5f)
+                                        }
+                                        .background(barColor)
+                                )
+                            }
                         }
                         Text(
                             text = when {
@@ -281,7 +399,7 @@ fun SetAnalysisScreen(
                         )
                     }
                 }
-                HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+                }
             }
 
             // Not-measured honesty: one quiet line, expandable.
@@ -292,7 +410,7 @@ fun SetAnalysisScreen(
                     color = GymColors.OnSurfaceVariant
                 )
             } else {
-                Column {
+                GymGroupedCard {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -303,7 +421,7 @@ fun SetAnalysisScreen(
                                 stateDescription =
                                     if (notMeasuredExpanded) "Expanded" else "Collapsed"
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -335,7 +453,9 @@ fun SetAnalysisScreen(
                         exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
                     ) {
                         Column(
-                            modifier = Modifier.padding(bottom = 4.dp),
+                            modifier = Modifier.padding(
+                                start = 16.dp, end = 16.dp, bottom = 16.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             r.notMeasured.forEach { nm ->
@@ -363,10 +483,12 @@ fun SetAnalysisScreen(
                 }
             }
 
-            // Folded sections: details, reps, AI.
-            Column {
+            // Folded sections: details, reps, AI — one grouped
+            // card each.
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AnalysisExpandSection(
                     title = "Measurement details",
+                    leading = { GymIconChip(icon = GymIcons.Ruler) },
                     expanded = detailsExpanded,
                     onToggle = { detailsExpanded = !detailsExpanded }
                 ) {
@@ -437,10 +559,9 @@ fun SetAnalysisScreen(
                     }
                 }
 
-                HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-
                 AnalysisExpandSection(
                     title = "Rep-by-rep",
+                    leading = { GymIconChip(icon = GymIcons.Repeat) },
                     subtitle = "${r.reps.size} reps · tap a rep for its checks",
                     expanded = repsExpanded,
                     onToggle = { repsExpanded = !repsExpanded }
@@ -607,10 +728,9 @@ fun SetAnalysisScreen(
                     }
                 }
 
-                HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
-
                 AnalysisExpandSection(
                     title = "Ask AI coach",
+                    leading = { GymIconChip(icon = GymIcons.Bolt) },
                     subtitle = if (llmResp != null) "Coach reply ready" else null,
                     expanded = aiExpanded,
                     onToggle = { aiExpanded = !aiExpanded }
@@ -815,16 +935,18 @@ fun SetAnalysisScreen(
     }
 }
 
-/** One collapsed section: 48dp header row expanding content in place. */
+/** One collapsed section in a grouped card: header row (icon chip,
+ * title, chevron) expanding content in place inside the card. */
 @Composable
 private fun AnalysisExpandSection(
     title: String,
     subtitle: String? = null,
     expanded: Boolean,
     onToggle: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column {
+    GymGroupedCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -834,10 +956,11 @@ private fun AnalysisExpandSection(
                     role = Role.Button
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
                 }
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (leading != null) leading()
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -871,7 +994,9 @@ private fun AnalysisExpandSection(
             exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
         ) {
             Column(
-                modifier = Modifier.padding(bottom = 16.dp),
+                modifier = Modifier.padding(
+                    start = 16.dp, end = 16.dp, bottom = 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content
             )

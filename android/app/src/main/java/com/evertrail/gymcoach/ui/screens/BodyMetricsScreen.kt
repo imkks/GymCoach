@@ -84,7 +84,8 @@ import java.util.TimeZone
 @Composable
 fun BodyMetricsScreen(
     viewModel: BodyMetricsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -99,7 +100,8 @@ fun BodyMetricsScreen(
         contentPadding = PaddingValues(
             start = GymTokens.Spacing.ScreenPadding,
             end = GymTokens.Spacing.ScreenPadding,
-            top = 20.dp,
+            // Clear the fixed back button when present.
+            top = if (onBack != null) 76.dp else 20.dp,
             // Clear the sticky Add entry bar.
             bottom = 96.dp
         ),
@@ -204,6 +206,18 @@ fun BodyMetricsScreen(
                 icon = GymIcons.Add,
                 onClick = { showAddDialog = true },
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (onBack != null) {
+            GymIconCircleButton(
+                icon = GymIcons.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack,
+                size = 48.dp,
+                containerColor = GymColors.Background,
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(start = 12.dp, top = 8.dp)
             )
         }
     }

@@ -1,5 +1,7 @@
 package com.evertrail.gymcoach.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -37,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.domain.ProgressMath
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
+import com.evertrail.gymcoach.ui.theme.GymMotion
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,9 +54,10 @@ import kotlin.math.max
  * Canvas only. Both charts tolerate empty, single-point and flat series
  * without producing NaN coordinates.
  *
- * Quieted palette: one volt series (the line), neutrals for everything
- * else. No alpha-layered volt fills, no amber/lime volume bars, no
- * status colors — volume is not a biomechanical verdict.
+ * Palette: one volt series (the line over a flat, low-alpha volt
+ * area tint — no gradient), neutrals for everything else. No
+ * amber/lime volume bars, no status colors — volume is not a
+ * biomechanical verdict.
  */
 
 /**
@@ -77,6 +84,19 @@ fun LineChart(
     val sorted = points
         .filter { it.value.isFinite() }
         .sortedBy { it.timestamp }
+    val reducedMotion = rememberReducedMotion()
+    val drawProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(sorted, reducedMotion) {
+        if (reducedMotion) {
+            drawProgress.snapTo(1f)
+        } else {
+            drawProgress.snapTo(0f)
+            drawProgress.animateTo(
+                1f,
+                tween(600, easing = GymMotion.EaseSurfaceEnter)
+            )
+        }
+    }
 
     if (sorted.isEmpty()) {
         Box(
@@ -198,15 +218,43 @@ fun LineChart(
                     Offset(xFor(index, point), yFor(point.value))
                 }
 
+                val progress = drawProgress.value
                 if (coords.size > 1) {
-                    // No area fill: alpha-layered volt is exactly the
-                    // glow this pass removes. The line alone is the series.
+                    // Draw-in strokes only the measured segment up to
+                    // the animated fraction; data and scale are
+                    // untouched. Under it, a flat low-alpha tint of
+                    // the series color (no gradient) fills to the
+                    // axis, following the same animated endpoint.
                     val line = Path().apply {
                         moveTo(coords.first().x, coords.first().y)
                         coords.drop(1).forEach { lineTo(it.x, it.y) }
                     }
+                    val measure = PathMeasure().apply { setPath(line, false) }
+                    if (progress > 0f) {
+                        val endOffset = measure.getPosition(measure.length * progress)
+                        val endPos = floatArrayOf(endOffset.x, endOffset.y)
+                        val baseline = yFor(axisMin)
+                        val area = Path().apply {
+                            moveTo(coords.first().x, coords.first().y)
+                            coords.drop(1).forEachIndexed { i, point ->
+                                if ((i + 1).toFloat() / coords.lastIndex <= progress) {
+                                    lineTo(point.x, point.y)
+                                }
+                            }
+                            lineTo(endPos[0], endPos[1])
+                            lineTo(endPos[0], baseline)
+                            lineTo(coords.first().x, baseline)
+                            close()
+                        }
+                        drawPath(
+                            path = area,
+                            color = lineColor.copy(alpha = 0.10f)
+                        )
+                    }
+                    val segment = Path()
+                    measure.getSegment(0f, measure.length * progress, segment)
                     drawPath(
-                        path = line,
+                        path = segment,
                         color = lineColor,
                         style = Stroke(
                             width = 2.dp.toPx(),
@@ -217,21 +265,31 @@ fun LineChart(
                 }
 
                 // History points are neutral; only the latest point
-                // carries the series color.
+                // carries the series color. It pops in as the line
+                // reaches it; history dots appear as the line passes.
                 val dotRadius = 2.dp.toPx()
                 coords.forEachIndexed { index, center ->
                     if (index == coords.lastIndex) {
-                        drawCircle(
-                            color = GymColors.SurfaceContainer,
-                            radius = 6.dp.toPx(),
-                            center = center
-                        )
-                        drawCircle(
-                            color = lineColor,
-                            radius = 4.dp.toPx(),
-                            center = center
-                        )
-                    } else if (coords.size <= 40) {
+                        val endScale = if (coords.size == 1) {
+                            progress
+                        } else {
+                            ((progress - 0.8f) / 0.2f).coerceIn(0f, 1f)
+                        }
+                        if (endScale > 0f) {
+                            drawCircle(
+                                color = GymColors.SurfaceContainer,
+                                radius = 6.dp.toPx() * endScale,
+                                center = center
+                            )
+                            drawCircle(
+                                color = lineColor,
+                                radius = 4.dp.toPx() * endScale,
+                                center = center
+                            )
+                        }
+                    } else if (coords.size <= 40 &&
+                        index.toFloat() / coords.lastIndex <= progress
+                    ) {
                         drawCircle(color = GymColors.Muted, radius = dotRadius, center = center)
                     }
                 }
@@ -291,6 +349,19 @@ fun MuscleBarChart(
     weeks: List<ProgressMath.MuscleWeek>,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val barProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(weeks, reducedMotion) {
+        if (reducedMotion) {
+            barProgress.snapTo(1f)
+        } else {
+            barProgress.snapTo(0f)
+            barProgress.animateTo(
+                1f,
+                tween(600, easing = GymMotion.EaseSurfaceEnter)
+            )
+        }
+    }
     if (weeks.isEmpty()) {
         Box(
             modifier = modifier
@@ -375,7 +446,10 @@ fun MuscleBarChart(
                     }
                     // Sets bar: neutral in every state.
                     if (week.sets > 0) {
-                        val barWidth = max(xFor(week.sets.toDouble()), trackHeight)
+                        val barWidth = max(
+                            xFor(week.sets.toDouble()) * barProgress.value,
+                            trackHeight * barProgress.value
+                        )
                         drawRoundRect(
                             color = GymColors.Muted,
                             topLeft = Offset(0f, trackTop),

@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -23,14 +22,17 @@ import com.evertrail.gymcoach.domain.NextTarget
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymTokens
+import com.evertrail.gymcoach.ui.theme.tabular
 import kotlin.math.abs
 import kotlin.math.round
 
 /**
- * Next-session targets for the suggested routine (Batch 7): one row per
- * exercise with the prescribed load × reps × sets, an action chip, and the
- * engine's rationale. Pure display — targets come from AdaptationViewModel
- * via the coordinator; deload start/end actions live in TodayScreen.
+ * Next-session targets for the suggested routine (Batch 7), in the
+ * rich grouped-card language: hairline-divided rows with an icon
+ * chip, the prescribed load × reps × sets, an action chip, and the
+ * engine's rationale. Pure display — targets come from
+ * AdaptationViewModel via the coordinator; deload start/end actions
+ * live in TodayScreen.
  */
 @Composable
 fun NextTargetsCard(
@@ -38,10 +40,7 @@ fun NextTargetsCard(
     modifier: Modifier = Modifier,
     routineName: String? = null
 ) {
-    GymCard(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
-    ) {
+    GymGroupedCard(modifier = modifier) {
         Text(
             text = if (routineName.isNullOrBlank()) {
                 "Next targets"
@@ -51,32 +50,34 @@ fun NextTargetsCard(
             style = MaterialTheme.typography.titleMedium,
             color = GymColors.OnSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
         )
 
         if (targets.isEmpty()) {
-            Text(
-                text = "No targets yet",
-                style = MaterialTheme.typography.bodyMedium,
-                color = GymColors.OnSurface
-            )
-            Text(
-                text = "Finish a session and your next loads will be set " +
-                    "from your logged sets, effort and form. Nothing is " +
-                    "prescribed before there is history.",
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
-            )
-            return@GymCard
-        }
-
-        targets.forEachIndexed { index, target ->
-            if (index > 0) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
+            HorizontalDivider(thickness = 1.dp, color = GymColors.Hairline)
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "No targets yet",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GymColors.OnSurface
+                )
+                Text(
+                    text = "Finish a session and your next loads will be set " +
+                        "from your logged sets, effort and form. Nothing is " +
+                        "prescribed before there is history.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
                 )
             }
+            return@GymGroupedCard
+        }
+
+        targets.forEach { target ->
+            HorizontalDivider(thickness = 1.dp, color = GymColors.Hairline)
             NextTargetRow(target)
         }
     }
@@ -84,39 +85,41 @@ fun NextTargetsCard(
 
 @Composable
 private fun NextTargetRow(target: NextTarget) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        GymIconChip(icon = GymIcons.CheckCircle)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = target.exerciseName,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 color = GymColors.OnSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Ellipsis
             )
-            ActionChip(target.action)
-        }
-        Text(
-            text = prescriptionLabel(target),
-            style = GymMono.Medium,
-            color = GymColors.OnSurface
-        )
-        if (target.rationale.isNotBlank()) {
             Text(
-                text = target.rationale,
-                style = MaterialTheme.typography.bodySmall,
-                color = GymColors.OnSurfaceVariant
+                text = prescriptionLabel(target),
+                style = GymMono.Medium.tabular(),
+                color = GymColors.OnSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            if (target.rationale.isNotBlank()) {
+                Text(
+                    text = target.rationale,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GymColors.OnSurfaceVariant
+                )
+            }
         }
+        ActionChip(target.action)
     }
 }
 

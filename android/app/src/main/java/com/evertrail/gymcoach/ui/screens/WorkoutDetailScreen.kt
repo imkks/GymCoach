@@ -52,6 +52,8 @@ import com.evertrail.gymcoach.data.WorkoutEntity
 import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.feature.train.WorkoutExerciseWithSets
 import com.evertrail.gymcoach.ui.components.EmptyState
+import com.evertrail.gymcoach.ui.components.GymGroupedCard
+import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
 import com.evertrail.gymcoach.ui.components.GymIcons
 import com.evertrail.gymcoach.ui.components.GymMenuAction
@@ -67,9 +69,10 @@ import com.evertrail.gymcoach.ui.theme.tabular
 
 /**
  * Past-workout detail, final design: fixed header (back, name + date,
- * overflow — rename / duplicate / delete live only there), flat
- * Volume / Sets / Duration stats, scrolling flat exercise sections
- * with editable set rows (weight / reps / type / completed),
+ * overflow — rename / duplicate / delete live only there), Volume /
+ * Sets / Duration stats in a grouped card, scrolling grouped-card
+ * exercise sections with editable set rows (weight / reps / type /
+ * completed),
  * add/remove sets and exercises, notes below the logged sets, and
  * a quiet sticky "Repeat workout" secondary in the thumb zone —
  * never a volt primary on a history record. Stateless;
@@ -190,11 +193,12 @@ fun WorkoutDetailScreen(
             )
         }
 
-        // Flat stats row (no card, no volt figure on a history record).
+        // Stats grouped card (no volt figure on a history record).
+        GymGroupedCard(modifier = Modifier.padding(top = 20.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 20.dp, bottom = 16.dp),
+                .padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             StatBlock(
@@ -219,13 +223,15 @@ fun WorkoutDetailScreen(
                 compact = true
             )
         }
-        HorizontalDivider(thickness = 1.dp, color = GymColors.OutlineVariant)
+        }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(bottom = 16.dp)
+                .weight(1f)
+                .padding(top = 12.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (exercisesWithSets.isEmpty()) {
                 item(key = "workout-empty") {
@@ -260,41 +266,35 @@ fun WorkoutDetailScreen(
                             withSets.workoutExercise.id to (exercise?.name ?: "Exercise")
                     }
                 )
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = GymColors.OutlineVariant
-                )
             }
 
             item(key = "add-exercise") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable { showPicker = true }
-                        .semantics { contentDescription = "Add exercise" }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = GymIcons.Add,
-                        contentDescription = null,
-                        tint = GymColors.OnSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Add exercise",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = GymColors.OnSurfaceVariant
-                    )
+                GymGroupedCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable { showPicker = true }
+                            .semantics { contentDescription = "Add exercise" }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GymIconChip(icon = GymIcons.Add)
+                        Text(
+                            text = "Add exercise",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
                 }
             }
 
             // Notes below the logged exercises, not above them.
             item(key = "notes") {
+                GymGroupedCard {
                 Column(
-                    modifier = Modifier.padding(top = 16.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
@@ -306,7 +306,7 @@ fun WorkoutDetailScreen(
                         value = notes,
                         onValueChange = { notes = it },
                         placeholder = { Text("How did it feel?") },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = libraryTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -320,12 +320,14 @@ fun WorkoutDetailScreen(
                         )
                     }
                 }
+                }
             }
         }
 
         // Quiet sticky secondary in the thumb zone above the nav.
         GymSecondaryButton(
             text = "Repeat workout",
+            icon = GymIcons.Repeat,
             onClick = {
                 onDuplicate()
                 onBack()
@@ -429,17 +431,19 @@ private fun WorkoutExerciseSection(
         }
         .maxOrNull()
 
+    GymGroupedCard {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 16.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            GymIconChip(icon = GymIcons.Dumbbell)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -520,20 +524,16 @@ private fun WorkoutExerciseSection(
                 .semantics { contentDescription = "Add set to $exerciseName" }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = GymIcons.Add,
-                contentDescription = null,
-                tint = GymColors.OnSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
+            GymIconChip(icon = GymIcons.Add)
             Text(
                 text = "Add set",
                 style = MaterialTheme.typography.bodyLarge,
                 color = GymColors.OnSurfaceVariant
             )
         }
+    }
     }
 }
 
