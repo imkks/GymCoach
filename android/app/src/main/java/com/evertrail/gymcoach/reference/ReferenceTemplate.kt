@@ -18,7 +18,7 @@ data class ReferenceTemplate(
     val avgLowerS: Double,
     val featureNames: List<String>,
     val featureWeights: DoubleArray,
-    val canonicalCurve: Array<DoubleArray>, // [50][5]
+    val canonicalCurve: Array<DoubleArray>, // [phase samples][features]
     val requiredJoints: List<String>,
     val toleranceDeg: Double = 14.0,
     val refRepCount: Int = 0,
@@ -33,8 +33,13 @@ data class ReferenceTemplate(
     val canonicalP10: Array<DoubleArray>? = null,       // [50][5]
     val canonicalP90: Array<DoubleArray>? = null,       // [50][5]
     val liftStdS: Double? = null,
-    val lowerStdS: Double? = null
+    val lowerStdS: Double? = null,
+    /** Bundled movement identity, shared by its camera views. A user
+     * recording with the same name or file id has no such identity. */
+    val baseExerciseId: String? = null
 ) {
+    internal val isBenchPress: Boolean get() = baseExerciseId in BENCH_PRESS_IDS
+
     fun topWeightedSummary(): String {
         val pairs = featureNames.indices
             .map { i -> featureNames[i].removeSuffix("_deg") to featureWeights[i] }
@@ -46,6 +51,7 @@ data class ReferenceTemplate(
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
+        baseExerciseId?.let { put("base_exercise_id", it) }
         put("name", name)
         put("camera_view", cameraView)
         put("primary_joint", primaryJoint)
@@ -87,6 +93,12 @@ data class ReferenceTemplate(
     }
 
     companion object {
+        private val BENCH_PRESS_IDS = setOf(
+            "bb_bench_press", "bb_incline_bench", "db_bench_press", "db_incline_press",
+            "close_grip_bench", "decline_bb_bench", "decline_db_bench",
+            "smith_bench_press", "smith_incline_press"
+        )
+
         private fun putMatrix(json: JSONObject, key: String, mat: Array<DoubleArray>?) {
             if (mat == null) return
             json.put(key, JSONArray().apply {
@@ -151,6 +163,7 @@ data class ReferenceTemplate(
             }
             return ReferenceTemplate(
                 id = obj.getString("id"),
+                baseExerciseId = obj.optString("base_exercise_id").takeIf { it.isNotBlank() },
                 name = obj.getString("name"),
                 cameraView = obj.getString("camera_view"),
                 primaryJoint = obj.getString("primary_joint"),

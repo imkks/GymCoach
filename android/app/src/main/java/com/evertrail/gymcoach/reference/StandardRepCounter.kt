@@ -4,6 +4,7 @@ import com.evertrail.gymcoach.trainer.CleaningAndAngles
 import com.evertrail.gymcoach.trainer.KP
 import com.evertrail.gymcoach.trainer.Motion
 import com.evertrail.gymcoach.trainer.PoseTrack
+import com.evertrail.gymcoach.trainer.Rep
 import kotlin.math.abs
 
 /**
@@ -25,7 +26,9 @@ data class RepCountResult(
     val featureName: String?,
     /** Reference range of motion of that feature, degrees. */
     val referenceRomDeg: Double?,
-    val notCountableReason: String? = null
+    val notCountableReason: String? = null,
+    /** Accepted angle cycles in original video frame coordinates. */
+    val countedWindows: List<Rep> = emptyList()
 ) {
     val candidateReps: Int get() = countedReps + partialReps + uncertainReps
 }
@@ -58,18 +61,16 @@ object StandardRepCounter {
     /** Frames below this keypoint confidence are treated as missing. */
     private const val MIN_CONF = 0.30
 
-    /** Occlusion gaps up to this long are interpolated; longer splits the set. */
-    private const val MAX_GAP_S = 0.5
-
-    /** Minimum fraction of confident frames inside a rep window. */
-    private const val MIN_CONF_COVERAGE = 0.70
-
     private val FEATURE_JOINTS: Map<String, List<String>> = mapOf(
         "elbow_deg" to listOf("sho", "elb", "wri"),
         "shoulder_deg" to listOf("hip", "sho", "elb"),
         "hip_deg" to listOf("sho", "hip", "knee"),
         "knee_deg" to listOf("hip", "knee", "ank")
     )
+
+    internal fun featureJoints(name: String, side: String): IntArray =
+        if (name == "trunk_lean_deg") intArrayOf(KP.L_SHO, KP.R_SHO, KP.L_HIP, KP.R_HIP)
+        else FEATURE_JOINTS[name].orEmpty().map { KP.sideJoint(side, it) }.toIntArray()
 
     /** The feature chosen for counting plus its reference levels. */
     data class CountingSignal(
@@ -93,6 +94,9 @@ object StandardRepCounter {
         for (f in template.featureNames.indices) {
             val name = template.featureNames[f]
             if (name !in FEATURE_JOINTS) continue
+            // The dumbbell references include leg motion during setup.
+            // Only elbow flexion and extension define a bench press cycle.
+            if (template.isBenchPress && name != "elbow_deg") continue
             val column = template.canonicalCurve.map { it.getOrElse(f) { Double.NaN } }
             val finite = column.filter { it.isFinite() }
             if (finite.size < 5) continue
@@ -150,7 +154,9 @@ object StandardRepCounter {
         }
         // Orient so the turning point is a peak and the start is a valley,
         // whatever direction the joint angle moves for this exercise.
-        val direction = if (signal.turningDeg >= signal.startDeg) 1.0 else -1.0
+        // A bench set may begin at chest height or with extended arms.
+        // Keep the elbow angle upright (larger = top) for automatic start detection.
+        val direction = if (template.isBenchPress || signal.turningDeg >= signal.startDeg) 1.0 else -1.0
         val oriented = DoubleArray(angleDeg.size) { i ->
             val v = angleDeg[i]
             val confOk = confidence == null ||
@@ -160,37 +166,26 @@ object StandardRepCounter {
 
         val minGapS = template.minGapS.coerceIn(0.4, 2.0)
         val minRange = PROMINENCE_FRACTION * signal.romDeg
-        var counted = 0
+        val windows = ArrayList<Rep>()
         var partial = 0
         var uncertain = 0
-
-        for (segment in splitOnLongGaps(oriented, fps)) {
-            val filled = fillGaps(segment.values)
-            val smoothed = CleaningAndAngles.savgolSmooth(
-                filled, CleaningAndAngles.adaptiveSmoothWindow(fps)
+        val smoothed = CleaningAndAngles.cleanSignal(oriented, fps)
+        val start = if (template.isBenchPress) "auto" else "bottom"
+        for (rep in Motion.findReps(smoothed, fps, start, minRange, minGapS)) {
+            // A full descent followed by a partial return is still partial.
+            val excursion = minOf(
+                abs(smoothed[rep.tMid] - smoothed[rep.e0]),
+                abs(smoothed[rep.tMid] - smoothed[rep.e1])
             )
-            val reps = Motion.findReps(smoothed, fps, "bottom", minRange, minGapS)
-            for (rep in reps) {
-                val lo = rep.t0.coerceIn(0, smoothed.lastIndex)
-                val hi = rep.t1.coerceIn(lo, smoothed.lastIndex)
-                var peak = Double.NEGATIVE_INFINITY
-                var valley = Double.POSITIVE_INFINITY
-                for (i in lo..hi) {
-                    if (smoothed[i] > peak) peak = smoothed[i]
-                    if (smoothed[i] < valley) valley = smoothed[i]
-                }
-                val excursion = peak - valley
-                val coverage = confidenceCoverage(confidence, segment.offset + lo, segment.offset + hi)
-                when {
-                    !viewMatches -> uncertain++
-                    coverage < MIN_CONF_COVERAGE -> uncertain++
-                    excursion < MIN_EXCURSION_FRACTION * signal.romDeg -> partial++
-                    else -> counted++
-                }
+            when {
+                !viewMatches || !Motion.hasCoverage(rep, fps) { oriented[it].isFinite() } -> uncertain++
+                excursion < MIN_EXCURSION_FRACTION * signal.romDeg -> partial++
+                else -> windows.add(if (template.isBenchPress) rep else rep.copy(start = template.start))
             }
         }
         return RepCountResult(
-            countedReps = counted,
+            countedReps = windows.size,
+            countedWindows = windows,
             partialReps = partial,
             uncertainReps = uncertain,
             featureName = signal.featureName,
@@ -216,71 +211,11 @@ object StandardRepCounter {
         val angle = DoubleArray(track.size) { t ->
             features[t].getOrElse(signal.featureIndex) { Double.NaN }
         }
-        val joints = FEATURE_JOINTS[signal.featureName].orEmpty()
-            .map { KP.sideJoint(side, it) }
+        val joints = featureJoints(signal.featureName, side)
         val confidence = DoubleArray(track.size) { t ->
-            joints.minOfOrNull { j -> track.conf[t][j] } ?: 0.0
+            if (joints.all { track.observed(t, it, MIN_CONF) }) 1.0 else 0.0
         }
         return count(template, angle, confidence, track.meta.fps, viewMatches)
-    }
-
-    private class Segment(val offset: Int, val values: DoubleArray)
-
-    /** Split at NaN runs longer than [MAX_GAP_S]; short gaps stay for filling. */
-    private fun splitOnLongGaps(values: DoubleArray, fps: Double): List<Segment> {
-        val maxGap = maxOf(1, (MAX_GAP_S * fps).toInt())
-        val segments = ArrayList<Segment>()
-        var start = 0
-        var i = 0
-        while (i < values.size) {
-            if (values[i].isFinite()) {
-                i++
-                continue
-            }
-            var j = i
-            while (j < values.size && !values[j].isFinite()) j++
-            if (j - i > maxGap) {
-                if (i > start) segments.add(Segment(start, values.copyOfRange(start, i)))
-                start = j
-            }
-            i = j
-        }
-        if (values.size > start) {
-            segments.add(Segment(start, values.copyOfRange(start, values.size)))
-        }
-        return segments.filter { seg -> seg.values.count { it.isFinite() } >= 10 }
-    }
-
-    /** Linear-fill NaNs (short gaps only reach here); edges hold nearest. */
-    private fun fillGaps(values: DoubleArray): DoubleArray {
-        val out = values.copyOf()
-        val finiteIdx = values.indices.filter { values[it].isFinite() }
-        if (finiteIdx.isEmpty()) return out
-        for (i in 0 until finiteIdx.first()) out[i] = values[finiteIdx.first()]
-        for (i in finiteIdx.last() + 1 until values.size) out[i] = values[finiteIdx.last()]
-        var ptr = 0
-        for (i in finiteIdx.first()..finiteIdx.last()) {
-            if (values[i].isFinite()) continue
-            while (ptr + 1 < finiteIdx.size && finiteIdx[ptr + 1] < i) ptr++
-            val i0 = finiteIdx[ptr]
-            val i1 = finiteIdx[ptr + 1]
-            val frac = (i - i0).toDouble() / (i1 - i0).toDouble()
-            out[i] = values[i0] + frac * (values[i1] - values[i0])
-        }
-        return out
-    }
-
-    private fun confidenceCoverage(confidence: DoubleArray?, from: Int, to: Int): Double {
-        if (confidence == null) return 1.0
-        if (to < from) return 0.0
-        var ok = 0
-        var total = 0
-        for (i in from..to) {
-            if (i !in confidence.indices) continue
-            total++
-            if (confidence[i] >= MIN_CONF) ok++
-        }
-        return if (total == 0) 0.0 else ok.toDouble() / total.toDouble()
     }
 
     /** Human-readable one-liner; never claims more than was measured. */

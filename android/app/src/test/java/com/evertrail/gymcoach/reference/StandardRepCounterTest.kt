@@ -1,5 +1,10 @@
 package com.evertrail.gymcoach.reference
 
+import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.trainer.PoseTrack
+import com.evertrail.gymcoach.trainer.VideoMeta
+import com.evertrail.gymcoach.video.VideoBenchmarkRunner
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -92,6 +97,54 @@ class StandardRepCounterTest {
         )
         assertEquals(0, result.countedReps)
         assertEquals(4, result.partialReps)
+    }
+
+    @Test
+    fun `a full descent with a short return is partial`() {
+        val angles = kneeSeries(1)
+        // Stop just halfway back up, well above segmentation prominence.
+        for (i in 61 until angles.size) angles[i] = minOf(angles[i], 130.0)
+        val count = StandardRepCounter.count(template(), angles, null, 30.0)
+        assertEquals(0, count.countedReps)
+        assertEquals(1, count.partialReps)
+    }
+
+    @Test
+    fun `count only report uses verified angle cycles and their original timestamps`() {
+        val angles = kneeSeries(3)
+        val conf = DoubleArray(angles.size) { if (it in 90..149) 0.0 else 0.95 }
+        val template = template()
+        val count = StandardRepCounter.count(template, angles, conf, 30.0)
+        assertEquals(2, count.countedReps)
+        val track = PoseTrack(VideoMeta("clip", 30.0, 640, 480, angles.size),
+            Array(angles.size) { DoubleArray(17) }, Array(angles.size) { DoubleArray(17) },
+            Array(angles.size) { DoubleArray(17) }, BooleanArray(angles.size))
+        // No usable height cycles for DTW. The angle counter still saw two.
+        val dtw = DtwAnalysisResult(
+            template, "side", "2D", 0.0, false, emptyList(), null, null,
+            emptyList(), emptyList(), track, repCount = count
+        )
+        val standard = BundledStandard(
+            id = template.id, name = template.name, cameraView = "side",
+            gate = StandardGate.B_LIMITED, qualityScore = null, truthTier = null,
+            refClipCount = 1, refRepCount = 3, suppressTempo = false, catalogSlug = "squat",
+            template = template
+        )
+        val result = VideoBenchmarkRunner.standardResult(
+            dtw, "squat", "Squat", standard, true, "side", AnalysisTypes.COUNT_REPS, 175.0
+        )
+        assertEquals(2, result.summary.nReps)
+        assertEquals(listOf(60, 180), result.reps.map { it.rep.tMid })
+        val json = JSONObject(VideoBenchmarkRunner.scopedStandardJson(dtw, result))
+        val set = json.getJSONObject("set")
+        assertEquals(2, set.getInt("n_reps"))
+        assertEquals(2, set.getInt("counted_reps"))
+        assertTrue(set.isNull("fix_first"))
+        assertTrue(set.isNull("score"))
+        assertEquals(2, json.getJSONArray("reps").length())
+        val second = json.getJSONArray("reps").getJSONObject(1)
+        assertTrue(second.getDouble("start_s") >= 5.0)
+        assertEquals(0, second.getJSONObject("metrics").length())
     }
 
     @Test

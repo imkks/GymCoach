@@ -102,6 +102,22 @@ abstract class GymCoachDatabase : RoomDatabase() {
             }
         }
 
+        // The earlier tracker used the same file and version numbers with
+        // different tables. Inspect the layout before running any ALTER.
+        // Room wraps the entire upgrade and its schema validation in one transaction.
+        internal val upgradesTo4 = (1..3).map { from ->
+            object : Migration(from, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    val tracker = TrackerMigration.isTracker(db)
+                    if (tracker) TrackerMigration.prepareFoundation(db)
+                    if (tracker || from == 1) MIGRATION_1_2.migrate(db)
+                    if (tracker || from <= 2) MIGRATION_2_3.migrate(db)
+                    if (tracker) TrackerMigration.copyRecords(db, from)
+                    MIGRATION_3_4.migrate(db)
+                }
+            }
+        }.toTypedArray()
+
         @Volatile
         private var instance: GymCoachDatabase? = null
 
@@ -111,7 +127,7 @@ abstract class GymCoachDatabase : RoomDatabase() {
                     context.applicationContext,
                     GymCoachDatabase::class.java,
                     "gymcoach.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+                ).addMigrations(*upgradesTo4).build().also { instance = it }
             }
     }
 }

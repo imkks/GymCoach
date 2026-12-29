@@ -3,6 +3,7 @@ package com.evertrail.gymcoach.reference
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.trainer.CalibrateAndIdentify
 import com.evertrail.gymcoach.trainer.CleaningAndAngles
+import com.evertrail.gymcoach.trainer.KP
 import com.evertrail.gymcoach.trainer.Motion
 import com.evertrail.gymcoach.trainer.NotMeasuredItem
 import com.evertrail.gymcoach.trainer.PoseTrack
@@ -61,7 +62,8 @@ data class DtwRepResult(
     val dtwMeanErrorDeg: Double,
     val score: Int,
     val keyDiffs: List<JointKeyDiff>,
-    val topFix: String?
+    val topFix: String?,
+    val turnFrame: Int? = null
 )
 
 data class DtwAnalysisResult(
@@ -282,12 +284,14 @@ object DtwAligner {
         minConf: Double = 0.3
     ): DtwAnalysisResult {
         var tr = CleaningAndAngles.clean(raw, minConf = minConf)
-        val side = CleaningAndAngles.pickSide(tr)
         val calib = CalibrateAndIdentify.calibrate(tr, heightCm, minConf, profile)
         if (profile != null) {
             tr = CleaningAndAngles.sanitizeWithProfile(tr, profile, calib.cmPerPx, minConf = minConf).first
         }
         val fps = tr.meta.fps
+        val motionJoint = if (template.isBenchPress) "wri" else template.primaryJoint
+        val trackingJoints = if (template.isBenchPress) listOf("sho", "elb", "wri") else template.requiredJoints
+        val side = CleaningAndAngles.pickSide(tr, motionJoint, trackingJoints, minConf)
         val (view, _) = CleaningAndAngles.viewCheck(tr)
         val yawErr = CalibrateAndIdentify.estimateCameraYawDeg(tr, template.cameraView, profile)
         val warnings = ArrayList<String>()
@@ -301,24 +305,11 @@ object DtwAligner {
 
         val use3dAngles = tr.has3d && yawErr.isFinite() && yawErr > 20.0
         val features = TemplateExtractor.extractFeatures(tr, side, use3d = use3dAngles)
-        val nFeat = template.featureNames.size
-        val activeWeights = template.featureWeights.copyOf()
-        val notMeasured = ArrayList<NotMeasuredItem>()
-
-        for (f in 0 until nFeat) {
-            if (template.featureWeights[f] <= 0.0) continue
-            var finiteCount = 0
-            for (t in 0 until tr.size) if (features[t][f].isFinite()) finiteCount++
-            val frac = if (tr.size > 0) finiteCount.toDouble() / tr.size else 0.0
-            if (frac < 0.5) {
-                activeWeights[f] = 0.0
-                val name = template.featureNames[f]
-                notMeasured.add(NotMeasuredItem(name, name, "Not visible in user clip (${(frac * 100).roundToInt()}% frames)"))
+        val visible = template.featureNames.mapIndexed { f, name ->
+            val ids = StandardRepCounter.featureJoints(name, side)
+            BooleanArray(tr.size) { t ->
+                features[t][f].isFinite() && ids.all { tr.observed(t, it, minConf) }
             }
-        }
-        val wSum = activeWeights.sum()
-        if (wSum > 1e-9) {
-            for (f in activeWeights.indices) activeWeights[f] /= wSum
         }
 
         // Generic rep count from the reference curve's strongest angle
@@ -333,18 +324,40 @@ object DtwAligner {
             tr, template, side, use3d = use3dAngles, viewMatches = viewMatches
         )
 
-        val h = Motion.pointHeightCm(tr, calib, template.primaryJoint, side)
+        val h = Motion.pointHeightCm(tr, calib, motionJoint, side)
         val reps = Motion.findReps(h, fps, template.start, template.minRangeCm, template.minGapS)
-        if (reps.size < 2) {
-            warnings.add("Fewer than 2 reps detected. Make sure the clip shows the full set.")
+        val primary = KP.sideJoint(side, motionJoint)
+        // Leg positions in bench references vary with setup. Compare
+        // pressing range using only the elbow and shoulder observations.
+        val comparisonWeights = template.featureWeights.copyOf()
+        if (template.isBenchPress) {
+            template.featureNames.forEachIndexed { i, name ->
+                if (name != "elbow_deg" && name != "shoulder_deg") comparisonWeights[i] = 0.0
+            }
         }
+        val totalWeight = comparisonWeights.sum()
 
         val turnIdx = template.turningPointIdx.coerceIn(5, (template.canonicalCurve.lastIndex - 5).coerceAtLeast(5))
-        val keyPhases = listOf(2 to "start", turnIdx to "turning_point", 47 to "lockout")
+        // Sample just inside the endpoints, at 4% and 96% of either
+        // a 50-sample user/V1 curve or a 101-sample V2 curve.
+        val last = template.canonicalCurve.lastIndex
+        val inset = (0.04 * last).roundToInt()
+        val endPhase = if (template.isBenchPress && template.start == "bottom") "return" else "lockout"
+        val keyPhases = listOf(inset to "start", turnIdx to "turning_point", last - inset to endPhase)
         val tol = template.toleranceDeg
         val scoredReps = ArrayList<DtwRepResult>()
 
-        reps.forEachIndexed { idx, rep ->
+        for (rep in reps) {
+            if (!Motion.hasCoverage(rep, fps) { tr.observed(it, primary, minConf) }) continue
+            // Renormalizing only the remaining angles can produce a
+            // perfect score when the main motion was never observed.
+            val activeWeights = comparisonWeights.copyOf()
+            for (f in activeWeights.indices) {
+                if (!Motion.hasCoverage(rep, fps, visible[f]::get)) activeWeights[f] = 0.0
+            }
+            val wSum = activeWeights.sum()
+            if (wSum <= 1e-9 || wSum < 0.5 * totalWeight) continue
+            for (f in activeWeights.indices) activeWeights[f] /= wSum
             val userCurve = TemplateExtractor.resampleCurve(features, rep.t0, rep.t1, template.canonicalCurve.size)
             val (meanErr, path) = alignDtw(userCurve, template.canonicalCurve, activeWeights)
 
@@ -367,7 +380,8 @@ object DtwAligner {
                     excessCount++
                 }
             }
-            val meanExcess = if (excessCount > 0) excessSum / excessCount else 0.0
+            if (excessCount == 0) continue
+            val meanExcess = excessSum / excessCount
             val score = (100.0 * (1.0 - (meanExcess / 30.0).coerceIn(0.0, 1.0))).roundToInt()
 
             val (lift0, lift1) = if (rep.start == "bottom") rep.t0 to rep.tMid else rep.tMid to rep.t1
@@ -430,7 +444,7 @@ object DtwAligner {
 
             scoredReps.add(
                 DtwRepResult(
-                    repIndex = idx + 1,
+                    repIndex = scoredReps.size + 1,
                     startS = rep.t0 / fps,
                     endS = rep.t1 / fps,
                     liftS = liftS,
@@ -440,11 +454,22 @@ object DtwAligner {
                     dtwMeanErrorDeg = meanErr,
                     score = score,
                     keyDiffs = keyDiffs,
+                    turnFrame = rep.tMid,
                     topFix = topFix
                 )
             )
         }
 
+        if (scoredReps.size < reps.size) {
+            warnings.add("Only ${scoredReps.size} of ${reps.size} movements had enough joint tracking for a reference comparison.")
+        } else if (reps.size < 2 && repCount.countedReps < 2) {
+            warnings.add("Fewer than 2 reps detected. Make sure the clip shows the full set.")
+        }
+        val measured = scoredReps.flatMap { it.keyDiffs }.mapTo(mutableSetOf()) { it.joint }
+        val notMeasured = template.featureNames.mapIndexedNotNull { f, name ->
+            if (comparisonWeights[f] <= 0.0 || name in measured) null
+            else NotMeasuredItem(name, name, "No complete rep had enough data for this comparison")
+        }
         val setScore = if (scoredReps.isNotEmpty()) scoredReps.map { it.score }.average().roundToInt() else null
 
         // Set-level trait comparisons: user set median vs reference median,

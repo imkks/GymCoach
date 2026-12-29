@@ -2,6 +2,7 @@ package com.evertrail.gymcoach.reference
 
 import android.content.Context
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Audit gate for a bundled standard (2026-12-22 bundle audits; see
@@ -50,8 +51,36 @@ data class BundledStandard(
     val refRepCount: Int,
     val suppressTempo: Boolean,
     val catalogSlug: String?,
-    val template: ReferenceTemplate
+    val template: ReferenceTemplate,
+    val weightedStdDeg: Double? = null
 )
+
+/** Explain the shipped audit. Only the exporter decides the grade. */
+internal fun BundledStandard.fullCheckExplanation(): String {
+    val letter = gate.name.take(1)
+    val summary = "$cameraView view · $letter · $refClipCount reference clips · $refRepCount reps"
+    if (gate == StandardGate.A_CUE_READY) return "$summary. Full form checks are available from this view."
+    val review = when (baseExerciseId) {
+        "chest_supported_row" -> "Chest support needs visual verification."
+        "reverse_curl", "incline_machine_chest_press" -> "The source footage needs to be replaced with the correct exercise."
+        "db_ohp" -> "The equipment in the reference needs verification."
+        "hanging_leg_raise" -> "The reference mixes camera angles and needs separate recordings."
+        "plank" -> "This is a timed hold. The repetition model cannot grade it."
+        else -> null
+    }
+    if (review != null) return "$summary. $review"
+    if (truthTier == "bronze_photo_pair") return "$summary. This reference uses photos. Full checks need verified videos."
+    val gaps = buildList {
+        if (truthTier != "gold_multi_video") add("needs a gold multi-video reference")
+        if (refRepCount < 8) add("needs at least 8 accepted reps")
+        qualityScore?.takeIf { it < 68 }?.let { add("quality $it is below 68") }
+        weightedStdDeg?.takeIf { it > 16 }?.let {
+            add(String.format(Locale.US, "angle variation %.1f° exceeds 16°", it))
+        }
+    }
+    return "$summary. " + if (gaps.isEmpty()) "This reference needs further review."
+        else gaps.joinToString(", ").replaceFirstChar { it.uppercaseChar() } + "."
+}
 
 /**
  * Loader for the bundled standards asset (assets/standards_slim.json,
@@ -138,6 +167,7 @@ object BundledStandards {
                 },
                 refClipCount = obj.optInt("ref_clip_count", 0),
                 refRepCount = obj.optInt("ref_rep_count", 0),
+                weightedStdDeg = obj.optDouble("weighted_std_deg", Double.NaN).takeIf { it.isFinite() },
                 suppressTempo = obj.optBoolean("suppress_tempo", false),
                 catalogSlug = CATALOG_SLUGS[baseId],
                 template = ReferenceTemplate.fromJson(obj)

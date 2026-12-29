@@ -31,6 +31,10 @@ object LlmCoachClient {
         You get the exercise, camera_view, angle_mode (3D or 2D), set summary, not_measured items, warnings, and per-rep scores, metrics, and checklist results.
         Rules:
         - Use ONLY the numbers provided and NEVER invent measurements.
+        - Respect analysis_type. For count_reps, report the count and return no fixes. For range_tempo, discuss only the provided range and tempo measurements.
+        - For rep_review, summarize only observations within this set. Do not assign grades, faults or fixes.
+        - A back outline is the visible silhouette. Never infer spinal shape, rounding, neutrality or safety from it or from torso lean. Wrist and hip motion cannot prove bar path or contact with a bench.
+        - Skip reps with a tracking_note when assessing form. Never call a rep good if no checks were assessed.
         - Give at most three fixes, ordered by importance, each with one cue the person can say to themselves and one drill.
         - Group related problems into one cause.
         - If not_measured has items, explicitly note in not_measured_note what could not be measured and why (never guess them).
@@ -69,6 +73,7 @@ object LlmCoachClient {
                     put("rep", r.opt("rep"))
                     put("score", r.opt("score"))
                     put("top_fix", r.opt("top_fix"))
+                    r.optString("tracking_note").takeIf { it.isNotBlank() }?.let { put("tracking_note", it) }
                     put("metrics", r.opt("metrics"))
                     put("checklist", slimChk)
                     r.optJSONArray("key_diffs")?.let { put("key_diffs", it) }
@@ -77,6 +82,7 @@ object LlmCoachClient {
         }
         return JSONObject().apply {
             put("exercise", workoutJson.opt("exercise"))
+            put("analysis_type", workoutJson.opt("analysis_type"))
             workoutJson.opt("mode")?.let { put("mode", it) }
             workoutJson.opt("tolerance_deg")?.let { put("tolerance_deg", it) }
             put("camera_view", workoutJson.opt("camera_view"))
@@ -85,6 +91,7 @@ object LlmCoachClient {
             put("profile_used", workoutJson.opt("profile_used"))
             put("anatomy_adjustments", workoutJson.opt("anatomy_adjustments") ?: JSONArray())
             put("set", workoutJson.opt("set"))
+            workoutJson.optJSONArray("observations")?.let { put("observations", it) }
             workoutJson.optJSONArray("trait_comparisons")?.let { put("trait_comparisons", it) }
             put("not_measured", workoutJson.opt("not_measured") ?: JSONArray())
             put("warnings", workoutJson.opt("warnings") ?: JSONArray())
@@ -131,7 +138,9 @@ object LlmCoachClient {
                     .getString("content")
                 val report = CoachValidator.parseReport(content)
                 val problems = CoachValidator.validate(report, fullJson)
-                LlmCoachResponse(report, problems, latencyMs, payloadBytes, usedFallback = false)
+                val useLocal = problems.isNotEmpty()
+                LlmCoachResponse(if (useLocal) CoachValidator.fallbackReport(fullJson) else report,
+                    problems, latencyMs, payloadBytes, usedFallback = useLocal)
             }
         } catch (e: Exception) {
             val latencyMs = (System.nanoTime() - t0) / 1_000_000

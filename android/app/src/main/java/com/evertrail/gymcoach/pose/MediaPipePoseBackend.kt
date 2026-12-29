@@ -6,7 +6,11 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import androidx.core.graphics.createBitmap
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.evertrail.gymcoach.trainer.BackOutline
+import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.framework.image.MPImage
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
+import java.nio.ByteOrder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -19,7 +23,7 @@ import java.nio.ByteBuffer
  *
  * Hardening for Android 14-16 GPU drivers:
  * - Strong reference to direct ByteBuffer model bytes
- * - Output segmentation masks explicitly disabled (prevents known shader failures)
+ * - Output segmentation masks disabled on GPU (prevents known shader failures)
  * - 2-slot ping-pong Bitmap + delayed MPImage.close() so pixel memory is never freed
  *   while an in-flight GPU texture upload is reading it
  * - Persistent native-crash GPU circuit breaker via SharedPreferences so a fatal
@@ -28,7 +32,8 @@ import java.nio.ByteBuffer
 class MediaPipePoseBackend(
     context: Context,
     modelFile: File,
-    accel: AccelMode
+    accel: AccelMode,
+    collectBackOutline: Boolean = false
 ) : PoseBackend {
 
     companion object {
@@ -55,6 +60,7 @@ class MediaPipePoseBackend(
 
     private var modelBuffer: ByteBuffer? = null
     private var landmarker: PoseLandmarker
+    private var masksEnabled = collectBackOutline
     private var usingGpu: Boolean = false
     private var gpuFlagSet: Boolean = false
     override var activeAccel: String
@@ -127,7 +133,16 @@ class MediaPipePoseBackend(
         }
     }
 
-    private fun build(delegate: Delegate): PoseLandmarker {
+    private fun build(delegate: Delegate): PoseLandmarker = try {
+        createDetector(delegate)
+    } catch (e: RuntimeException) {
+        // Some model bundles cannot supply a mask. Keep pose analysis available.
+        if (delegate != Delegate.CPU || !masksEnabled) throw e
+        masksEnabled = false
+        createDetector(delegate)
+    }
+
+    private fun createDetector(delegate: Delegate): PoseLandmarker {
         val buf = modelBuffer ?: error("Model buffer has been released")
         buf.rewind()
         val base = BaseOptions.builder()
@@ -138,7 +153,7 @@ class MediaPipePoseBackend(
             .setBaseOptions(base)
             .setRunningMode(RunningMode.VIDEO)
             .setNumPoses(1)
-            .setOutputSegmentationMasks(false)
+            .setOutputSegmentationMasks(masksEnabled && delegate == Delegate.CPU)
             .setMinPoseDetectionConfidence(0.5f)
             .setMinPosePresenceConfidence(0.45f)
             .setMinTrackingConfidence(0.35f)
@@ -177,7 +192,7 @@ class MediaPipePoseBackend(
         return slot
     }
 
-    private fun detectWithFallback(bitmap: Bitmap, ts: Long) = try {
+    private fun detectWithFallback(bitmap: Bitmap, ts: Long): PoseLandmarkerResult = try {
         val slotBmp = copyIntoPingPongSlot(bitmap)
         // Close the previous frame's MPImage only AFTER copying into the next slot
         runCatching { heldMpImage?.close() }
@@ -190,7 +205,8 @@ class MediaPipePoseBackend(
         }
         result
     } catch (t: Throwable) {
-        if (usingGpu) {
+        if (usingGpu || (masksEnabled && t is RuntimeException)) {
+            if (!usingGpu) masksEnabled = false
             runCatching { landmarker.close() }
             runCatching { heldMpImage?.close() }
             heldMpImage = null
@@ -199,12 +215,9 @@ class MediaPipePoseBackend(
                 gpuFlagSet = false
             }
             landmarker = build(Delegate.CPU)
+            if (usingGpu) activeAccel = "CPU (runtime GPU fallback)"
             usingGpu = false
-            activeAccel = "CPU (runtime GPU fallback)"
-            val retrySlot = copyIntoPingPongSlot(bitmap)
-            val retryImage = BitmapImageBuilder(retrySlot).build()
-            heldMpImage = retryImage
-            landmarker.detectForVideo(retryImage, ts)
+            detectWithFallback(bitmap, ts)
         } else {
             throw t
         }
@@ -214,6 +227,15 @@ class MediaPipePoseBackend(
         val ts = if (timestampMs <= lastTsMs) lastTsMs + 1 else timestampMs
         lastTsMs = ts
         val res = detectWithFallback(bitmap, ts)
+        val masks = res.segmentationMasks().orElse(emptyList())
+        return try {
+            toFrame(res, masks.firstOrNull())
+        } finally {
+            masks.forEach { it.close() }
+        }
+    }
+
+    private fun toFrame(res: PoseLandmarkerResult, mask: MPImage?): PoseFrame {
         val poses = res.landmarks()
         if (poses.isEmpty()) {
             return PoseFrame(
@@ -261,7 +283,13 @@ class MediaPipePoseBackend(
                 DoubleArray(17) { Double.NaN }
             )
         }
-        return PoseFrame(xs, ys, cs, true, wx, wy, wz)
+        val outline = if (mask == null) Double.NaN else try {
+            val pixels = ByteBufferExtractor.extract(mask).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            BackOutline.measure(pixels, mask.width, mask.height, paddedW, paddedH, padX, padY, xs, ys, cs)
+        } catch (_: RuntimeException) {
+            Double.NaN
+        }
+        return PoseFrame(xs, ys, cs, true, wx, wy, wz, outline)
     }
 
     override fun close() {

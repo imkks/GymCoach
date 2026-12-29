@@ -30,6 +30,10 @@ captures/
 *.avi
 *.mkv
 *.zip
+gymcoach-*-side-*.json
+gymcoach-*-front-*.json
+gymcoach-*-diagonal-*.json
+gymcoach-*-unknown-*.json
 cache/
 
 # Python & Jupyter

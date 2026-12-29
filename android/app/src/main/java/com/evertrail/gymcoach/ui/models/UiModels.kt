@@ -16,5 +16,6 @@ data class AnalyzedSetRecord(
     val id: Long,
     val output: WorkoutRunOutput,
     val llmResp: LlmCoachResponse? = null,
-    val sourceLabel: String = "Video"
+    val sourceLabel: String = "Video",
+    val catalogSlug: String? = null
 )

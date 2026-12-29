@@ -67,6 +67,8 @@ import com.evertrail.gymcoach.data.catalog.ExerciseCatalog
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.reference.BundledStandards
 import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.trainer.WorkoutResult
 import com.evertrail.gymcoach.ui.components.BannerTone
 import com.evertrail.gymcoach.ui.components.ExerciseDisplayNames
 import com.evertrail.gymcoach.ui.components.GymGroupedCard
@@ -288,7 +290,6 @@ fun CoachHomeScreen(
             // beside its ring, one fix, real gate qualifier.
             recentSets.firstOrNull()?.let { latest ->
                 val res = latest.output.result
-                val fix = res.summary.fixFirst
                 val latestGate = rememberCoachGate(res.exercise)
                 val verdictAlpha = rememberVerdictAlpha(latest.id)
                 val animatedScore = rememberCountUpScore(res.summary.score, latest.id)
@@ -314,14 +315,13 @@ fun CoachHomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            CountUpScoreText(res.summary.score, animatedScore)
-                            CoachScoreRing(
-                                score = res.summary.score,
-                                animatedScore = animatedScore
-                            )
+                            if (res.analysisType != AnalysisTypes.REVIEW) {
+                                CountUpScoreText(res.summary.score, animatedScore)
+                                CoachScoreRing(score = res.summary.score, animatedScore = animatedScore)
+                            }
                         }
                         Text(
-                            text = fix ?: cleanSetText(latestGate, res.notMeasured.size),
+                            text = res.verdictText(latestGate),
                             style = MaterialTheme.typography.displaySmall.copy(
                                 fontWeight = FontWeight.Bold, lineHeight = 34.sp
                             ),
@@ -330,14 +330,14 @@ fun CoachHomeScreen(
                         )
                         res.summary.repeated?.let { rep ->
                             Text(
-                                text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
+                                text = "${rep.label} · ${rep.count} of ${rep.nReps} checked reps",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = GymColors.OnWarningContainer
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = coachGateQualifier(latestGate),
+                                text = res.scopeLabel(latestGate),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = GymColors.OnSurfaceVariant,
                                 modifier = Modifier.graphicsLayer {
@@ -591,9 +591,7 @@ fun CoachHomeScreen(
                                     Text(
                                         text = "${res.reps.size} reps · " +
                                             "${rec.sourceLabel} · " +
-                                            (res.summary.fixFirst
-                                                ?: "No faults flagged in the checks " +
-                                                "we could measure"),
+                                            res.verdictText(null),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = GymColors.OnSurfaceVariant,
                                         maxLines = 1,
@@ -878,25 +876,49 @@ internal fun rememberCoachGate(
  * [gateQualifierLabel] so wording stays identical app-wide; a null
  * gate (unmapped/loading) gets the basic wording, never a full claim.
  */
-internal fun coachGateQualifier(gate: StandardGate?): String =
-    gateQualifierLabel(gate)
+internal fun coachGateQualifier(gate: StandardGate?): String = gateQualifierLabel(gate)
+
+internal fun WorkoutResult.scopeLabel(gate: StandardGate?): String = when (analysisType) {
+    AnalysisTypes.REVIEW -> "Within-set comparison"
+    AnalysisTypes.COUNT_REPS -> "Rep count only"
+    AnalysisTypes.RANGE_TEMPO -> if (notMeasured.any { it.id == "tempo" }) {
+        "Range of motion only"
+    } else "Range and tempo"
+    AnalysisTypes.FULL -> "Full form check"
+    else -> coachGateQualifier(gate)
+}
 
 /**
  * Clean-set wording scoped to what was actually checked. Only an
  * A-class full check with nothing unmeasured may claim all checks
  * passed; B/C/unknown/not-measured stay scoped.
  */
-internal fun cleanSetText(gate: StandardGate?, notMeasuredCount: Int): String =
-    when {
-        gate == StandardGate.A_CUE_READY && notMeasuredCount == 0 ->
-            "Clean form \u2014 all checks passed."
-        gate == StandardGate.B_LIMITED ->
-            "No faults flagged in the range and tempo checks."
-        gate == StandardGate.C_LIMITED ->
-            "No faults flagged in the range-of-motion check."
-        else ->
-            "No faults flagged in the checks we could measure."
+internal fun WorkoutResult.verdictText(gate: StandardGate?): String {
+    if (reps.isEmpty()) return "No complete reps confirmed."
+    if (analysisType == AnalysisTypes.COUNT_REPS) return "Reps counted without form checks."
+    if (analysisType == AnalysisTypes.REVIEW) return when {
+        reps.all { it.trackingNote != null } -> "Too little tracking data for a comparison."
+        observations.any { it.rep != null } -> "Review the changes in your set."
+        reps.count { it.trackingNote == null } < 3 -> "Record three clear reps to compare your set."
+        else -> "See your movement and timing across reps."
     }
+    summary.fixFirst?.let { return it }
+    if (reps.none { rep -> rep.items.any { it.passed != null } }) {
+        return when {
+            reps.any { rep -> rep.items.any { it.value != null } } -> "See how your range compares with the reference."
+            else -> reps.firstNotNullOfOrNull { it.trackingNote } ?: "Too little tracking data to assess form."
+        }
+    }
+    val checked = reps.count { rep -> rep.items.any { it.passed != null } }
+    return when {
+        checked < reps.size -> "No faults flagged in the $checked of ${reps.size} reps we could check."
+        analysisType == AnalysisTypes.RANGE_TEMPO -> "No faults flagged in the measured range and tempo checks."
+        gate == StandardGate.A_CUE_READY && notMeasured.isEmpty() &&
+            reps.all { rep -> rep.items.isNotEmpty() && rep.items.all { it.passed == true } } ->
+            "All form checks passed."
+        else -> "No faults flagged in the checks we could measure."
+    }
+}
 
 /** Plain-words version of identifyExercise's identWhy for the fallback banner. */
 internal fun autoDetectReasonText(identWhy: String): String =

@@ -1,8 +1,21 @@
 package com.evertrail.gymcoach.trainer
 
 import kotlin.math.abs
+import kotlin.math.ceil
 
 object Motion {
+
+    /** Require actual observations throughout the rep, including near
+     * its start, turn and return. Short interpolations can smooth motion
+     * but cannot independently establish the endpoints being graded. */
+    internal inline fun hasCoverage(rep: Rep, fps: Double, observed: (Int) -> Boolean): Boolean {
+        val frames = rep.t0..rep.t1
+        if (frames.count(observed) < 0.70 * (rep.t1 - rep.t0 + 1)) return false
+        val radius = (0.10 * fps).toInt()
+        return intArrayOf(rep.t0, rep.tMid, rep.t1).all { t ->
+            (maxOf(rep.t0, t - radius)..minOf(rep.t1, t + radius)).any(observed)
+        }
+    }
 
     fun pointHeightCm(tr: PoseTrack, calib: Calibration, jointName: String, side: String): DoubleArray {
         val j = if (jointName == "nose") KP.NOSE else KP.sideJoint(side, jointName)
@@ -117,17 +130,7 @@ object Motion {
      * Speed-based edge refinement matching tennis-engine 3/engine/trainer/motion.py:
      * walk outward from peak speed in the inner half of each phase until |dh/dt| < frac * vPeak.
      */
-    private fun refineEdges(h: DoubleArray, a: Int, m: Int, b: Int, frac: Double = 0.08): Pair<Int, Int> {
-        val n = h.size
-        if (n < 2) return a to b
-        val v = DoubleArray(n) { i ->
-            val raw = when (i) {
-                0 -> h[1] - h[0]
-                n - 1 -> h[n - 1] - h[n - 2]
-                else -> 0.5 * (h[i + 1] - h[i - 1])
-            }
-            abs(raw)
-        }
+    private fun refineEdges(v: DoubleArray, a: Int, m: Int, b: Int, frac: Double = 0.08): Pair<Int, Int> {
         val a2 = (a + (0.4 * (m - a)).toInt()).coerceIn(a, m)
         var ka = a2
         for (i in a2..m) if (v[i] > v[ka]) ka = i
@@ -155,27 +158,46 @@ object Motion {
         minGapS: Double,
         holdFrac: Double = 0.07
     ): List<Rep> {
-        if (hRaw.isEmpty()) return emptyList()
-        val med = CleaningAndAngles.nanMedian(hRaw).takeIf { it.isFinite() } ?: 0.0
-        val h = DoubleArray(hRaw.size) { if (hRaw[it].isFinite()) hRaw[it] else med }
-        val resolvedStart = if (start == "auto") {
-            val n = minOf(h.size, maxOf(3, (0.5 * fps).toInt()))
-            val headMed = CleaningAndAngles.nanMedian(h.copyOfRange(0, n))
-            val hMin = h.minOrNull() ?: 0.0
-            val hMax = h.maxOrNull() ?: 0.0
-            if (headMed - hMin > 0.5 * (hMax - hMin)) "top" else "bottom"
-        } else {
-            start
-        }
-        val ev = extrema(h, fps, minRangeCm, minGapS)
-        val want = if (resolvedStart == "bottom") Triple('v', 'p', 'v') else Triple('p', 'v', 'p')
+        if (!fps.isFinite() || fps <= 0) return emptyList()
+        // Short gaps have already been interpolated by the cleaner. Each
+        // remaining break starts a new run, with its own edges and speeds.
+        // Retain the same rep direction across the set after auto detection.
+        var resolvedStart = start
+        val minPhase = ceil(0.12 * fps).toInt()
         val reps = ArrayList<Rep>()
-        for (k in 0 until ev.size - 2) {
-            if (Triple(ev[k].second, ev[k + 1].second, ev[k + 2].second) == want) {
+        var end = 0
+        while (end < hRaw.size) {
+            while (end < hRaw.size && !hRaw[end].isFinite()) end++
+            val offset = end
+            while (end < hRaw.size && hRaw[end].isFinite()) end++
+            if (end - offset < 2 * minPhase + 1) continue
+            val h = if (offset == 0 && end == hRaw.size) hRaw else hRaw.copyOfRange(offset, end)
+            val ev = extrema(h, fps, minRangeCm, minGapS)
+            if (ev.size < 3) continue
+            if (resolvedStart == "auto") {
+                val n = minOf(h.size, maxOf(3, (0.5 * fps).toInt()))
+                val headMed = CleaningAndAngles.nanMedian(h.copyOfRange(0, n))
+                resolvedStart = if (headMed > 0.5 * (h.min() + h.max())) "top" else "bottom"
+            }
+            val v = DoubleArray(h.size) { i ->
+                val left = maxOf(0, i - 1)
+                val right = minOf(i + 1, h.lastIndex)
+                abs(h[right] - h[left]) / (right - left)
+            }
+            val first = if (resolvedStart == "bottom") 'v' else 'p'
+            for (k in 0 until ev.size - 2) {
+                if (ev[k].second != first) continue // extrema alternate
                 val a = ev[k].first; val m = ev[k + 1].first; val b = ev[k + 2].first
+                // Both directions must cover the threshold. A single
+                // tracking jump and its immediate reversal are not a rep.
+                if (minOf(abs(h[m] - h[a]), abs(h[m] - h[b])) < minRangeCm) continue
+                val (ra, rb) = refineEdges(v, a, m, b)
+                if (m - ra < minPhase || rb - m < minPhase) continue
                 val (hLo, hHi) = holdWindow(h, m, a, b, resolvedStart == "bottom", holdFrac)
-                val (ra, rb) = refineEdges(h, a, m, b)
-                reps.add(Rep(ra, m, rb, resolvedStart, hLo, hHi, a, b))
+                reps.add(Rep(
+                    offset + ra, offset + m, offset + rb, resolvedStart,
+                    offset + hLo, offset + hHi, offset + a, offset + b
+                ))
             }
         }
         return reps

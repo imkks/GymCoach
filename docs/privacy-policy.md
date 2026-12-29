@@ -25,6 +25,12 @@ account and to keep your training data on your phone.
 - **Export / share.** If you export your data (JSON/CSV) or share a file,
   it goes wherever you send it, using Android's share sheet or file
   picker. That transfer is initiated by you; we never see the file.
+- **Coaching data.** If you choose **Save coaching data**, the JSON file
+  includes your notes, the exercise report, timing, joint positions,
+  tracking confidence and available back outline measurements. The file
+  excludes images, video and the original file location. Movement data can
+  be personal. Choose a private destination and review notes before sharing.
+  A cloud storage provider you select may sync the file to your account.
 - **Model downloads.** The app may download pose-model files over HTTPS.
   These requests fetch static files and contain no personal data.
 - **Crash reports (opt-in, future).** Crash reporting is off by default.

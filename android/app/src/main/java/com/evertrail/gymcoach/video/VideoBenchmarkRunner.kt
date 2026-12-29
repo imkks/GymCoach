@@ -17,15 +17,18 @@ import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.pose.MediaPipePoseBackend
 import com.evertrail.gymcoach.pose.ModelDownloader
 import com.evertrail.gymcoach.pose.PoseBackend
+import com.evertrail.gymcoach.pose.PoseFrame
 import com.evertrail.gymcoach.pose.RtmPoseOnnxBackend
 import com.evertrail.gymcoach.profile.BodyProfile
 import com.evertrail.gymcoach.reference.BundledStandards
 import com.evertrail.gymcoach.reference.DtwAligner
 import com.evertrail.gymcoach.reference.DtwAnalysisResult
 import com.evertrail.gymcoach.reference.ReferenceTemplate
+import com.evertrail.gymcoach.reference.RepCountResult
 import com.evertrail.gymcoach.reference.StandardGate
 import com.evertrail.gymcoach.reference.StandardRepCounter
 import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.trainer.BackOutline
 import com.evertrail.gymcoach.trainer.CameraViews
 import com.evertrail.gymcoach.trainer.NotMeasuredItem
 import com.evertrail.gymcoach.trainer.PoseTrack
@@ -42,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.max
@@ -73,14 +77,26 @@ data class WorkoutRunOutput(
     val benchmark: BenchmarkMetrics,
     val result: WorkoutResult,
     val jsonString: String,
-    val snapshots: List<KeyframeSnapshot>
+    val snapshots: List<KeyframeSnapshot>,
+    val recording: PoseRecording? = null
+)
+
+/** In memory only. The user explicitly chooses whether to create a file. */
+data class PoseRecording(
+    val raw: PoseTrack,
+    val liveTimeMs: LongArray? = null,
+    val trainingStyle: TrainingStyle? = null,
+    val customThresholds: Boolean = false,
+    val referenceCount: RepCountResult? = null,
+    val id: String = UUID.randomUUID().toString()
 )
 
 data class CustomWorkoutOutput(
     val benchmark: BenchmarkMetrics,
     val dtw: DtwAnalysisResult,
     val jsonString: String,
-    val snapshots: List<KeyframeSnapshot>
+    val snapshots: List<KeyframeSnapshot>,
+    val recording: PoseRecording? = null
 )
 
 private data class ExtractResult(
@@ -88,13 +104,15 @@ private data class ExtractResult(
     val activeAccel: String,
     val decodeMs: Long,
     val poseMs: Long,
-    val snapshots: List<KeyframeSnapshot>
+    val snapshots: List<KeyframeSnapshot>,
+    /** Source frame numbers for indexed decodes. Timed decodes use the sampled FPS. */
+    val sourceIndices: IntArray
 )
 
 object VideoBenchmarkRunner {
 
     private const val MAX_SAMPLED_FRAMES = 900
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private fun postProgress(onProgress: (String, Float) -> Unit, msg: String, frac: Float) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -151,18 +169,7 @@ object VideoBenchmarkRunner {
             )
             if (scaled != null) return scaled
         } catch (_: Throwable) {
-            // Fall through to CLOSEST_SYNC
-        }
-        try {
-            val sync = retriever.getScaledFrameAtTime(
-                timeUs,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                outW,
-                outH
-            )
-            if (sync != null) return sync
-        } catch (_: Throwable) {
-            // Fall through to getFrameAtTime
+            // Retry at the requested time. A nearby keyframe may be seconds away.
         }
         return try {
             retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
@@ -179,6 +186,7 @@ object VideoBenchmarkRunner {
         maxDimension: Int,
         keepSnapshots: Boolean,
         targetMaxFps: Double = 30.0,
+        collectBackOutline: Boolean = false,
         onProgress: (String, Float) -> Unit
     ): ExtractResult {
         val appContext = context.applicationContext
@@ -206,6 +214,7 @@ object VideoBenchmarkRunner {
                 val wxs = ArrayList<DoubleArray>()
                 val wys = ArrayList<DoubleArray>()
                 val wzs = ArrayList<DoubleArray>()
+                val outlines = if (collectBackOutline) ArrayList<Double>() else null
                 var any3d = false
                 var decodeNs = 0L
                 var poseNs = 0L
@@ -216,7 +225,7 @@ object VideoBenchmarkRunner {
                 try {
                     backend = when (backendKind) {
                         BackendKind.MEDIAPIPE_FULL, BackendKind.MEDIAPIPE_HEAVY ->
-                            MediaPipePoseBackend(appContext, modelFile, accelMode)
+                            MediaPipePoseBackend(appContext, modelFile, accelMode, collectBackOutline)
                         BackendKind.RTMPOSE_S ->
                             RtmPoseOnnxBackend(modelFile, accelMode)
                     }
@@ -267,9 +276,46 @@ object VideoBenchmarkRunner {
                     }
                     val maxTimeUs = if (durationMs > 20L) (durationMs - 10L) * 1000L else Long.MAX_VALUE
                     var actualFps = effectiveFps
-                    var processed = 0
+                    var sampleCount = totalToProcess
+                    var decoded = 0
+                    val extractor = checkNotNull(backend)
 
-                    var usedBatched = false
+                    val sourceIndices = IntArray(MAX_SAMPLED_FRAMES) { -1 }
+                    fun addSample(rawBmp: Bitmap?, timeUs: Long, expected: Int, sourceIndex: Int = -1) {
+                        val index = xs.size
+                        sourceIndices[index] = sourceIndex
+                        val pf = if (rawBmp == null) {
+                            // Retain a gap in the original timeline. Dropping the
+                            // slot shifts every subsequent rep and shortens pauses.
+                            PoseFrame(DoubleArray(17) { Double.NaN }, DoubleArray(17) { Double.NaN },
+                                DoubleArray(17), valid = false)
+                        } else {
+                            drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
+                            val tp0 = System.nanoTime()
+                            val pose = extractor.extract(reusableBmp, timeUs / 1000L)
+                            poseNs += System.nanoTime() - tp0
+                            decoded++
+                            if (keepSnapshots && index % max(1, expected / 8) == 0 && cachedBitmaps.size < 8) {
+                                reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { cachedBitmaps[index] = it }
+                            }
+                            pose
+                        }
+                        xs.add(pf.x)
+                        ys.add(pf.y)
+                        cs.add(pf.conf)
+                        valids.add(pf.valid)
+                        outlines?.add(pf.backOutlinePct)
+                        if (pf.wx != null && pf.wy != null && pf.wz != null) any3d = true
+                        wxs.add(pf.wx ?: DoubleArray(17) { Double.NaN })
+                        wys.add(pf.wy ?: DoubleArray(17) { Double.NaN })
+                        wzs.add(pf.wz ?: DoubleArray(17) { Double.NaN })
+
+                        if (xs.size % 4 == 0 || xs.size == expected) {
+                            val frac = 0.1f + 0.85f * xs.size / expected
+                            postProgress(onProgress, "Frame ${xs.size} / ~$expected (${extractor.activeAccel})", frac)
+                        }
+                    }
+
                     if (totalFramesMeta != null && totalFramesMeta > 0) {
                         val baseStep = if (sourceFps > targetMaxFps * 1.4) {
                             (sourceFps / targetMaxFps).roundToInt().coerceAtLeast(1)
@@ -277,31 +323,21 @@ object VideoBenchmarkRunner {
                         val step = max(baseStep, ceil(totalFramesMeta.toDouble() / MAX_SAMPLED_FRAMES).toInt())
                         if (step <= 4) {
                             val expectedCount = max(1, (totalFramesMeta + step - 1) / step)
-                            val snapStride = max(1, expectedCount / 8)
                             val batchSize = 12
                             val bitmapParams = MediaMetadataRetriever.BitmapParams().apply {
                                 preferredConfig = Bitmap.Config.ARGB_8888
                             }
                             var frameIdx = 0
-                            var firstSrcIdx = -1
-                            var lastSrcIdx = -1
-                            var batchedFailed = false
-
                             while (frameIdx < totalFramesMeta) {
                                 val count = min(batchSize, totalFramesMeta - frameIdx)
                                 val td0 = System.nanoTime()
                                 val frames: List<Bitmap> = try {
                                     retriever.getFramesAtIndex(frameIdx, count, bitmapParams)
                                 } catch (_: Throwable) {
-                                    if (frameIdx == 0) batchedFailed = true
                                     emptyList()
                                 }
                                 decodeNs += (System.nanoTime() - td0)
-                                if (frames.isEmpty()) {
-                                    if (frameIdx == 0) batchedFailed = true
-                                    break
-                                }
-                                usedBatched = true
+                                if (frames.isEmpty()) break
                                 for (k in frames.indices) {
                                     val srcIdx = frameIdx + k
                                     val rawBmp = frames[k]
@@ -309,124 +345,28 @@ object VideoBenchmarkRunner {
                                         rawBmp.recycle()
                                         continue
                                     }
-                                    drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
-
-                                    val tp0 = System.nanoTime()
-                                    val pf = backend.extract(reusableBmp, (srcIdx * 1000.0 / sourceFps).toLong())
-                                    poseNs += (System.nanoTime() - tp0)
-
-                                    xs.add(pf.x)
-                                    ys.add(pf.y)
-                                    cs.add(pf.conf)
-                                    valids.add(pf.valid)
-                                    if (pf.wx != null && pf.wy != null && pf.wz != null) {
-                                        any3d = true
-                                        wxs.add(pf.wx)
-                                        wys.add(pf.wy)
-                                        wzs.add(pf.wz)
-                                    } else {
-                                        wxs.add(DoubleArray(17) { Double.NaN })
-                                        wys.add(DoubleArray(17) { Double.NaN })
-                                        wzs.add(DoubleArray(17) { Double.NaN })
-                                    }
-
-                                    if (keepSnapshots && processed % snapStride == 0 && cachedBitmaps.size < 8) {
-                                        reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { snapBmp ->
-                                            cachedBitmaps[processed] = snapBmp
-                                        }
-                                    }
-                                    if (firstSrcIdx < 0) firstSrcIdx = srcIdx
-                                    lastSrcIdx = srcIdx
-                                    processed++
-
-                                    if (processed % 4 == 0 || srcIdx >= totalFramesMeta - 1) {
-                                        val frac = 0.1f + 0.85f * (processed.toFloat() / max(1, expectedCount))
-                                        postProgress(
-                                            onProgress,
-                                            "Frame $processed / ~$expectedCount (${backend.activeAccel})",
-                                            frac.coerceIn(0.1f, 0.95f)
-                                        )
-                                    }
+                                    addSample(rawBmp, (srcIdx * 1_000_000.0 / sourceFps).toLong(), expectedCount, srcIdx)
                                 }
                                 frameIdx += frames.size
                             }
-
-                            if (batchedFailed || xs.isEmpty()) {
-                                usedBatched = false
-                                xs.clear(); ys.clear(); cs.clear(); valids.clear()
-                                wxs.clear(); wys.clear(); wzs.clear()
-                                any3d = false
-                                processed = 0
-                                cachedBitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
-                                cachedBitmaps.clear()
-                            } else {
-                                actualFps = if (processed > 1 && lastSrcIdx > firstSrcIdx) {
-                                    ((processed - 1) * sourceFps / (lastSrcIdx - firstSrcIdx)).coerceIn(1.0, sourceFps)
-                                } else {
-                                    (sourceFps / step).coerceIn(1.0, sourceFps)
-                                }
+                            // If the batch decoder stopped mid-clip, resume
+                            // with timed requests at the very same stride.
+                            if (xs.isNotEmpty()) {
+                                actualFps = sourceFps / step
+                                sampleCount = expectedCount
                             }
                         }
                     }
 
-                    if (!usedBatched) {
-                        val snapStride = max(1, totalToProcess / 8)
-                        var firstDecodedUs = -1L
-                        var lastDecodedUs = -1L
-                        for (i in 0 until totalToProcess) {
-                            val tUs = ((i * 1_000_000.0) / effectiveFps).toLong().coerceAtMost(maxTimeUs)
-                            val td0 = System.nanoTime()
-                            val rawBmp = decodeSingleScaledFrame(retriever, tUs, fixedW, fixedH)
-                            decodeNs += (System.nanoTime() - td0)
-                            if (rawBmp == null) continue
-
-                            drawIntoFixedBuffer(rawBmp, reusableBmp, reusableCanvas, fixedW, fixedH)
-
-                            val tp0 = System.nanoTime()
-                            val pf = backend.extract(reusableBmp, tUs / 1000L)
-                            poseNs += (System.nanoTime() - tp0)
-
-                            xs.add(pf.x)
-                            ys.add(pf.y)
-                            cs.add(pf.conf)
-                            valids.add(pf.valid)
-                            if (pf.wx != null && pf.wy != null && pf.wz != null) {
-                                any3d = true
-                                wxs.add(pf.wx)
-                                wys.add(pf.wy)
-                                wzs.add(pf.wz)
-                            } else {
-                                wxs.add(DoubleArray(17) { Double.NaN })
-                                wys.add(DoubleArray(17) { Double.NaN })
-                                wzs.add(DoubleArray(17) { Double.NaN })
-                            }
-
-                            if (keepSnapshots && processed % snapStride == 0 && cachedBitmaps.size < 8) {
-                                reusableBmp.copy(Bitmap.Config.ARGB_8888, false)?.let { snapBmp ->
-                                    cachedBitmaps[processed] = snapBmp
-                                }
-                            }
-                            if (firstDecodedUs < 0L) firstDecodedUs = tUs
-                            lastDecodedUs = tUs
-                            processed++
-
-                            if (processed % 4 == 0 || i == totalToProcess - 1) {
-                                val frac = 0.1f + 0.85f * (processed.toFloat() / max(1, totalToProcess))
-                                postProgress(
-                                    onProgress,
-                                    "Frame $processed / ~$totalToProcess (${backend.activeAccel})",
-                                    frac.coerceIn(0.1f, 0.95f)
-                                )
-                            }
-                        }
-                        actualFps = if (processed > 1 && lastDecodedUs > firstDecodedUs) {
-                            ((processed - 1) * 1_000_000.0 / (lastDecodedUs - firstDecodedUs)).coerceIn(1.0, 30.0)
-                        } else {
-                            effectiveFps
-                        }
+                    for (i in xs.size until sampleCount) {
+                        val tUs = (i * 1_000_000.0 / actualFps).toLong().coerceAtMost(maxTimeUs)
+                        val td0 = System.nanoTime()
+                        val rawBmp = decodeSingleScaledFrame(retriever, tUs, fixedW, fixedH)
+                        decodeNs += System.nanoTime() - td0
+                        addSample(rawBmp, tUs, sampleCount)
                     }
 
-                    if (xs.isEmpty()) {
+                    if (decoded == 0) {
                         cachedBitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
                         cachedBitmaps.clear()
                         throw IllegalStateException("Could not decode any video frames. Try a standard MP4 clip.")
@@ -441,7 +381,8 @@ object VideoBenchmarkRunner {
                         valid = valids.toBooleanArray(),
                         wx = if (any3d) wxs.toTypedArray() else null,
                         wy = if (any3d) wys.toTypedArray() else null,
-                        wz = if (any3d) wzs.toTypedArray() else null
+                        wz = if (any3d) wzs.toTypedArray() else null,
+                        backOutlinePct = outlines?.toDoubleArray()
                     )
                     val snaps = cachedBitmaps.entries.sortedBy { it.key }.map { (idx, bmp) ->
                         KeyframeSnapshot(
@@ -450,7 +391,7 @@ object VideoBenchmarkRunner {
                             bitmap = bmp
                         )
                     }
-                    ExtractResult(rawTrack, backend.activeAccel, decodeNs / 1_000_000, poseNs / 1_000_000, snaps)
+                    ExtractResult(rawTrack, backend.activeAccel, decodeNs / 1_000_000, poseNs / 1_000_000, snaps, sourceIndices)
                 } finally {
                     // Close backend FIRST before recycling workBmp
                     runCatching { backend?.close() }
@@ -463,6 +404,59 @@ object VideoBenchmarkRunner {
             singleDispatcher.close()
             executor.shutdown()
         }
+    }
+
+    /** Prioritize the phases actually discussed in the review, within the eight-frame replay budget. */
+    internal fun reviewFrames(result: WorkoutResult): Map<Int, String> {
+        val frames = linkedMapOf<Int, String>()
+        val examples = result.observations.mapNotNull { it.rep }.distinct().toMutableList()
+        if (examples.isEmpty() && result.analysisType == AnalysisTypes.REVIEW) {
+            val first = result.reps.indexOfFirst { it.trackingNote == null }
+            if (first >= 0) examples.add(first + 1)
+        }
+        for (number in examples) {
+            val rep = result.reps.getOrNull(number - 1)?.rep ?: continue
+            for ((index, phase) in listOf(rep.t0 to "start", rep.tMid to "turn", rep.t1 to "end")) {
+                if (frames.size < 8 && result.track.valid[index]) frames[index] = "Rep $number · $phase"
+            }
+        }
+        return frames
+    }
+
+    private fun reviewSnapshots(
+        context: Context, uri: Uri, ext: ExtractResult, result: WorkoutResult
+    ): List<KeyframeSnapshot> {
+        val wanted = reviewFrames(result)
+        if (wanted.isEmpty()) return ext.snapshots
+        val frames = ext.snapshots.associateBy { it.frameIndex }.toMutableMap()
+        val meta = ext.track.meta
+        val decoder = MediaMetadataRetriever()
+        try {
+            decoder.setDataSource(context, uri)
+            for ((t, label) in wanted) {
+                val existing = frames[t]
+                if (existing != null) {
+                    frames[t] = existing.copy(label = label)
+                    continue
+                }
+                val source = ext.sourceIndices[t]
+                val raw = if (source >= 0) decoder.getFrameAtIndex(source) else
+                    decodeSingleScaledFrame(decoder, (t * 1_000_000.0 / meta.fps).toLong(), meta.width, meta.height)
+                if (raw == null) continue
+                val bmp = createBitmap(meta.width, meta.height, Bitmap.Config.ARGB_8888)
+                drawIntoFixedBuffer(raw, bmp, Canvas(bmp), meta.width, meta.height)
+                if (frames.size >= 8) {
+                    val nearest = frames.keys.filter { it !in wanted }.minBy { kotlin.math.abs(it - t) }
+                    frames.remove(nearest)?.bitmap?.recycle()
+                }
+                frames[t] = KeyframeSnapshot(label, t, bmp)
+            }
+        } catch (_: Exception) {
+            // Some picker providers cannot reopen a video. Keep the available replay frames.
+        } finally {
+            runCatching { decoder.release() }
+        }
+        return frames.values.sortedBy { it.frameIndex }
     }
 
     suspend fun extractTrackOnly(
@@ -504,6 +498,7 @@ object VideoBenchmarkRunner {
         val tStart = System.nanoTime()
         val ext = extractInternal(
             context, videoUri, backendKind, accelMode, maxDimension, keepSnapshots = true,
+            collectBackOutline = BackOutline.shouldCollect(exercise, selectedView, analysisType),
             targetMaxFps = targetMaxFps, onProgress = onProgress
         )
         postProgress(onProgress, "Running rep counting & form scoring...", 0.97f)
@@ -523,6 +518,9 @@ object VideoBenchmarkRunner {
             )
             val jsonStr = result.toJson().toString(2)
             val mathNs = System.nanoTime() - tm0
+            val replayStart = System.nanoTime()
+            val snapshots = reviewSnapshots(context, videoUri, ext, result)
+            val replayMs = (System.nanoTime() - replayStart) / 1_000_000
             val totalNs = System.nanoTime() - tStart
 
             val bench = BenchmarkMetrics(
@@ -531,13 +529,14 @@ object VideoBenchmarkRunner {
                 framesProcessed = ext.track.size,
                 videoWidth = ext.track.meta.width,
                 videoHeight = ext.track.meta.height,
-                decodeMs = ext.decodeMs,
+                decodeMs = ext.decodeMs + replayMs,
                 poseMs = ext.poseMs,
                 mathMs = mathNs / 1_000_000,
                 totalMs = totalNs / 1_000_000
             )
             postProgress(onProgress, "Done!", 1.0f)
-            WorkoutRunOutput(bench, result, jsonStr, ext.snapshots)
+            WorkoutRunOutput(bench, result, jsonStr, snapshots,
+                PoseRecording(ext.track, trainingStyle = trainingStyle, customThresholds = !overridesJson.isNullOrBlank()))
         }
     }
 
@@ -581,7 +580,7 @@ object VideoBenchmarkRunner {
                 totalMs = totalNs / 1_000_000
             )
             postProgress(onProgress, "Done!", 1.0f)
-            CustomWorkoutOutput(bench, dtw, jsonStr, ext.snapshots)
+            CustomWorkoutOutput(bench, dtw, jsonStr, ext.snapshots, PoseRecording(ext.track, referenceCount = dtw.repCount))
         }
     }
 
@@ -672,7 +671,7 @@ object VideoBenchmarkRunner {
                 totalMs = totalNs / 1_000_000
             )
             postProgress(onProgress, "Done!", 1.0f)
-            WorkoutRunOutput(bench, result, jsonStr, ext.snapshots)
+            WorkoutRunOutput(bench, result, jsonStr, ext.snapshots, PoseRecording(ext.track, referenceCount = dtw.repCount))
         }
     }
 
@@ -696,10 +695,11 @@ object VideoBenchmarkRunner {
         requestedScope: String,
         heightCm: Double
     ): WorkoutResult {
+        require(requestedScope != AnalysisTypes.REVIEW) { "Use the within-set analyzer for rep review." }
         val gate = standard.gate
         val effectiveScope = if (
             requestedScope == AnalysisTypes.FULL &&
-            gate != StandardGate.A_CUE_READY
+            (gate != StandardGate.A_CUE_READY || !exactViewMatch)
         ) {
             AnalysisTypes.RANGE_TEMPO
         } else {
@@ -723,10 +723,7 @@ object VideoBenchmarkRunner {
         if (effectiveScope != requestedScope) {
             warnings.add(
                 0,
-                "Full form check needs a gate-A reference; the " +
-                    "${standard.cameraView}-view reference for $exerciseLabel is " +
-                    "gate ${gateLetter(gate)}, so this run was scoped to range " +
-                    "and tempo only — no full form score or cue."
+                "Full form requires an A reference matching your view. Showing a limited comparison."
             )
         }
         when (effectiveScope) {
@@ -789,10 +786,16 @@ object VideoBenchmarkRunner {
         }
 
         val tol = standard.template.toleranceDeg
-        val reps = dtw.reps.map { r ->
+        // The angle counter can reject shallow or uncertain movements
+        // that still produced height cycles for the form comparison.
+        val reps = if (effectiveScope == AnalysisTypes.COUNT_REPS && dtw.repCount != null) {
+            dtw.repCount.countedWindows.map { window ->
+                ScoredRep(window, emptyMap(), emptyList(), null, null, null)
+            }
+        } else dtw.reps.map { r ->
             val t0 = (r.startS * fps).roundToInt().coerceAtLeast(0)
             val t1 = (r.endS * fps).roundToInt().coerceAtLeast(t0)
-            val tMid = (t0 + t1) / 2
+            val tMid = r.turnFrame ?: (t0 + t1) / 2
             val items = when (effectiveScope) {
                 AnalysisTypes.COUNT_REPS -> emptyList()
                 AnalysisTypes.FULL -> r.keyDiffs.map { kd ->
@@ -958,10 +961,21 @@ object VideoBenchmarkRunner {
      * score, cue, z-score, or fault flags for any consumer (persistence
      * or the LLM coach) to present as a full form check.
      */
-    private fun scopedStandardJson(
+    internal fun scopedStandardJson(
         dtw: DtwAnalysisResult,
         result: WorkoutResult
     ): String {
+        if (result.analysisType == AnalysisTypes.COUNT_REPS) {
+            val json = result.toJson().put("mode", "reference_dtw")
+            dtw.repCount?.let { count ->
+                json.getJSONObject("set")
+                    .put("counted_reps", count.countedReps)
+                    .put("partial_reps", count.partialReps)
+                    .put("uncertain_reps", count.uncertainReps)
+                    .put("rep_count_feature", count.featureName ?: JSONObject.NULL)
+            }
+            return json.toString(2)
+        }
         val json = dtw.toJson()
         json.put("exercise", result.exercise)
         json.put("analysis_type", result.analysisType ?: JSONObject.NULL)
@@ -987,42 +1001,32 @@ object VideoBenchmarkRunner {
                     val rep = repsArr.optJSONObject(i) ?: continue
                     rep.put("score", JSONObject.NULL)
                     rep.put("top_fix", JSONObject.NULL)
-                    if (result.analysisType == AnalysisTypes.COUNT_REPS) {
-                        rep.put("metrics", JSONObject())
-                        rep.put("checklist", org.json.JSONArray())
-                        rep.put("key_diffs", org.json.JSONArray())
-                    } else {
-                        // Range differences stay; fault/z claims go.
-                        val diffs = rep.optJSONArray("key_diffs")
-                        if (diffs != null) {
-                            for (j in 0 until diffs.length()) {
-                                val kd = diffs.optJSONObject(j) ?: continue
-                                kd.put("z_score", JSONObject.NULL)
-                                kd.put("outside_tolerance", JSONObject.NULL)
-                                kd.put("outside_p10_p90", JSONObject.NULL)
-                            }
+                    // Range differences stay; fault/z claims go.
+                    val diffs = rep.optJSONArray("key_diffs")
+                    if (diffs != null) {
+                        for (j in 0 until diffs.length()) {
+                            val kd = diffs.optJSONObject(j) ?: continue
+                            kd.put("z_score", JSONObject.NULL)
+                            kd.put("outside_tolerance", JSONObject.NULL)
+                            kd.put("outside_p10_p90", JSONObject.NULL)
                         }
-                        val checklist = rep.optJSONArray("checklist")
-                        if (checklist != null) {
-                            for (j in 0 until checklist.length()) {
-                                checklist.optJSONObject(j)
-                                    ?.put("passed", JSONObject.NULL)
-                            }
+                    }
+                    val checklist = rep.optJSONArray("checklist")
+                    if (checklist != null) {
+                        for (j in 0 until checklist.length()) {
+                            checklist.optJSONObject(j)
+                                ?.put("passed", JSONObject.NULL)
                         }
                     }
                 }
             }
-            if (result.analysisType == AnalysisTypes.COUNT_REPS) {
-                json.put("trait_comparisons", org.json.JSONArray())
-            } else {
-                val traits = json.optJSONArray("trait_comparisons")
-                if (traits != null) {
-                    for (i in 0 until traits.length()) {
-                        val tc = traits.optJSONObject(i) ?: continue
-                        tc.put("z_score", JSONObject.NULL)
-                        tc.put("outside_tolerance", JSONObject.NULL)
-                        tc.put("outside_p10_p90", JSONObject.NULL)
-                    }
+            val traits = json.optJSONArray("trait_comparisons")
+            if (traits != null) {
+                for (i in 0 until traits.length()) {
+                    val tc = traits.optJSONObject(i) ?: continue
+                    tc.put("z_score", JSONObject.NULL)
+                    tc.put("outside_tolerance", JSONObject.NULL)
+                    tc.put("outside_p10_p90", JSONObject.NULL)
                 }
             }
         }

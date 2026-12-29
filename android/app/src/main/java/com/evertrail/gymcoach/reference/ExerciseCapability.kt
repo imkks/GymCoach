@@ -1,5 +1,7 @@
 package com.evertrail.gymcoach.reference
 
+import com.evertrail.gymcoach.trainer.PersonalReview
+
 /**
  * What the camera can honestly do for one catalog exercise, derived from
  * actual evidence — a hand-tuned trainer preset, or the audit gate of the
@@ -19,10 +21,9 @@ enum class ExerciseCapability(
 ) {
     FULL_FORM_AI(
         label = "Form AI",
-        description = "Full form scoring with camera, live or from a video",
-        title = "Form AI — full form scoring",
-        body = "Point your camera at the set and GymCoach counts reps, scores " +
-            "every rep, checks your joint angles, and flags form faults."
+        description = "Live coaching with exercise-specific checks",
+        title = "Live coaching",
+        body = "The live camera uses exercise-specific rules. For uploaded videos, full checks require an A reference for your camera view."
     ),
     FULL_FORM_CHECK(
         label = "Full form check",
@@ -51,6 +52,12 @@ enum class ExerciseCapability(
             "feedback. This reference is lower confidence, so there is no " +
             "form score and no tempo claim."
     ),
+    PERSONAL_REVIEW(
+        label = "Rep comparison",
+        description = "Compare movement and timing within one set",
+        title = "Compare your reps",
+        body = "In Analyze a video, choose Compare my reps. You can review movement and timing and save the measurements. This exercise has no graded reference."
+    ),
     LOG_ONLY(
         label = "Log only",
         description = "Log only, no camera analysis",
@@ -71,8 +78,8 @@ object ExerciseCapabilities {
      * and fails if it drifts. Regenerate whenever the standards bundle or
      * the catalog mapping changes.
      *
-     * 58 of 60 catalog exercises have a linked standard; machine-chest-press
-     * and t-bar-row have none and stay log-only honestly.
+     * 58 of 60 catalog exercises have a linked standard. The remaining
+     * two have within-set review only.
      */
     val BEST_GATE_BY_CATALOG_SLUG: Map<String, StandardGate> = mapOf(
         "barbell-back-squat" to StandardGate.B_LIMITED,
@@ -161,8 +168,11 @@ object ExerciseCapabilities {
         else -> ExerciseCapability.LOG_ONLY
     }
 
-    fun forCatalogExercise(slug: String, formPresetKey: String?): ExerciseCapability =
-        derive(formPresetKey, BEST_GATE_BY_CATALOG_SLUG[slug])
+    fun forCatalogExercise(slug: String, formPresetKey: String?): ExerciseCapability {
+        val capability = derive(formPresetKey, BEST_GATE_BY_CATALOG_SLUG[slug])
+        return if (capability == ExerciseCapability.LOG_ONLY && PersonalReview.movement(slug) != null)
+            ExerciseCapability.PERSONAL_REVIEW else capability
+    }
 
     /** Standard base id linked to a catalog slug, if any (for deep links). */
     fun standardBaseIdForSlug(slug: String): String? =
