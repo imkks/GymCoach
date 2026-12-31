@@ -230,7 +230,7 @@ object ExerciseDisplayNames {
         "pullup" -> "Pull-Up"
         "lunge" -> "Lunge"
         "lateral_raise" -> "Lateral Raise"
-        else -> key.replace('_', ' ').split(' ')
+        else -> key.replace('_', ' ').replace('-', ' ').split(' ')
             .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
     }
 }

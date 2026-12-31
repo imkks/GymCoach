@@ -37,24 +37,22 @@ class ExerciseCapabilityTest {
             .map { ExerciseCapabilities.forCatalogExercise(it.slug, it.formPresetKey) }
             .groupingBy { it }
             .eachCount()
-        // Before this fix the UI showed 10 Form AI / 36 "rep count coming" /
-        // 14 log only from the stale catalog tier. Now 58 of 60 exercises
-        // have a camera capability; only the two without any linked
-        // standard stay log-only.
+        // The two lifts with no bundled standard allow within-set review only.
         assertEquals(10, counts[ExerciseCapability.FULL_FORM_AI])
         assertEquals(2, counts[ExerciseCapability.FULL_FORM_CHECK])
         assertEquals(19, counts[ExerciseCapability.GUIDED_COMPARISON])
         assertEquals(27, counts[ExerciseCapability.BASIC_ROM])
-        assertEquals(2, counts[ExerciseCapability.LOG_ONLY])
+        assertEquals(2, counts[ExerciseCapability.PERSONAL_REVIEW])
+        assertEquals(0, counts[ExerciseCapability.LOG_ONLY] ?: 0)
 
-        val logOnly = catalog
+        val reviewOnly = catalog
             .filter {
                 ExerciseCapabilities.forCatalogExercise(it.slug, it.formPresetKey) ==
-                    ExerciseCapability.LOG_ONLY
+                    ExerciseCapability.PERSONAL_REVIEW
             }
             .map { it.slug }
             .toSet()
-        assertEquals(setOf("machine-chest-press", "t-bar-row"), logOnly)
+        assertEquals(setOf("machine-chest-press", "t-bar-row"), reviewOnly)
     }
 
     @Test

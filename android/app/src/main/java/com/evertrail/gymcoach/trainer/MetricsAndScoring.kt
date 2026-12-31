@@ -3,7 +3,6 @@ package com.evertrail.gymcoach.trainer
 import com.evertrail.gymcoach.profile.BodyProfile
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -58,7 +57,9 @@ object WorkoutAnalyzer {
     private val JOINT_METRICS = mapOf(
         "knee" to setOf("knee_min_deg", "knee_max_deg", "knee_min_any_deg", "hip_angle_max_deg", "hip_angle_min_deg", "hip_below_knee_cm", "knee_valgus_cm"),
         "ank" to setOf("body_line_min_deg", "body_line_signed_deg", "heel_rise_cm", "knee_min_deg", "knee_max_deg", "knee_min_any_deg", "knee_valgus_cm", "bar_ankle_dx_cm"),
-        "nose" to setOf("nose_above_wrist_cm")
+        "nose" to setOf("nose_above_wrist_cm"),
+        "elb" to setOf("elbow_max_deg", "elbow_min_deg", "elbow_travel_cm"),
+        "wri" to setOf("elbow_max_deg", "elbow_min_deg", "bar_ankle_dx_cm", "wrist_above_shoulder_cm", "wrist_symmetry_cm", "nose_above_wrist_cm")
     )
 
     /**
@@ -122,7 +123,9 @@ object WorkoutAnalyzer {
         requestedAnalysisType: String? = null
     ): WorkoutResult {
         var tr = CleaningAndAngles.clean(raw, minConf = minConf)
-        val side = CleaningAndAngles.pickSide(tr)
+        if (AnalysisTypes.normalize(analysisType) == AnalysisTypes.REVIEW) {
+            return PersonalReview.analyze(tr, exerciseOverride.orEmpty(), heightCm, minConf, profile, selectedView)
+        }
         val basePresets = Exercises.withOverrides(overridesJson)
         val (profiledPresets, allAdjNotes) = Exercises.adjustForProfile(basePresets, profile)
         val presets = Exercises.applyTrainingStyle(profiledPresets, trainingStyle)
@@ -161,18 +164,10 @@ object WorkoutAnalyzer {
         }
 
         val fps = tr.meta.fps
-        val visFracs = jointVisibility(tr, side, preset.view, minConf)
-        // Required joints gate scoring outright: without them the preset's
-        // checks cannot be judged, so reps may still be counted but no
-        // confident score/cue is produced (never renormalize over whatever
-        // happened to be visible, e.g. tempo-only on a cropped squat).
-        val hiddenRequired = preset.requiredJoints.filter { (visFracs[it] ?: 0.0) < JOINT_VISIBLE_MIN_FRAC }
-        val hiddenOptional = preset.optionalJoints.filter { (visFracs[it] ?: 0.0) < JOINT_VISIBLE_MIN_FRAC }.toSet()
-        val maskedMetrics = HashMap<String, String>()
-        for (j in hiddenOptional) {
-            val pct = ((visFracs[j] ?: 0.0) * 100).roundToInt()
-            val reason = "$j not visible (only $pct% of frames)"
-            JOINT_METRICS[j]?.forEach { m -> maskedMetrics.putIfAbsent(m, reason) }
+        val side = CleaningAndAngles.pickSide(tr, preset.joint, preset.requiredJoints, minConf)
+        val visible = jointVisibility(tr, side, preset.view, minConf)
+        val requiredVisible = BooleanArray(tr.size) { t ->
+            preset.requiredJoints.all { visible.getValue(it)[t] }
         }
 
         val (view, _) = CleaningAndAngles.viewCheck(tr)
@@ -187,39 +182,49 @@ object WorkoutAnalyzer {
         } else {
             preset.minRangeCm
         }
-        val reps = Motion.findReps(s.h, fps, preset.start, effectiveMinRangeCm, preset.minGapS)
-        val rawScored = reps.map { rep ->
-            val m = repMetrics(s, rep, fps).toMutableMap()
-            maskedMetrics.keys.forEach { mk -> m[mk] = Double.NaN }
-            scoreRep(rep, m, preset.items)
-        }
-        val scored = if (hiddenRequired.isEmpty()) rawScored else rawScored.map { r ->
-            r.copy(
-                items = r.items.map { it.copy(value = null, score = null, passed = null, fix = null) },
-                score = null, topFix = null, topItem = null
-            )
+        val candidates = Motion.findReps(s.h, fps, preset.start, effectiveMinRangeCm, preset.minGapS)
+        val primary = KP.sideJoint(side, preset.joint)
+        val scored = candidates.mapNotNull { rep ->
+            // A clear moving joint supports a count. Form also needs the
+            // rest of the exercise's landmarks visible at the same time.
+            if (!Motion.hasCoverage(rep, fps) { tr.observed(it, primary, minConf) }) {
+                return@mapNotNull null
+            }
+            fun covered(name: String) = Motion.hasCoverage(rep, fps, visible.getValue(name)::get)
+            if (!Motion.hasCoverage(rep, fps, requiredVisible::get)) {
+                val missing = preset.requiredJoints.filterNot(::covered)
+                val joints = missing.joinToString(", ", transform = ::jointLabel).ifEmpty { "required joints together" }
+                return@mapNotNull scoreRep(rep, emptyMap(), preset.items).copy(
+                    trackingNote = "Counted only. Keep $joints in view throughout the rep."
+                )
+            }
+            val metrics = repMetrics(s, rep, fps).toMutableMap()
+            for (name in preset.optionalJoints) {
+                if (!covered(name)) JOINT_METRICS[name]?.forEach { metrics.remove(it) }
+            }
+            scoreRep(rep, metrics, preset.items)
         }
 
         val notMeasured = ArrayList<NotMeasuredItem>()
         for (spec in preset.items) {
-            val reason = if (hiddenRequired.isNotEmpty()) {
-                "Required joint(s) not visible enough to score: " +
-                    hiddenRequired.joinToString(", ") { j -> "$j (${((visFracs[j] ?: 0.0) * 100).roundToInt()}% of frames)" }
-            } else {
-                maskedMetrics[spec.metric]
+            if (scored.any { r -> r.items.any { it.id == spec.id && it.value != null } }) continue
+            val reason = when {
+                scored.isEmpty() -> "No complete reps with clear tracking"
+                scored.all { it.trackingNote != null } -> "Required joints were not visible together throughout a rep"
+                else -> "Could not be measured from clip"
             }
-            val allNull = scored.isNotEmpty() && scored.all { r ->
-                r.items.firstOrNull { it.id == spec.id }?.value == null
-            }
-            if (reason != null) {
-                notMeasured.add(NotMeasuredItem(spec.id, spec.label, reason))
-            } else if (allNull) {
-                notMeasured.add(NotMeasuredItem(spec.id, spec.label, "Could not be measured from clip"))
-            }
+            notMeasured.add(NotMeasuredItem(spec.id, spec.label, reason))
         }
 
-        val warnings = qualityWarnings(tr, minConf, side, view, preset, scored.size, calib, visFracs, yawErr)
+        val warnings = qualityWarnings(view, preset, scored.size, calib, visible, requiredVisible, yawErr)
             .toMutableList()
+        if (candidates.size > scored.size || s.h.any { !it.isFinite() }) {
+            warnings.add("Tracking of the ${jointLabel(preset.joint)} was interrupted. Only complete, clearly tracked reps count.")
+        }
+        val skipped = scored.count { it.trackingNote != null }
+        if (skipped > 0 && runScope != AnalysisTypes.COUNT_REPS) {
+            warnings.add("Form checks covered ${scored.size - skipped} of ${scored.size} reps. See each rep for tracking details.")
+        }
         val relevantNotes = allAdjNotes.filter { note ->
             note.lowercase(Locale.US).startsWith(name.lowercase(Locale.US))
         }
@@ -264,7 +269,7 @@ object WorkoutAnalyzer {
                         items = r.items.map {
                             it.copy(value = null, score = null, passed = null, fix = null)
                         },
-                        score = null, topFix = null, topItem = null
+                        score = null, topFix = null, topItem = null, trackingNote = null
                     )
                 }
                 summary = SetSummary(
@@ -334,7 +339,7 @@ object WorkoutAnalyzer {
             }
         }
 
-        return WorkoutResult(
+        val result = WorkoutResult(
             exercise = name,
             label = preset.label,
             view = view,
@@ -356,32 +361,28 @@ object WorkoutAnalyzer {
                 ?.takeIf { it != effectiveScope },
             selectedView = declaredView
         )
+        return BackOutline.attach(result)
     }
 
-    private fun jointVisibility(tr: PoseTrack, side: String, view: String, minConf: Double): Map<String, Double> {
-        val names = listOf("nose", "sho", "elb", "wri", "hip", "knee", "ank")
-        if (tr.size == 0) return names.associateWith { 0.0 }
-        val out = HashMap<String, Double>()
-        for (name in names) {
-            var ok = 0
-            for (t in 0 until tr.size) {
-                val visible = if (name == "nose") {
-                    tr.conf[t][KP.NOSE] >= minConf && tr.x[t][KP.NOSE].isFinite() && tr.y[t][KP.NOSE].isFinite()
-                } else if (view == "front") {
-                    val l = KP.sideJoint("l", name)
-                    val r = KP.sideJoint("r", name)
-                    minOf(tr.conf[t][l], tr.conf[t][r]) >= minConf &&
-                        tr.x[t][l].isFinite() && tr.x[t][r].isFinite()
-                } else {
-                    val j = KP.sideJoint(side, name)
-                    tr.conf[t][j] >= minConf && tr.x[t][j].isFinite() && tr.y[t][j].isFinite()
-                }
-                if (visible) ok++
-            }
-            out[name] = ok.toDouble() / tr.size
-        }
-        return out
+    private fun jointLabel(name: String): String = when (name) {
+        "sho" -> "shoulder"
+        "elb" -> "elbow"
+        "wri" -> "wrist"
+        "ank" -> "ankle"
+        else -> name
     }
+
+    private fun jointVisibility(
+        tr: PoseTrack, side: String, view: String, minConf: Double
+    ): Map<String, BooleanArray> =
+        listOf("nose", "sho", "elb", "wri", "hip", "knee", "ank").associateWith { name ->
+            val primary = KP.sideJoint(side, name)
+            val other = KP.sideJoint(if (side == "l") "r" else "l", name)
+            BooleanArray(tr.size) { t ->
+                tr.observed(t, primary, minConf) &&
+                    (view != CameraViews.FRONT || tr.observed(t, other, minConf))
+            }
+        }
 
     private fun buildSeries(tr: PoseTrack, calib: Calibration, side: String, jointName: String, baseS: Double = 0.5, use3d: Boolean = false): Series {
         val c = calib.cmPerPx
@@ -650,6 +651,7 @@ object WorkoutAnalyzer {
             .replace("{v0}", String.format(Locale.US, "%.0f", v))
             .replace("{v1}", String.format(Locale.US, "%.1f", v))
             .replace("{v2}", String.format(Locale.US, "%.2f", v))
+            .replace("{gap0}", String.format(Locale.US, "%.0f", abs(spec.good - v)))
             .replace("{d0}", String.format(Locale.US, "%.0f", d))
             .replace("{good0}", String.format(Locale.US, "%.0f", spec.good))
             .replace("{good1}", String.format(Locale.US, "%.1f", spec.good))
@@ -671,7 +673,11 @@ object WorkoutAnalyzer {
                 continue
             }
             val passed = sc >= PASS
-            rows.add(ScoredItem(spec.id, spec.label, spec.at, v, sc, passed, spec.weight, if (passed) null else fixText(spec, v!!)))
+            rows.add(ScoredItem(
+                spec.id, spec.label, spec.at, v, sc, passed, spec.weight,
+                if (passed) null else fixText(spec, v!!),
+                belowRange = spec.kind == "range" && v!! < spec.range!![1]
+            ))
             num += spec.weight * sc
             den += spec.weight
         }
@@ -682,29 +688,42 @@ object WorkoutAnalyzer {
         val score = if (den > 0 && totalWeight > 0 && den >= 0.5 * totalWeight) {
             (100.0 * num / den).roundToInt()
         } else null
-        val top = rows.filter { it.passed == false }.maxByOrNull { it.weight * (1.0 - (it.score ?: 0.0)) }
+        if (score == null) {
+            return ScoredRep(
+                rep, metrics, rows.map { it.copy(score = null, passed = null, fix = null) },
+                null, null, null, "Too few checks were measurable to assess this rep."
+            )
+        }
+        val top = rows.filter { it.passed == false && it.weight > 0 }.maxByOrNull { it.weight * (1.0 - (it.score ?: 0.0)) }
         return ScoredRep(rep, metrics, rows, score, top?.fix, top?.id)
     }
 
     internal fun summarizeSet(scored: List<ScoredRep>): SetSummary {
         if (scored.isEmpty()) return SetSummary(null, null, 0, null, null, null)
         val scores = scored.mapNotNull { it.score }
-        val counts = HashMap<String, Int>()
-        val labels = HashMap<String, String>()
-        val fixes = HashMap<String, String>()
-        for (r in scored) {
-            for (it in r.items) {
-                if (it.passed == false) {
-                    counts[it.id] = (counts[it.id] ?: 0) + 1
-                    labels[it.id] = it.label
-                    fixes.putIfAbsent(it.id, it.fix ?: "")
+        // Rank by points lost over the set. Keep the actual example rep
+        // so the number in a cue can be checked against the recording.
+        data class Miss(val index: Int, val item: ScoredItem, val loss: Double)
+        val measured = mutableMapOf<String, Int>()
+        val misses = ArrayList<Miss>()
+        scored.forEachIndexed { index, rep ->
+            for (item in rep.items) {
+                if (item.passed == null || item.score == null || item.weight <= 0) continue
+                measured[item.id] = (measured[item.id] ?: 0) + 1
+                if (!item.passed && !item.fix.isNullOrBlank()) {
+                    misses.add(Miss(index, item, item.weight * (1.0 - item.score)))
                 }
             }
         }
-        val topEntry = counts.maxByOrNull { it.value }
-        val repeated = if (topEntry != null && topEntry.value >= maxOf(2, ceil(0.5 * scored.size).toInt())) {
-            RepeatedMistake(topEntry.key, labels[topEntry.key]!!, topEntry.value, scored.size, fixes[topEntry.key]!!)
-        } else null
+        val priority = misses.groupBy { it.item.id to it.item.belowRange }.values
+            .maxByOrNull { group -> group.sumOf { it.loss } }.orEmpty()
+        val example = priority.maxByOrNull { it.loss }
+        val repeated = example?.item?.let { item ->
+            val n = measured.getValue(item.id)
+            if (priority.size >= 2 && priority.size * 2 >= n) {
+                RepeatedMistake(item.id, item.label, priority.size, n, item.fix!!)
+            } else null
+        }
         // Indices into the actual rep list (1-based), skipping null-score
         // reps — not positions within the compacted non-null score list.
         val best = scored.indices.filter { scored[it].score != null }
@@ -712,7 +731,6 @@ object WorkoutAnalyzer {
         val worst = scored.indices.filter { scored[it].score != null }
             .minByOrNull { scored[it].score!! }?.plus(1)
         val avg = if (scores.isNotEmpty()) scores.average().roundToInt() else null
-        val fixFirst = repeated?.exampleFix ?: scored.firstNotNullOfOrNull { it.topFix }
         val peakSpeeds = scored.mapNotNull { r ->
             r.metrics["peak_speed_ms"]?.takeIf { it.isFinite() && it > 0.0 }
         }
@@ -722,27 +740,28 @@ object WorkoutAnalyzer {
             (((first - last) / first) * 100.0).coerceIn(-100.0, 100.0)
         } else null
         val scoreTrendDelta = if (scores.size >= 2) scores.last() - scores.first() else null
-        return SetSummary(avg, repeated, scored.size, best, worst, fixFirst, velocityLossPct, scoreTrendDelta)
+        return SetSummary(
+            avg, repeated, scored.size, best, worst, example?.item?.fix,
+            velocityLossPct, scoreTrendDelta, fixFirstRep = example?.index?.plus(1)
+        )
     }
 
     private fun qualityWarnings(
-        tr: PoseTrack, minConf: Double, side: String, view: String,
-        preset: ExercisePreset, nReps: Int, calib: Calibration,
-        visFracs: Map<String, Double>, yawErrDeg: Double
+        view: String, preset: ExercisePreset, nReps: Int, calib: Calibration,
+        visible: Map<String, BooleanArray>, requiredVisible: BooleanArray, yawErrDeg: Double
     ): List<String> {
         val warnings = ArrayList<String>()
-        val missingReq = preset.requiredJoints.filter { (visFracs[it] ?: 0.0) < JOINT_VISIBLE_MIN_FRAC }
+        val missingReq = preset.requiredJoints.filter { name ->
+            val frames = visible.getValue(name)
+            frames.isEmpty() || frames.count { it } < JOINT_VISIBLE_MIN_FRAC * frames.size
+        }
         if (missingReq.isNotEmpty()) {
-            warnings.add("Required joint(s) missing for ${preset.label.lowercase()}: ${missingReq.joinToString(", ")}. Step back or re-angle the camera.")
+            val joints = missingReq.joinToString(", ", transform = ::jointLabel)
+            warnings.add("Required joints were often out of view ($joints). Step back or adjust the camera angle.")
         }
 
-        val reqIds = preset.requiredJoints.map { KP.sideJoint(side, it) }
-        if (reqIds.isNotEmpty() && tr.size > 0) {
-            var goodCount = 0
-            for (t in 0 until tr.size) {
-                if (tr.valid[t] && reqIds.all { tr.conf[t][it] >= minConf }) goodCount++
-            }
-            val frac = goodCount.toDouble() / tr.size
+        if (requiredVisible.isNotEmpty()) {
+            val frac = requiredVisible.count { it }.toDouble() / requiredVisible.size
             if (frac < 0.9) {
                 warnings.add("Tracking was unreliable on ${((1.0 - frac) * 100).roundToInt()}% of frames.")
             }

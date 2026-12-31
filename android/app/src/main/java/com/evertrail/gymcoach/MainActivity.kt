@@ -44,6 +44,7 @@ import com.evertrail.gymcoach.data.catalog.ExerciseCatalog
 import com.evertrail.gymcoach.domain.LoggingMath
 import com.evertrail.gymcoach.domain.NextTarget
 import com.evertrail.gymcoach.reference.ExerciseCapabilities
+import com.evertrail.gymcoach.reference.BundledStandards
 import com.evertrail.gymcoach.reference.StandardGate
 import com.evertrail.gymcoach.trainer.AnalysisTypes
 import com.evertrail.gymcoach.ui.screens.ExerciseRecordRow
@@ -357,6 +358,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
 
     // Video analysis state
     var lastVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var lastVideoSelection by remember { mutableStateOf<PendingVideoSelection?>(null) }
     var analyzing by remember { mutableStateOf(false) }
     var analyzeStatus by remember { mutableStateOf("") }
     var analyzeProgress by remember { mutableFloatStateOf(0f) }
@@ -428,14 +430,15 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
             }
         }
         val id = nextRecordId++
-        recentSets.add(0, AnalyzedSetRecord(id = id, output = out, sourceLabel = sourceLabel))
+        val slug = resolvedExerciseId?.takeIf { id -> ExerciseCatalog.seedEntities(0L).any { it.slug == id } }
+        recentSets.add(0, AnalyzedSetRecord(id = id, output = out, sourceLabel = sourceLabel, catalogSlug = slug))
         while (recentSets.size > 10) {
             recentSets.removeAt(recentSets.lastIndex)
         }
         for (i in 5 until recentSets.size) {
             val old = recentSets[i]
-            if (old.id != activeAnalysisId && old.output.snapshots.isNotEmpty()) {
-                recentSets[i] = old.copy(output = old.output.copy(snapshots = emptyList()))
+            if (old.id != activeAnalysisId && (old.output.snapshots.isNotEmpty() || old.output.recording != null)) {
+                recentSets[i] = old.copy(output = old.output.copy(snapshots = emptyList(), recording = null))
             }
         }
         benchmarkHistory.add(
@@ -458,6 +461,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
         selection: PendingVideoSelection? = null
     ) {
         lastVideoUri = uri
+        lastVideoSelection = selection
         val h = heightText.toDoubleOrNull() ?: 178.0
         analyzing = true
         analyzeError = null
@@ -487,10 +491,8 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                         onProgress = onProgress
                     )
                 } else {
-                    // Setup selections drive the run. The catalog row
-                    // decides the route: trainer preset -> analyzer
-                    // with declared view + scope; no preset -> the
-                    // linked standard's per-view record comparison.
+                    // Personal review uses the exact catalog lift independent of
+                    // preset or reference availability.
                     val catalog = libraryState.allExercises
                         .firstOrNull { it.id == selection.exerciseId }
                         ?: ExerciseCatalog.seedEntities(0L)
@@ -499,17 +501,21 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             "That exercise is no longer in the library. " +
                                 "Pick another exercise to analyze this video."
                         )
-                    val preset = catalog.formPresetKey?.takeIf { it.isNotBlank() }
+                    val preset = if (selection.analysisType == AnalysisTypes.REVIEW) catalog.slug
+                        else catalog.formPresetKey?.takeIf { it.isNotBlank() }
                     if (preset != null) {
                         // Full form check is gate-A only; the setup
                         // screen already withholds it otherwise, and
                         // this keeps that promise if selections ever
                         // arrive from another entry point.
-                        val gate = ExerciseCapabilities
-                            .BEST_GATE_BY_CATALOG_SLUG[catalog.slug]
                         val downgradeFull =
                             selection.analysisType == AnalysisTypes.FULL &&
-                                gate != StandardGate.A_CUE_READY
+                                withContext(Dispatchers.IO) {
+                                    BundledStandards.load(context).none {
+                                        it.catalogSlug == catalog.slug && it.cameraView == selection.view &&
+                                            it.gate == StandardGate.A_CUE_READY
+                                    }
+                                }
                         VideoBenchmarkRunner.run(
                             context = context,
                             videoUri = uri,
@@ -530,10 +536,7 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             },
                             requestedAnalysisType = selection.analysisType,
                             scopeNote = if (downgradeFull) {
-                                "Full form check needs a gate-A reference; " +
-                                    "${catalog.name} does not have one, so this " +
-                                    "run was scoped to range and tempo only — " +
-                                    "no full form score or cue."
+                                "Full form needs an A reference for this camera view. Showing range and tempo only."
                             } else {
                                 null
                             },
@@ -1669,7 +1672,10 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                                         settings.units
                                     )
                             },
-                            onSelectExercise = { viewModel.setExercise(it) },
+                            onSelectExercise = {
+                                lastVideoSelection = null
+                                viewModel.setExercise(it)
+                            },
                             onStartLiveCoaching = { selectedTab = AppTab.LIVE },
                             onOpenProfile = { showProfile = true },
                             // Analyze a video goes through the setup
@@ -1678,7 +1684,9 @@ fun GymCoachApp(viewModel: GymCoachViewModel = viewModel()) {
                             onAnalyzeVideo = { showVideoSetup = true },
                             hasLastVideo = lastVideoUri != null,
                             onOpenLibrary = { showLibrary = true },
-                            onRerunLastVideo = { lastVideoUri?.let { runVideoAnalysis(it) } },
+                            onRerunLastVideo = {
+                                lastVideoUri?.let { runVideoAnalysis(it, selection = lastVideoSelection) }
+                            },
                             onOpenBodyScan = { showBodyScan = true },
                             onOpenSet = { id -> activeAnalysisId = id },
                             onOpenCustom = { selectedTab = AppTab.CUSTOM },

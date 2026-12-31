@@ -55,7 +55,8 @@ enum class AnalysisQuality(val label: String, val maxDimension: Int, val maxFps:
  * is part of the result, not just the request: a [RANGE_TEMPO] or
  * [COUNT_REPS] result must never carry a full form score or form cue,
  * in the UI model or in the JSON sent to the AI coach. Null scope =
- * legacy/auto-detect run with no user selection (unchanged behavior).
+ * legacy/auto-detect run with no user selection. [REVIEW] compares
+ * observations within the set without a score, fault or grading standard.
  *
  * [FULL] is only offered where the exercise's audit gate is A
  * (cue-ready); callers downgrade it before/at analysis when the
@@ -66,12 +67,14 @@ object AnalysisTypes {
     const val FULL = "full"
     const val RANGE_TEMPO = "range_tempo"
     const val COUNT_REPS = "count_reps"
+    const val REVIEW = "rep_review"
 
     /** Normalized scope, or null for legacy/unknown (no scoping). */
     fun normalize(value: String?): String? = when (value?.trim()?.lowercase()) {
         FULL -> FULL
         RANGE_TEMPO -> RANGE_TEMPO
         COUNT_REPS -> COUNT_REPS
+        REVIEW -> REVIEW
         else -> null
     }
 }
@@ -99,10 +102,20 @@ class PoseTrack(
     val valid: BooleanArray,         // [T]
     val wx: Array<DoubleArray>? = null, // [T][17] optional 3D world x (meters)
     val wy: Array<DoubleArray>? = null, // [T][17] optional 3D world y (meters)
-    val wz: Array<DoubleArray>? = null  // [T][17] optional 3D world z (meters)
+    val wz: Array<DoubleArray>? = null, // [T][17] optional 3D world z (meters)
+    /** Unsmoothable silhouette samples, in percent of torso length. Missing samples stay missing. */
+    val backOutlinePct: DoubleArray? = null
 ) {
     val size: Int get() = x.size
     val has3d: Boolean get() = wx != null && wy != null && wz != null
+
+    /** A pose model can predict coordinates outside the original camera frame. */
+    internal fun observed(t: Int, joint: Int, minConf: Double): Boolean {
+        val px = x[t][joint]
+        val py = y[t][joint]
+        return valid[t] && conf[t][joint].isFinite() && conf[t][joint] >= minConf &&
+            px >= 0 && px < meta.width && py >= 0 && py < meta.height
+    }
 }
 
 data class Calibration(
@@ -168,7 +181,9 @@ data class ScoredItem(
     val score: Double?,
     val passed: Boolean?,
     val weight: Double,
-    val fix: String?
+    val fix: String?,
+    /** Opposite sides of a range need different coaching cues. */
+    val belowRange: Boolean = false
 )
 
 data class ScoredRep(
@@ -177,7 +192,8 @@ data class ScoredRep(
     val items: List<ScoredItem>,
     val score: Int?,
     val topFix: String?,
-    val topItem: String?
+    val topItem: String?,
+    val trackingNote: String? = null
 )
 
 data class RepeatedMistake(
@@ -196,8 +212,13 @@ data class SetSummary(
     val worstRep: Int?,
     val fixFirst: String?,
     val velocityLossPct: Double? = null,
-    val scoreTrendDelta: Int? = null
+    val scoreTrendDelta: Int? = null,
+    /** One-based index of the rep whose measurement appears in fixFirst. */
+    val fixFirstRep: Int? = null
 )
+
+/** Descriptive feedback kept separate from the graded checklist. */
+data class CoachingObservation(val id: String, val title: String, val text: String, val rep: Int? = null)
 
 data class WorkoutResult(
     val exercise: String,
@@ -229,7 +250,8 @@ data class WorkoutResult(
     /** Bundled standard record used, for standards-comparison runs. */
     val standardId: String? = null,
     /** Audit gate letter ("A"/"B"/"C") of [standardId], when used. */
-    val standardGate: String? = null
+    val standardGate: String? = null,
+    val observations: List<CoachingObservation> = emptyList()
 ) {
     /** Compact ~2-5 KB JSON ready to send to an LLM, matching engine/trainer/run.py to_json(). */
     fun toJson(): JSONObject {
@@ -248,6 +270,7 @@ data class WorkoutResult(
             put("best_rep", summary.bestRep ?: JSONObject.NULL)
             put("worst_rep", summary.worstRep ?: JSONObject.NULL)
             put("fix_first", summary.fixFirst ?: JSONObject.NULL)
+            put("fix_first_rep", summary.fixFirstRep ?: JSONObject.NULL)
             put("velocity_loss_pct", clean(summary.velocityLossPct))
             put("score_trend_delta", summary.scoreTrendDelta ?: JSONObject.NULL)
             if (summary.repeated != null) {
@@ -283,6 +306,7 @@ data class WorkoutResult(
                 put("end_s", ((r.rep.t1 / fps) * 100.0).roundToInt() / 100.0)
                 put("score", r.score ?: JSONObject.NULL)
                 put("top_fix", r.topFix ?: JSONObject.NULL)
+                r.trackingNote?.let { put("tracking_note", it) }
                 put("metrics", mObj)
                 put("checklist", chkArr)
             })
@@ -319,6 +343,12 @@ data class WorkoutResult(
             put("set", setObj)
             put("reps", repsArr)
             put("not_measured", nmArr)
+            if (observations.isNotEmpty()) put("observations", JSONArray().apply {
+                observations.forEach { o ->
+                    put(JSONObject().put("id", o.id).put("title", o.title).put("text", o.text)
+                        .put("rep", o.rep ?: JSONObject.NULL))
+                }
+            })
             put("warnings", warnArr)
         }
     }

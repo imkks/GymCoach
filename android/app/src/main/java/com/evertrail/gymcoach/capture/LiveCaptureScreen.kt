@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.evertrail.gymcoach.pose.AccelMode
 import com.evertrail.gymcoach.pose.BackendKind
 import com.evertrail.gymcoach.pose.MediaPipePoseBackend
+import com.evertrail.gymcoach.trainer.BackOutline
 import com.evertrail.gymcoach.pose.ModelDownloader
 import com.evertrail.gymcoach.pose.PoseBackend
 import com.evertrail.gymcoach.pose.PoseFrame
@@ -319,7 +320,8 @@ fun LiveCaptureScreen(
         ttsRef.value?.speak(text, if (force) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "gym_tts_$now")
     }
 
-    LaunchedEffect(backendKind, accelMode) {
+    val collectOutline = BackOutline.supports(effectiveExercise)
+    LaunchedEffect(backendKind, accelMode, collectOutline) {
         backendReady = false
         errorMsg = null
         withContext(analysisDispatcher) {
@@ -331,7 +333,7 @@ fun LiveCaptureScreen(
             val accelName = withContext(analysisDispatcher) {
                 val be = when (backendKind) {
                     BackendKind.MEDIAPIPE_FULL, BackendKind.MEDIAPIPE_HEAVY ->
-                        MediaPipePoseBackend(context, file, accelMode)
+                        MediaPipePoseBackend(context, file, accelMode, collectBackOutline = collectOutline)
                     BackendKind.RTMPOSE_S ->
                         RtmPoseOnnxBackend(file, accelMode)
                 }

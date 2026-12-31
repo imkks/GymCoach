@@ -1,5 +1,6 @@
 package com.evertrail.gymcoach.llm
 
+import com.evertrail.gymcoach.trainer.AnalysisTypes
 import org.json.JSONObject
 import kotlin.math.abs
 
@@ -150,6 +151,10 @@ object CoachValidator {
     fun validate(report: CoachReport, workoutJson: JSONObject): List<String> {
         val problems = ArrayList<String>()
         val pool = collectMeasuredNumbers(workoutJson)
+        val scope = workoutJson.optString("analysis_type")
+        if ((scope == AnalysisTypes.REVIEW || scope == AnalysisTypes.COUNT_REPS) && report.fixes.isNotEmpty()) {
+            problems.add("This analysis does not support form fixes.")
+        }
         if (report.fixes.size > 3) {
             problems.add("more than three fixes (${report.fixes.size})")
         }
@@ -224,7 +229,7 @@ object CoachValidator {
 
     fun fallbackReport(workoutJson: JSONObject): CoachReport {
         val s = workoutJson.optJSONObject("set")
-        val score = if (s != null && !s.isNull("score")) s.optInt("score").toString() else "--"
+        val score = if (s != null && !s.isNull("score")) s.optInt("score") else null
         val nReps = s?.optInt("n_reps") ?: 0
         val fixFirst = if (s != null && !s.isNull("fix_first")) s.optString("fix_first") else ""
         val nm = workoutJson.optJSONArray("not_measured")
@@ -235,8 +240,13 @@ object CoachValidator {
         val fixes = if (fixFirst.isNotBlank()) {
             listOf(CoachFix("Main fix", "", fixFirst, "", emptyList()))
         } else emptyList()
+        val observations = workoutJson.optJSONArray("observations")
+        val details = (0 until (observations?.length() ?: 0)).mapNotNull {
+            observations?.optJSONObject(it)?.optString("text")
+        }
+        val summary = if (score == null) "$nReps reps counted." else "Set score $score/100 over $nReps reps."
         return CoachReport(
-            summary = "Set score $score/100 over $nReps reps.",
+            summary = (listOf(summary) + details).joinToString(" "),
             fixes = fixes,
             goodNews = "",
             notMeasuredNote = nmNote,

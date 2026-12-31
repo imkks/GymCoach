@@ -29,6 +29,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -46,7 +48,14 @@ import androidx.compose.ui.unit.dp
 import com.evertrail.gymcoach.data.ExerciseEntity
 import com.evertrail.gymcoach.data.catalog.ExerciseCatalog
 import com.evertrail.gymcoach.reference.ExerciseCapabilities
+import com.evertrail.gymcoach.reference.BundledStandard
+import com.evertrail.gymcoach.reference.BundledStandards
+import com.evertrail.gymcoach.reference.fullCheckExplanation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.trainer.PersonalReview
 import com.evertrail.gymcoach.ui.components.GymGroupedCard
 import com.evertrail.gymcoach.ui.components.GymIconChip
 import com.evertrail.gymcoach.ui.components.GymIconCircleButton
@@ -61,10 +70,9 @@ import com.evertrail.gymcoach.ui.theme.GymTokens
  * - exerciseId: catalog exercise id (slug), e.g. "barbell-back-squat".
  * - view: [VIDEO_VIEW_SIDE] / [VIDEO_VIEW_FRONT] / [VIDEO_VIEW_DIAGONAL].
  * - analysisType: [VIDEO_ANALYSIS_FULL] / [VIDEO_ANALYSIS_RANGE_TEMPO] /
- *   [VIDEO_ANALYSIS_COUNT_REPS].
+ *   [VIDEO_ANALYSIS_COUNT_REPS] / [AnalysisTypes.REVIEW].
  *
- * Pipeline hook (coordinator): `VideoBenchmarkRunner.run` currently takes
- * only a trainer preset key or "auto", so the caller must map exerciseId
+ * Rep review uses the catalog slug. For other scopes map exerciseId
  * to its catalog `formPresetKey` (squat + front view -> "squat_front")
  * and, for catalog exercises without a preset, route range/count analysis
  * through the standards comparison (DtwAligner / StandardRepCounter).
@@ -91,6 +99,11 @@ private val ANALYSIS_OPTIONS = listOf(
         "Score and fix-first cue"
     ),
     AnalysisOption(
+        AnalysisTypes.REVIEW,
+        "Compare my reps",
+        "Compare movement and timing within this set, without a score."
+    ),
+    AnalysisOption(
         VIDEO_ANALYSIS_RANGE_TEMPO,
         "Range and tempo",
         "Depth and pacing only"
@@ -112,7 +125,9 @@ private val ANALYSIS_OPTIONS = listOf(
  */
 internal fun videoAnalysisUnavailableReason(
     exercise: ExerciseEntity?,
-    analysisType: String
+    analysisType: String,
+    view: String? = null,
+    standards: List<BundledStandard> = emptyList()
 ): String? {
     if (exercise == null) {
         return if (analysisType == VIDEO_ANALYSIS_FULL) {
@@ -123,7 +138,17 @@ internal fun videoAnalysisUnavailableReason(
     }
     val gate = ExerciseCapabilities.BEST_GATE_BY_CATALOG_SLUG[exercise.slug]
     val hasPreset = !exercise.formPresetKey.isNullOrBlank()
+    if (analysisType == VIDEO_ANALYSIS_FULL && view != null) {
+        val available = standards.filter { it.catalogSlug == exercise.slug }
+        val record = available.firstOrNull { it.cameraView == view }
+        if (record?.gate == StandardGate.A_CUE_READY) return null
+        val fullViews = available.filter { it.gate == StandardGate.A_CUE_READY }.map { it.cameraView }
+        val reason = record?.fullCheckExplanation() ?: "No full reference for the $view view."
+        return reason + if (fullViews.isEmpty()) "" else " For a full check, film from the ${fullViews.joinToString(" or ")}."
+    }
     return when (analysisType) {
+        AnalysisTypes.REVIEW -> if (PersonalReview.movement(exercise.slug) != null) null
+            else "Rep comparison is unavailable for this exercise."
         VIDEO_ANALYSIS_FULL -> when (gate) {
             StandardGate.A_CUE_READY -> null
             StandardGate.B_LIMITED ->
@@ -162,6 +187,12 @@ fun VideoAnalysisSetupScreen(
     autoDetectFailed: Boolean = false
 ) {
     val catalog = remember { ExerciseCatalog.seedEntities(0L) }
+    val context = LocalContext.current.applicationContext
+    val standards by produceState<List<BundledStandard>>(emptyList(), context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { BundledStandards.load(context) }.getOrDefault(emptyList())
+        }
+    }
     // Plain remember: each open starts fresh instead of resurrecting
     // a previous video's exercise/view/type/query.
     var query by remember { mutableStateOf("") }
@@ -188,7 +219,7 @@ fun VideoAnalysisSetupScreen(
         filtered.chunked(EXERCISE_CHUNK_SIZE)
     }
     val analyzeEnabled = selectedExercise != null &&
-        videoAnalysisUnavailableReason(selectedExercise, analysisType) == null
+        videoAnalysisUnavailableReason(selectedExercise, analysisType, view, standards) == null
 
     Column(
         modifier = modifier
@@ -389,9 +420,9 @@ fun VideoAnalysisSetupScreen(
                                 // Keep the chosen analysis honest for the
                                 // new exercise: fall back to the strongest
                                 // type its gate actually supports.
-                                if (videoAnalysisUnavailableReason(exercise, analysisType) != null) {
+                                if (videoAnalysisUnavailableReason(exercise, analysisType, view, standards) != null) {
                                     analysisType = ANALYSIS_OPTIONS.firstOrNull {
-                                        videoAnalysisUnavailableReason(exercise, it.type) == null
+                                        videoAnalysisUnavailableReason(exercise, it.type, view, standards) == null
                                     }?.type ?: VIDEO_ANALYSIS_COUNT_REPS
                                 }
                             }
@@ -417,7 +448,9 @@ fun VideoAnalysisSetupScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = capability.label,
+                                text = if (PersonalReview.movement(exercise.slug) != null &&
+                                    exercise.slug in ExerciseCapabilities.BEST_GATE_BY_CATALOG_SLUG)
+                                    "${capability.label} · Rep comparison" else capability.label,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = GymColors.Muted,
                                 maxLines = 1,
@@ -500,9 +533,16 @@ fun VideoAnalysisSetupScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = GymColors.OnSurfaceVariant
                     )
+                    Text(
+                        text = "A, B and C rate the reference footage for each view. You can save coaching data from any result.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GymColors.OnSurfaceVariant
+                    )
                     GymGroupedCard {
-                    ANALYSIS_OPTIONS.forEachIndexed { index, option ->
-                        val reason = videoAnalysisUnavailableReason(selectedExercise, option.type)
+                    ANALYSIS_OPTIONS.filter {
+                        it.type != AnalysisTypes.REVIEW || PersonalReview.movement(selectedExercise?.slug) != null
+                    }.forEachIndexed { index, option ->
+                        val reason = videoAnalysisUnavailableReason(selectedExercise, option.type, view, standards)
                         val enabled = reason == null
                         val isSelected = analysisType == option.type
                         if (index > 0) {
@@ -561,7 +601,11 @@ fun VideoAnalysisSetupScreen(
                                     else GymColors.Muted
                                 )
                                 Text(
-                                    text = reason ?: option.subtitle,
+                                    text = if (option.type == VIDEO_ANALYSIS_FULL && reason == null)
+                                        "A · This view supports a score and a priority cue."
+                                    else if (option.type == AnalysisTypes.REVIEW && selectedExercise != null)
+                                        option.subtitle + " " + PersonalReview.setupTip(selectedExercise.slug)
+                                    else reason ?: option.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = GymColors.Muted
                                 )
@@ -597,8 +641,9 @@ fun VideoAnalysisSetupScreen(
                     }
                     if (selectedExercise != null && !analyzeEnabled) {
                         Text(
-                            text = "Camera analysis isn't available for ${selectedExercise.name} yet. " +
-                                "Pick another exercise, or log the set instead.",
+                            text = if (analysisType == VIDEO_ANALYSIS_FULL)
+                                "Select an available analysis or change the camera view to match your video."
+                            else "Choose an available analysis or another exercise.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp)

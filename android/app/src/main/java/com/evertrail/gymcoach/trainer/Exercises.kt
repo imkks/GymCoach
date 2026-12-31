@@ -31,15 +31,15 @@ object Exercises {
 
     val SQUAT = listOf(
         CheckSpec("depth", "Depth", "hip_below_knee_cm", "ge", "mid", 2.0, good = 0.0, bad = -10.0,
-            fix = "Go deeper: hips {v0} cm vs knees, aim for 0 or below"),
+            fix = "Your hips stopped about {gap0} cm short of the depth target. Aim for a little more depth."),
         CheckSpec("torso", "Torso angle", "lean_max_deg", "le", "mid", 1.5, good = 45.0, bad = 70.0,
             fix = "Keep your chest up: torso leaned {v0} deg, keep it under {good0}"),
         CheckSpec("knee_bend", "Knee bend", "knee_min_deg", "le", "mid", 1.0, good = 100.0, bad = 140.0,
             fix = "Bend your knees more: {v0} deg at the bottom, aim for {good0}"),
         CheckSpec("lockout", "Full lockout", "knee_max_deg", "ge", "end", 1.0, good = 165.0, bad = 145.0,
             fix = "Stand all the way up at the top: knees at {v0} deg, aim for {good0}+"),
-        CheckSpec("heels_planted", "Heels planted", "heel_rise_cm", "le", "mid", 1.0, good = 2.5, bad = 7.0,
-            fix = "Keep your heels planted: they rose {v1} cm, keep under {good1}"),
+        CheckSpec("heels_planted", "Ankle rise", "heel_rise_cm", "le", "mid", 1.0, good = 2.5, bad = 7.0,
+            fix = "Your ankle rose about {v1} cm. Check whether your heels stay planted."),
         CheckSpec("descent", "Controlled descent", "lower_s", "ge", "mid", 1.0, good = 1.5, bad = 0.6,
             fix = "Lower slower: {v1} s down, aim for {good1} s"),
         CheckSpec("ascent", "Ascent time", "lift_s", "range", "end", 0.5, range = doubleArrayOf(0.3, 0.6, 2.5, 4.0),
@@ -55,7 +55,7 @@ object Exercises {
         CheckSpec("level_shoulders", "Shoulders level", "sho_tilt_max_deg", "le", "mid", 1.0, good = 4.0, bad = 10.0,
             fix = "Keep your shoulders level: they tilted {v0} deg, keep it under {good0}"),
         CheckSpec("depth", "Depth", "hip_below_knee_cm", "ge", "mid", 1.5, good = -3.0, bad = -15.0,
-            fix = "Go deeper: hips {v0} cm vs knees, aim for {good0} or below"),
+            fix = "Your hips stopped about {gap0} cm short of the depth target. Aim for a little more depth."),
         CheckSpec("descent", "Controlled descent", "lower_s", "ge", "mid", 1.0, good = 1.5, bad = 0.6,
             fix = "Lower slower: {v1} s down, aim for {good1} s")
     )
@@ -101,8 +101,8 @@ object Exercises {
             fix = "Your hips shot up {v2} s before your shoulders: push the floor away, keep it under {good2} s"),
         CheckSpec("straight_arms", "Arms stay straight", "elbow_min_deg", "ge", "end", 1.0, good = 165.0, bad = 140.0,
             fix = "Keep your arms straight: elbows bent to {v0} deg, aim for {good0}+"),
-        CheckSpec("bar_close", "Bar close to the legs", "bar_ankle_dx_cm", "le", "end", 1.5, good = 12.0, bad = 25.0,
-            fix = "Keep the bar closer to your legs: it drifted {v0} cm from your feet, keep it under {good0}"),
+        CheckSpec("bar_close", "Wrist distance from ankles", "bar_ankle_dx_cm", "le", "end", 1.5, good = 12.0, bad = 25.0,
+            fix = "Your wrist moved about {v0} cm from the ankle line. Check how close the bar stays to your legs."),
         CheckSpec("lift_time", "Lift time", "lift_s", "range", "mid", 0.5, range = doubleArrayOf(0.4, 0.8, 3.0, 5.0),
             fixLo = "Lift under control: {v1} s up, aim for {lo1} to {hi1}",
             fixHi = "Lift a bit faster: {v1} s up, aim for {lo1} to {hi1}"),
@@ -129,8 +129,8 @@ object Exercises {
     val PULLUP = listOf(
         CheckSpec("dead_hang", "Full hang at the bottom", "elbow_max_deg", "ge", "start", 1.0, good = 165.0, bad = 140.0,
             fix = "Hang with straight arms at the bottom: {v0} deg, aim for {good0}+"),
-        CheckSpec("chin_over", "Chin over the bar", "nose_above_wrist_cm", "ge", "mid", 2.0, good = 0.0, bad = -15.0,
-            fix = "Pull higher: your nose got to {v0} cm vs your hands, aim for 0 or above"),
+        CheckSpec("chin_over", "Nose height relative to wrists", "nose_above_wrist_cm", "ge", "mid", 2.0, good = 0.0, bad = -15.0,
+            fix = "Aim for a higher pull. Your nose stopped about {gap0} cm short of the target height."),
         CheckSpec("no_kip", "No kipping", "hip_move_cm", "le", "end", 1.5, good = 10.0, bad = 25.0,
             fix = "Stop swinging: hips moved {v0} cm, keep it under {good0}"),
         CheckSpec("no_swing", "Body stays vertical", "lean_change_max_deg", "le", "end", 1.0, good = 8.0, bad = 20.0,
@@ -144,7 +144,7 @@ object Exercises {
 
     val LUNGE = listOf(
         CheckSpec("depth", "Depth", "knee_min_any_deg", "le", "mid", 2.0, good = 100.0, bad = 130.0,
-            fix = "Go lower: front knee at {v0} deg, aim for {good0} or less"),
+            fix = "Your most bent knee reached {v0}°. Aim for {good0}° or less at the bottom."),
         CheckSpec("upright", "Upright torso", "lean_max_deg", "le", "mid", 1.5, good = 20.0, bad = 40.0,
             fix = "Stay tall: torso leaned {v0} deg, keep it under {good0}"),
         CheckSpec("steady", "Steady, no lurching", "hip_move_cm", "le", "end", 1.0, good = 10.0, bad = 25.0,

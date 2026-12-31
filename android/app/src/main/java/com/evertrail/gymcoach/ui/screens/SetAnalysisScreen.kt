@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evertrail.gymcoach.BuildConfig
 import com.evertrail.gymcoach.llm.LlmCoachResponse
+import com.evertrail.gymcoach.trainer.AnalysisTypes
+import com.evertrail.gymcoach.trainer.Rep
 import com.evertrail.gymcoach.ui.components.*
 import com.evertrail.gymcoach.ui.models.AnalyzedSetRecord
 import com.evertrail.gymcoach.ui.theme.GymColors
@@ -49,7 +51,11 @@ import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymMotion
 import com.evertrail.gymcoach.ui.theme.tabular
 import java.util.Locale
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private fun Rep.timeRange(fps: Double): String =
+    String.format(Locale.US, "%.1f–%.1f s", t0 / fps, t1 / fps)
 
 /**
  * Score count-up 0 -> [score] over ~700ms ease-out, keyed by [key] so
@@ -148,9 +154,13 @@ fun SetAnalysisScreen(
     val context = LocalContext.current
     val out = record.output
     val r = out.result
+    val countOnly = r.analysisType == AnalysisTypes.COUNT_REPS
+    val review = r.analysisType == AnalysisTypes.REVIEW
     val llmResp: LlmCoachResponse? = record.llmResp
     val gate = rememberCoachGate(r.exercise)
     var snapIndex by remember(record.id) { mutableIntStateOf(0) }
+    val reportScroll = rememberScrollState()
+    val replayScope = rememberCoroutineScope()
     var expandedRepIdx by remember(record.id) { mutableIntStateOf(-1) }
     var notMeasuredExpanded by rememberSaveable(record.id) { mutableStateOf(false) }
     var detailsExpanded by rememberSaveable(record.id) { mutableStateOf(false) }
@@ -220,7 +230,7 @@ fun SetAnalysisScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(reportScroll)
                 .padding(horizontal = GymTokens.Spacing.ScreenPadding, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -249,9 +259,9 @@ fun SetAnalysisScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CountUpScoreText(r.summary.score, record.id)
+                    if (!review) CountUpScoreText(r.summary.score, record.id)
                     Text(
-                        text = "${coachGateQualifier(gate)} · ${r.reps.size} reps measured",
+                        text = "${r.scopeLabel(gate)} · ${r.reps.size} reps",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant,
                         modifier = Modifier
@@ -271,14 +281,22 @@ fun SetAnalysisScreen(
                     )
                     r.summary.repeated?.let { rep ->
                         Text(
-                            text = "${rep.label} · ${rep.count} of ${rep.nReps} reps",
+                            text = "${rep.label} · ${rep.count} of ${rep.nReps} checked reps",
                             style = MaterialTheme.typography.bodyMedium,
                             color = GymColors.OnWarningContainer
                         )
                     }
-                } else if (r.summary.score != null) {
+                    r.summary.fixFirstRep?.let { index ->
+                        val example = r.reps[index - 1].rep
+                        Text(
+                            text = "Rep $index · ${example.timeRange(r.fps)}",
+                            style = MaterialTheme.typography.bodyMedium.tabular(),
+                            color = GymColors.OnSurfaceVariant
+                        )
+                    }
+                } else {
                     Text(
-                        text = cleanSetText(gate, r.notMeasured.size),
+                        text = r.verdictText(gate),
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold, lineHeight = 34.sp
                         ),
@@ -289,9 +307,40 @@ fun SetAnalysisScreen(
             }
             }
 
+            CoachingDataExport(out.recording, r, out.benchmark, record.catalogSlug)
+            r.observations.forEach { observation ->
+                GymGroupedCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(observation.title, style = MaterialTheme.typography.titleMedium,
+                            color = GymColors.OnSurface)
+                        Text(observation.text, style = MaterialTheme.typography.bodyMedium,
+                            color = GymColors.OnSurfaceVariant)
+                        observation.rep?.let { index ->
+                            r.reps.getOrNull(index - 1)?.let { example ->
+                                Text("Rep $index · ${example.rep.timeRange(r.fps)}",
+                                    style = MaterialTheme.typography.bodySmall.tabular(), color = GymColors.Primary)
+                                Row {
+                                    val rep = example.rep
+                                    listOf(rep.t0 to "Start", rep.tMid to "Turn", rep.t1 to "End").forEach { (frame, label) ->
+                                        val snap = out.snapshots.indexOfFirst { it.frameIndex == frame }
+                                        if (snap >= 0) TextButton(onClick = {
+                                            snapIndex = snap
+                                            replayScope.launch { reportScroll.scrollTo(0) }
+                                        }) { Text(label) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // What was measured: at most three plain-language rows,
             // worst first, averaged over the reps that measured them.
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!review) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "What was measured",
                     style = MaterialTheme.typography.titleMedium,
@@ -311,7 +360,12 @@ fun SetAnalysisScreen(
                 GymGroupedCard {
                 if (measuredRows.isEmpty()) {
                     Text(
-                        text = "No checks could be measured from this angle.",
+                        text = when {
+                            countOnly -> "Only complete rep times are shown."
+                            r.reps.any { rep -> rep.items.any { it.value != null } } ->
+                                "Expand each rep to compare your angles with the reference."
+                            else -> "No checks could be measured from this clip."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = GymColors.OnSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -403,13 +457,18 @@ fun SetAnalysisScreen(
             }
 
             // Not-measured honesty: one quiet line, expandable.
-            if (r.notMeasured.isEmpty()) {
+            if (review) {
+                Text("Angles are estimates from this camera view. Expand each rep for measurements.",
+                    style = MaterialTheme.typography.bodyMedium, color = GymColors.OnSurfaceVariant)
+            } else if (r.notMeasured.isEmpty() && r.observations.none { it.id == "back_unavailable" } && !countOnly) {
                 Text(
-                    text = "All preset checks measured from this angle.",
+                    text = if (r.reps.any { rep -> rep.items.any { it.value == null } }) {
+                        "Some checks were only visible on part of the set."
+                    } else "All checks measured from this angle.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = GymColors.OnSurfaceVariant
                 )
-            } else {
+            } else if (r.notMeasured.isNotEmpty()) {
                 GymGroupedCard {
                     Row(
                         modifier = Modifier
@@ -562,14 +621,14 @@ fun SetAnalysisScreen(
                 AnalysisExpandSection(
                     title = "Rep-by-rep",
                     leading = { GymIconChip(icon = GymIcons.Repeat) },
-                    subtitle = "${r.reps.size} reps · tap a rep for its checks",
+                    subtitle = if (countOnly) "Rep times" else "${r.reps.size} reps · tap a rep for details",
                     expanded = repsExpanded,
                     onToggle = { repsExpanded = !repsExpanded }
                 ) {
                     r.reps.forEachIndexed { idx, rep ->
                         val lift = rep.metrics["lift_s"]
                             ?.let { String.format(Locale.US, "%.1fs", it) } ?: "--"
-                        val lower = rep.metrics["lower_s"]
+                        val lower = rep.metrics[if (review) "return_s" else "lower_s"]
                             ?.let { String.format(Locale.US, "%.1fs", it) } ?: "--"
                         val accent = scoreAccentColor(rep.score)
                         val isExpanded = expandedRepIdx == idx
@@ -582,7 +641,7 @@ fun SetAnalysisScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !countOnly && rep.items.isNotEmpty()) {
                                     expandedRepIdx = if (isExpanded) -1 else idx
                                 }
                                 .semantics {
@@ -605,18 +664,24 @@ fun SetAnalysisScreen(
                                         color = GymColors.OnSurface
                                     )
                                     Text(
-                                        text = "$lift up / $lower down",
+                                        text = rep.rep.timeRange(r.fps) + when {
+                                            lift == "--" && lower == "--" -> ""
+                                            review -> " · $lift lift / $lower return"
+                                            else -> " · $lift up / $lower down"
+                                        },
                                         style = GymMono.XSmall,
                                         color = GymColors.OnSurfaceVariant
                                     )
                                 }
-                                Text(
-                                    text = "${rep.score ?: "--"}",
-                                    style = GymTokens.Type.StatNumberCompact.tabular(),
-                                    color = accent
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
+                                if (rep.score != null) {
+                                    Text(
+                                        text = rep.score.toString(),
+                                        style = GymTokens.Type.StatNumberCompact.tabular(),
+                                        color = accent
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                if (!countOnly && rep.items.isNotEmpty()) Icon(
                                     imageVector = if (isExpanded) {
                                         GymIcons.ChevronUp
                                     } else {
@@ -631,24 +696,28 @@ fun SetAnalysisScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
+                            val checked = rep.items.count { it.passed != null }
                             Text(
-                                text = rep.topFix ?: if (
-                                    gate == com.evertrail.gymcoach.reference.StandardGate.A_CUE_READY &&
-                                    rep.items.none { it.passed == null }
-                                ) {
-                                    "Good rep — all checks passed"
-                                } else {
-                                    "Good rep — no faults flagged in the checks we could measure"
+                                text = rep.trackingNote ?: rep.topFix ?: when {
+                                    countOnly -> "Rep counted"
+                                    review -> "Movement and timing"
+                                    checked > 0 -> "Passed $checked measured checks"
+                                    rep.items.any { it.value != null } -> "Range compared with the reference"
+                                    else -> "Form could not be measured"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (rep.topFix != null) {
-                                    GymColors.OnWarningContainer
-                                } else {
-                                    GymColors.OnSuccessContainer
+                                color = when {
+                                    rep.topFix != null -> GymColors.OnWarningContainer
+                                    checked > 0 -> GymColors.OnSuccessContainer
+                                    else -> GymColors.OnSurfaceVariant
                                 }
                             )
+                            rep.metrics["back_outline_change_pct"]?.let { change ->
+                                Text(String.format(Locale.US, "Back outline shift · %+.1f%% of torso length", change),
+                                    style = MaterialTheme.typography.bodySmall, color = GymColors.OnSurfaceVariant)
+                            }
                             AnimatedVisibility(
-                                visible = isExpanded && rep.items.isNotEmpty(),
+                                visible = isExpanded && !countOnly && rep.items.isNotEmpty(),
                                 enter = fadeIn(tween(GymMotion.SURFACE_ENTER_MS)) + expandVertically(),
                                 exit = fadeOut(tween(GymMotion.SURFACE_EXIT_MS)) + shrinkVertically()
                             ) {
@@ -703,22 +772,20 @@ fun SetAnalysisScreen(
                                             }
                                             val frac = (itemScore ?: 0.0).toFloat()
                                                 .coerceIn(0.04f, 1f)
-                                            Box(
+                                            if (itemScore != null) Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(4.dp)
                                                     .clip(CircleShape)
                                                     .background(GymColors.SurfaceContainerHighest)
                                             ) {
-                                                if (itemScore != null) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth(frac)
-                                                            .fillMaxHeight()
-                                                            .clip(CircleShape)
-                                                            .background(itemColor)
-                                                    )
-                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(frac)
+                                                        .fillMaxHeight()
+                                                        .clip(CircleShape)
+                                                        .background(itemColor)
+                                                )
                                             }
                                         }
                                     }

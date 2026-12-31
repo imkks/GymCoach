@@ -34,7 +34,8 @@ data class PoseFrame(
     val valid: Boolean,
     val wx: DoubleArray? = null,
     val wy: DoubleArray? = null,
-    val wz: DoubleArray? = null
+    val wz: DoubleArray? = null,
+    val backOutlinePct: Double = Double.NaN
 )
 
 interface PoseBackend : AutoCloseable {

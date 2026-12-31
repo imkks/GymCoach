@@ -260,7 +260,7 @@ fun CapabilityBadge(
             GymTokens.Palette.OnVolt,
             GymTokens.Palette.Volt
         )
-        ExerciseCapability.GUIDED_COMPARISON -> Triple(
+        ExerciseCapability.GUIDED_COMPARISON, ExerciseCapability.PERSONAL_REVIEW -> Triple(
             GymTokens.Palette.Raised,
             GymTokens.Palette.OnSurface,
             GymTokens.Palette.Hairline

@@ -55,6 +55,8 @@ import com.evertrail.gymcoach.reference.BundledStandard
 import com.evertrail.gymcoach.reference.BundledStandards
 import com.evertrail.gymcoach.reference.DtwAnalysisResult
 import com.evertrail.gymcoach.reference.StandardGate
+import com.evertrail.gymcoach.reference.fullCheckExplanation
+import com.evertrail.gymcoach.trainer.AnalysisTypes
 import com.evertrail.gymcoach.ui.components.BannerTone
 import com.evertrail.gymcoach.ui.components.EmptyState
 import com.evertrail.gymcoach.ui.components.GymCard
@@ -66,7 +68,6 @@ import com.evertrail.gymcoach.ui.components.SectionHeader
 import com.evertrail.gymcoach.ui.components.StandardGateBadge
 import com.evertrail.gymcoach.ui.components.StatusBanner
 import com.evertrail.gymcoach.ui.components.ZScoreTraitBars
-import com.evertrail.gymcoach.ui.components.plainDescription
 import com.evertrail.gymcoach.ui.theme.GymColors
 import com.evertrail.gymcoach.ui.theme.GymMono
 import com.evertrail.gymcoach.ui.theme.GymTokens
@@ -301,6 +302,10 @@ fun StandardsLibraryScreen(
             )
         }
 
+        Text(
+            "Letters rate the reference for each view. A supports full checks, B compares range and sometimes tempo, and C offers basic range estimates.",
+            style = MaterialTheme.typography.bodySmall, color = GymColors.OnSurfaceVariant
+        )
         when {
             all == null -> {
                 Text(
@@ -466,7 +471,7 @@ private fun StandardDetail(
             )
         }
         Text(
-            text = standard.gate.plainDescription(),
+            text = standard.fullCheckExplanation(),
             style = MaterialTheme.typography.bodyMedium,
             color = GymColors.OnSurfaceVariant
         )
@@ -516,6 +521,17 @@ private fun StandardDetail(
 
         output?.let { out ->
             StandardResult(standard = standard, dtw = out.dtw)
+            val report = remember(out, standard) {
+                val matches = out.dtw.view == standard.cameraView
+                VideoBenchmarkRunner.standardResult(
+                    out.dtw, standard.catalogSlug ?: standard.baseExerciseId, standard.name,
+                    standard, matches, standard.cameraView,
+                    if (standard.gate == StandardGate.A_CUE_READY && matches) AnalysisTypes.FULL
+                    else AnalysisTypes.RANGE_TEMPO,
+                    out.dtw.calibration?.heightCm ?: 0.0
+                )
+            }
+            CoachingDataExport(out.recording, report, out.benchmark, standard.catalogSlug)
         }
     }
 }
@@ -564,7 +580,7 @@ private fun StandardResult(
             }
             // Only gate A earns a headline score; thinner references
             // must not present a precise-looking number.
-            if (standard.gate == StandardGate.A_CUE_READY) {
+            if (standard.gate == StandardGate.A_CUE_READY && !viewMismatch) {
                 ScoreRing(score = dtw.setScore, size = 60.dp, strokeWidth = 5.dp)
             }
         }
@@ -581,7 +597,7 @@ private fun StandardResult(
             )
         }
 
-        when (standard.gate) {
+        when (if (viewMismatch && standard.gate == StandardGate.A_CUE_READY) StandardGate.B_LIMITED else standard.gate) {
             StandardGate.A_CUE_READY -> {
                 ZScoreTraitBars(
                     traits = dtw.traitComparisons,

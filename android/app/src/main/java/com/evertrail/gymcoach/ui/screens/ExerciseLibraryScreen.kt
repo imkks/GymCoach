@@ -566,7 +566,8 @@ internal fun ExerciseFlatRow(
 /** Short honest caption for a capability; never implies a score. */
 internal fun capabilityCaption(capability: com.evertrail.gymcoach.reference.ExerciseCapability): String =
     when (capability) {
-        com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI -> "Full scoring"
+        com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_AI -> "Live checks"
+        com.evertrail.gymcoach.reference.ExerciseCapability.PERSONAL_REVIEW -> "Compare reps"
         com.evertrail.gymcoach.reference.ExerciseCapability.FULL_FORM_CHECK -> "Full comparison"
         com.evertrail.gymcoach.reference.ExerciseCapability.GUIDED_COMPARISON -> "Range + tempo"
         com.evertrail.gymcoach.reference.ExerciseCapability.BASIC_ROM -> "Range only"

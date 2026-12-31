@@ -100,6 +100,7 @@ object CleaningAndAngles {
         val tCount = tr.size
         val cx = Array(tCount) { t -> tr.x[t].copyOf() }
         val cy = Array(tCount) { t -> tr.y[t].copyOf() }
+        val confidence = Array(tCount) { t -> tr.conf[t].copyOf() }
         val has3d = tr.has3d
         val cwx = if (has3d) Array(tCount) { t -> tr.wx!![t].copyOf() } else null
         val cwy = if (has3d) Array(tCount) { t -> tr.wy!![t].copyOf() } else null
@@ -107,7 +108,10 @@ object CleaningAndAngles {
 
         for (t in 0 until tCount) {
             for (j in 0 until 17) {
-                if (tr.conf[t][j] < minConf) {
+                if (!tr.observed(t, j, minConf) || isolatedJump(tr, t, j, minConf)) {
+                    // Preserve the distinction between an observation and
+                    // a short interpolation, even for high-confidence crops.
+                    confidence[t][j] = 0.0
                     cx[t][j] = Double.NaN
                     cy[t][j] = Double.NaN
                     if (has3d) {
@@ -137,8 +141,29 @@ object CleaningAndAngles {
                 }
             }
         }
-        return PoseTrack(tr.meta, cx, cy, tr.conf, tr.valid, cwx, cwy, cwz)
+        return PoseTrack(tr.meta, cx, cy, confidence, tr.valid, cwx, cwy, cwz, tr.backOutlinePct)
     }
+
+    /** Mask large single-frame jumps before smoothing spreads them
+     * into adjacent frames. Require a near-immediate return and enough
+     * samples per second to distinguish a glitch from a real turn. */
+    internal fun isolatedJump(tr: PoseTrack, t: Int, j: Int, minConf: Double): Boolean {
+        if (tr.meta.fps < 12 || t == 0 || t == tr.size - 1 ||
+            !tr.observed(t - 1, j, minConf) || !tr.observed(t + 1, j, minConf)
+        ) return false
+        fun distance(a: Int, b: Int) =
+            hypot(tr.x[a][j] - tr.x[b][j], tr.y[a][j] - tr.y[b][j])
+        val threshold = minOf(tr.meta.width, tr.meta.height) * 0.04
+        val step = distance(t, t - 1)
+        if (step < threshold) return false
+        val jump = minOf(step, distance(t, t + 1))
+        return jump >= threshold && jump > 3 * distance(t - 1, t + 1)
+    }
+
+    internal fun cleanSignal(values: DoubleArray, fps: Double): DoubleArray =
+        interpShortGapsAndSmooth(
+            values, maxOf(1, (MAX_INTERP_GAP_S * fps).roundToInt()), adaptiveSmoothWindow(fps)
+        )
 
     /**
      * Fill only short NaN runs (<= maxGap frames) via linear interpolation and optionally smooth.
@@ -266,7 +291,7 @@ object CleaningAndAngles {
                 }
             }
         }
-        return PoseTrack(tr.meta, cx, cy, cc, tr.valid, cwx, cwy, cwz) to outliers
+        return PoseTrack(tr.meta, cx, cy, cc, tr.valid, cwx, cwy, cwz, tr.backOutlinePct) to outliers
     }
 
     fun angle(
@@ -407,15 +432,46 @@ object CleaningAndAngles {
         }
     }
 
-    fun pickSide(tr: PoseTrack): String {
-        val lIdx = intArrayOf(KP.L_SHO, KP.L_HIP, KP.L_KNEE, KP.L_ANK)
-        val rIdx = intArrayOf(KP.R_SHO, KP.R_HIP, KP.R_KNEE, KP.R_ANK)
-        var lSum = 0.0; var rSum = 0.0
-        for (t in 0 until tr.size) {
-            for (j in lIdx) lSum += tr.conf[t][j]
-            for (j in rIdx) rSum += tr.conf[t][j]
+    /** Pick one side for the entire set so switching arms cannot create a rep. */
+    fun pickSide(
+        tr: PoseTrack,
+        joint: String? = null,
+        required: List<String> = listOf("sho", "elb", "wri", "hip", "knee", "ank"),
+        minConf: Double = 0.3
+    ): String {
+        data class Evidence(val quality: Double, val travel: Double)
+
+        fun evidence(side: String): Evidence {
+            val primary = KP.sideJoint(side, joint ?: "wri")
+            val ids = required.map { KP.sideJoint(side, it) }
+            val heights = DoubleArray(tr.size)
+            var n = 0
+            var quality = 0.0
+            for (t in 0 until tr.size) {
+                if (tr.observed(t, primary, minConf)) {
+                    heights[n++] = tr.y[t][primary]
+                    quality += tr.conf[t][primary]
+                } else if (joint != null) continue
+                for (id in ids) {
+                    if (tr.observed(t, id, minConf)) quality += tr.conf[t][id]
+                }
+            }
+            // Prefer a clearly moving arm over a stationary one when
+            // both are well tracked. Trim isolated wrist position spikes.
+            val travel = if ((joint == null || joint == "wri") && n >= 5 && n >= tr.size * 0.5) {
+                heights.sort(0, n)
+                heights[n - 1 - n / 20] - heights[n / 20]
+            } else 0.0
+            return Evidence(quality, travel)
         }
-        return if (lSum >= rSum) "l" else "r"
+        val l = evidence("l")
+        val r = evidence("r")
+        return when {
+            r.quality >= 0.7 * l.quality && r.travel > 2 * l.travel -> "r"
+            l.quality >= 0.7 * r.quality && l.travel > 2 * r.travel -> "l"
+            l.quality >= r.quality -> "l"
+            else -> "r"
+        }
     }
 
     fun torsoLengthPx(tr: PoseTrack): Double {
